@@ -4,12 +4,13 @@ from collections import Counter, defaultdict, deque
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 import json
 import random
+import sqlite3
 import time
 
 from . import attempts
 from .adapter import capture
 from .campaign import admit, compare, locate, read_campaign, verify_cell
-from .journal import connect, writer_lock
+from .journal import connect, enable_wal, writer_lock
 from .results import project
 from .schema import StudyError
 
@@ -35,9 +36,17 @@ def _record_call(directory, attempt_id, transport, wire, clock, fault, handoff):
     observed = capture(wire, transport)
     received, latency = clock.now(), clock.monotonic() - start
     fault("before_receipt_commit")
-    # A sibling transport or the scheduler can fail while this receipt is ready.
-    with connect(directory) as db:
-        attempts.receive(db, attempt_id, observed, received, latency, started)
+    # Keep the captured observation through writer contention. Reopen the local
+    # transaction on BUSY (including BUSY_SNAPSHOT) without replaying transport.
+    while True:
+        try:
+            with connect(directory) as db:
+                attempts.receive(db, attempt_id, observed, received, latency, started)
+            break
+        except sqlite3.OperationalError as exc:
+            if getattr(exc, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY:
+                raise
+            time.sleep(0.05)
     fault("after_receipt")
 
 
@@ -144,6 +153,7 @@ def publish(plan, transport, preflight, *, clock=None, fault=no_fault):
         campaign = read_campaign(db, plan.run_id)
         view = compare(plan, campaign, db)
         preflight(plan, view)
+        enable_wal(db)
         admit(db, plan, campaign, view, clock.now(), fault)
         campaign = read_campaign(db, plan.run_id)
         attempts.recover(db, campaign, clock.now(), clock.jitter)
@@ -159,6 +169,7 @@ def resume(locator, transport, preflight, *, resend=False, clock=None, fault=no_
         campaign = read_campaign(db, expected_run)
         if campaign.revision == 0:
             raise StudyError("No admitted revision. Run the study to finish initial admission.")
+        enable_wal(db)
         attempts.recover(db, campaign, clock.now(), clock.jitter)
         candidates = _work(db, campaign, campaign.jobs, resend=True)
         uncertain = Counter(w.reason for w in candidates if w.resend_of is not None)

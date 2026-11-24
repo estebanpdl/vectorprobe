@@ -37,7 +37,12 @@ def records(directory, name="results.jsonl"):
 
 
 def image(directory):
-    return {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}
+    # A read-only WAL snapshot can create a shared-memory index and an empty log.
+    # Compare the database, every nonempty WAL, and all published files byte for byte.
+    files = {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file() and p.name != "journal.sqlite-shm"}
+    if files.get("journal.sqlite-wal") == b"":
+        del files["journal.sqlite-wal"]
+    return files
 
 
 class CampaignTests(StudyCase):

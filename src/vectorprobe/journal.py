@@ -95,6 +95,11 @@ def writer_lock(directory: Path, *, existing=False):
         os.close(fd)
 
 
+def enable_wal(db):
+    if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+        raise StudyError("Campaign journal requires SQLite write-ahead logging")
+
+
 @contextmanager
 def connect(directory: Path, *, readonly=False, create=False):
     path = (directory / "journal.sqlite").absolute()
@@ -111,6 +116,7 @@ def connect(directory: Path, *, readonly=False, create=False):
         if create and version == 0 and not db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
             if any((directory / name).exists() for name in PROJECTIONS):
                 raise StudyError("Existing projections have no usable journal. Use a new output directory or run key.")
+            enable_wal(db)
             db.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA}\nPRAGMA user_version={FORMAT};\nCOMMIT;")
         elif version != FORMAT:
             raise StudyError("Unsupported campaign journal format")
