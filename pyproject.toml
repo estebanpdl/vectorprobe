@@ -1,14 +1,24 @@
 [build-system]
-requires = []
-build-backend = "wheel_backend"
-backend-path = ["packaging"]
+requires = ["setuptools>=84.2.1,<85"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "vectorprobe"
 version = "0.1.0"
-description = "Plan multilingual model studies and collect offline fixture responses"
+description = "Plan multilingual model studies and record provider evidence"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "openai>=3.58.0,<4",
+    "anthropic>=2.13.0,<3",
+    "google-genai>=3.6.1,<4",
+    "xai-sdk>=1.21.0,<2",
+    "mistralai>=3.9.0,<4",
+    "openrouter>=1.3.211,<2",
+    "httpx2>=2.16.2,<3",
+]
 
 [project.scripts]
 vectorprobe = "vectorprobe.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

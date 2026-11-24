@@ -8,7 +8,7 @@ import subprocess
 import sys
 from importlib.metadata import distribution
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from tests.network_guard import sitecustomize  # Activate the same guard in-process.
 from vectorprobe.adapter import fake_transport
@@ -66,6 +66,29 @@ class CliTests(StudyCase):
                 self.assertIsNone(row["raw_request"])
                 self.assertIsNone(row["attempt_id"])
                 self.assertEqual(row["search"]["observed"], "not_applicable")
+
+    def test_console_with_keys_still_uses_only_the_offline_transport(self):
+        from vectorprobe.auth.schema import ENVIRONMENT
+        self.write(EXAMPLE.read_text("utf-8"))
+        # A real adapter worker would start another Python process even while its
+        # own network was denied. Fail on the process boundary as well.
+        startup = self.root / "isolated-startup"
+        startup.mkdir()
+        (startup / "sitecustomize.py").write_text(
+            f"import runpy, sys\nrunpy.run_path({sitecustomize.__file__!r})\n"
+            "def deny(event, args):\n"
+            "    if event == 'subprocess.Popen' or (event == 'import' and args[0].startswith("
+            "('openai', 'anthropic', 'google.genai', 'vectorprobe.providers'))):\n"
+            "        raise AssertionError('unexpected provider dispatch')\n"
+            "sys.addaudithook(deny)\n", encoding="utf-8")
+        env = {name: "never-in-results" for name in ENVIRONMENT.values()}
+        with patch.dict(os.environ, env | {"VECTORPROBE_HOME": "invalid-relative-home"}):
+            result = self.child([shutil.which("vectorprobe"), "run", str(self.path)], startup=startup)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("answered=8, unverified=8", result.stdout)
+        rows = self.rows()
+        self.assertTrue(all(r["transport_mode"] == "fake" for r in rows))
+        self.assertNotIn("never-in-results", json.dumps(rows) + result.stdout + result.stderr)
 
     def test_wire_exactness_and_search_evidence(self):
         self.write(BASE.replace("languages =", 'system_prompt="  guide  "\nlanguages =') + ROW
@@ -214,13 +237,29 @@ class CliTests(StudyCase):
         row, = self.rows()
         result, = self.root.rglob("results.jsonl")
         row["effective_request"]["prompt"] = "altered"
-        for corrupt in (json.dumps(row), "", "{"):
+        for corrupt in (json.dumps(row), json.dumps(row | {"effective_request": []}), "", "{"):
             with self.subTest(corrupt=corrupt):
                 result.write_text(corrupt, "utf-8")
                 transport = Mock(side_effect=AssertionError("unexpected dispatch"))
                 self.assertEqual(self.cli("run", "--runs", "2", transport=transport)[0], 2)
                 self.assertEqual(result.read_text("utf-8"), corrupt)
                 transport.assert_not_called()
+
+    def test_older_fixture_digest_requires_a_new_output_location_or_key(self):
+        from vectorprobe.planner import Coordinate, digest, job_identity
+        self.assertEqual(self.cli("run")[0], 0)
+        row, = self.rows()
+        row["request_digest"] = digest("request", row["effective_request"])
+        coord = Coordinate(row["query_id"], row["provider"], row["requested_model"],
+                           row["search_requested"], row["repetition_index"])
+        row["job_id"] = job_identity(row["run_id"], coord, row["request_digest"])
+        result, = self.root.rglob("results.jsonl")
+        original = json.dumps(row).encode("utf-8")
+        result.write_bytes(original)
+        code, _, err = self.cli("run", "--runs", "2")
+        self.assertEqual(code, 2)
+        self.assertIn("new output directory or run key", err)
+        self.assertEqual(result.read_bytes(), original)
 
     def test_positional_file_and_only_documented_flags(self):
         for args in (["--study", str(self.path)], [str(self.path), "--fake"],

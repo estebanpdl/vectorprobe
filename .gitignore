@@ -6,6 +6,9 @@ plan/*
 
 # Python
 __pycache__/
+*.egg-info/
+/build/
+/dist/
 
 # Generated example observations
 /examples/results/
