@@ -6,3 +6,6 @@ plan/*
 
 # Python
 __pycache__/
+
+# Generated example observations
+/examples/results/
