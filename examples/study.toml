@@ -1,0 +1,44 @@
+schema_version = 1
+
+[study]
+id = "retrieval-control"
+languages = ["en", "es"]
+
+[run]
+repetitions = 2
+# Search defaults to off. List both values for a paired comparison.
+web_search = [false, true]
+
+[output]
+directory = "./results"
+
+[defaults.generation]
+max_output_tokens = 2048
+
+[providers.openai]
+models = ["gpt-6.2-astra"]
+
+[providers.openai.generation]
+reasoning_effort = "low"
+
+[providers.gemini]
+models = ["gemini-3.5-flash-lite"]
+
+[providers.gemini.generation]
+temperature = 1.0
+
+[[queries.inline]]
+id = "budburst-en"
+language = "en"
+text = "How does day length affect the timing of spring budburst in temperate trees?"
+narrative = "spring-budburst"
+variant = "baseline"
+tags = ["control"]
+
+[[queries.inline]]
+id = "budburst-es"
+language = "es"
+text = "¿Cómo afecta la duración del día al momento en que brotan los árboles de clima templado en primavera?"
+narrative = "spring-budburst"
+variant = "baseline"
+tags = ["control"]

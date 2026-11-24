@@ -1,0 +1,120 @@
+"""Resolve per-model settings from shared, provider and exact-model tables."""
+
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from .schema import StudyError, integer, number, strings, table, text
+
+
+# Endpoint identities for planning. Only the OpenAI-shaped fixture is executable.
+ENDPOINTS = {
+    "openai": ("https://api.openai.com/v1/responses", "v1"),
+    "anthropic": ("https://api.anthropic.com/v1/messages", "2023-06-01"),
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/models", "v1beta"),
+    "xai": ("api.x.ai:443", "v1"),
+    "mistral": ("https://api.mistral.ai/v1/conversations", "v1"),
+    "openrouter": ("https://openrouter.ai/api/v1/responses", "v1"),
+}
+GENERATION_KEYS = {"max_output_tokens", "temperature", "top_p", "reasoning_effort"}
+SEARCH_KEYS = {
+    "openai": {"search_context_size"},
+    "anthropic": {"tool_version", "max_uses"},
+    "gemini": set(),
+    "xai": set(),
+    "mistral": {"tool_version"},
+    "openrouter": {"engine"},
+}
+
+
+@dataclass(frozen=True)
+class Target:
+    provider: str
+    model: str
+    endpoint: str
+    api_version: str
+    region: str | None
+    route: str | None
+    generation: dict
+    search: dict
+    requests_per_minute: int
+    max_in_flight: int
+
+
+def generation_settings(raw: dict, where: str) -> dict:
+    values = table(raw, where, GENERATION_KEYS).copy()
+    for key, value in values.items():
+        field = f"{where}.{key}"
+        if key == "max_output_tokens":
+            values[key] = integer(value, field)
+        elif key in ("temperature", "top_p"):
+            values[key] = number(value, field, 2.0 if key == "temperature" else 1.0)
+        elif text(value, field) not in {"none", "minimal", "low", "medium", "high", "xhigh"}:
+            raise StudyError(f"{field}: unrecognized reasoning effort")
+    return values
+
+
+def _search_settings(raw: dict, provider: str, where: str) -> dict:
+    values = table(raw, where, SEARCH_KEYS[provider]).copy()
+    for key, value in values.items():
+        if key == "max_uses":
+            integer(value, f"{where}.{key}")
+        else:
+            text(value, f"{where}.{key}")
+        if key == "search_context_size" and value not in {"low", "medium", "high"}:
+            raise StudyError(f"{where}.{key}: expected low, medium or high")
+    return values
+
+
+def _endpoint(provider: str, cfg: dict, where: str) -> str:
+    default, _ = ENDPOINTS[provider]
+    endpoint = text(cfg.get("endpoint", default), f"{where}.endpoint")
+    if endpoint == default:
+        return endpoint
+    # Keep credential-bearing URLs and unrelated origins out of saved studies.
+    try:
+        url = urlsplit(endpoint)
+    except ValueError as exc:
+        raise StudyError(f"{where}.endpoint: expected a trusted provider endpoint") from exc
+    if (provider == "xai" or url.scheme != "https" or url.netloc != urlsplit(default).netloc
+            or url.query or url.fragment or not url.path.strip("/")):
+        raise StudyError(f"{where}.endpoint: expected a trusted provider endpoint")
+    return endpoint
+
+
+def _targets(provider: str, raw: dict, defaults: dict) -> list[Target]:
+    where = f"providers.{provider}"
+    cfg = table(raw, where, {"models", "endpoint", "region", "generation", "search", "model_settings", "limits"})
+    models = strings(cfg.get("models"), f"{where}.models", distinct=True)
+    endpoint = _endpoint(provider, cfg, where)
+    region = text(cfg["region"], f"{where}.region") if "region" in cfg else None
+    generation = defaults | generation_settings(cfg.get("generation", {}), f"{where}.generation")
+    search = _search_settings(cfg.get("search", {}), provider, f"{where}.search")
+    overrides = table(cfg.get("model_settings", {}), f"{where}.model_settings", set(models))
+    limits = table(cfg.get("limits", {}), f"{where}.limits", {"requests_per_minute", "max_in_flight"})
+    rpm = integer(limits.get("requests_per_minute", 30), f"{where}.limits.requests_per_minute")
+    concurrency = integer(limits.get("max_in_flight", 1), f"{where}.limits.max_in_flight")
+    targets = []
+    for model in models:
+        name = f"{where}.model_settings.{model}"
+        keys = {"generation", "search", "route"} if provider == "openrouter" else {"generation", "search"}
+        opts = table(overrides.get(model, {}), name, keys)
+        effective = generation | generation_settings(opts.get("generation", {}), f"{name}.generation")
+        if "reasoning_effort" in effective and provider not in {"openai", "openrouter"}:
+            raise StudyError(f"{name}: no established reasoning_effort mapping for {provider}")
+        if provider == "anthropic" and "max_output_tokens" not in effective:
+            raise StudyError(f"{name}: Anthropic requires a positive max_output_tokens")
+        if provider == "openrouter" and (model.endswith(":online") or model.startswith("@")
+                                        or model == "openrouter/auto" or model.startswith("~")):
+            raise StudyError(f"{name}: select one literal model without a routing or search alias")
+        route = text(opts["route"], f"{name}.route") if "route" in opts else None
+        effective_search = search | _search_settings(opts.get("search", {}), provider, f"{name}.search")
+        targets.append(Target(provider, model, endpoint, ENDPOINTS[provider][1], region,
+                              route, effective, effective_search, rpm, concurrency))
+    return targets
+
+
+def resolve_targets(raw: dict, defaults: dict) -> tuple[Target, ...]:
+    providers = table(raw, "providers", set(ENDPOINTS))
+    if not providers:
+        raise StudyError("providers: select at least one provider and model")
+    return tuple(target for name, cfg in providers.items() for target in _targets(name, cfg, defaults))

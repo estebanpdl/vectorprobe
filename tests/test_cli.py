@@ -1,0 +1,233 @@
+import contextlib
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+from importlib.metadata import distribution
+from pathlib import Path
+from unittest.mock import Mock
+
+from tests.network_guard import sitecustomize  # Activate the same guard in-process.
+from vectorprobe.adapter import fake_transport
+from .support import BASE, EXAMPLE, ROW, SECOND, StudyCase
+
+
+class CliTests(StudyCase):
+    def setUp(self):
+        super().setUp()
+        scripts = distribution("vectorprobe").entry_points.select(group="console_scripts", name="vectorprobe")
+        self.entry = next(iter(scripts)).load()
+        self.write()
+
+    def cli(self, *argv, transport=fake_transport):
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = self.entry([argv[0], str(self.path), *argv[1:]], transport=transport)
+        return code, out.getvalue(), err.getvalue()
+
+    def rows(self):
+        result, = self.root.rglob("results.jsonl")
+        return [json.loads(line) for line in result.read_text("utf-8").splitlines()]
+
+    def child(self, command, startup=None):
+        startup = str(startup or Path(sitecustomize.__file__).parent)
+        paths = os.pathsep.join(filter(None, [startup, os.getenv("PYTHONPATH")]))
+        env = dict(os.environ, PYTHONPATH=paths)
+        return subprocess.run(command, cwd=self.root, env=env, capture_output=True, encoding="utf-8", check=False)
+
+    def test_guard_is_active_in_parent_and_child(self):
+        with self.assertRaisesRegex(AssertionError, "network disabled"):
+            socket.getaddrinfo("localhost", 80)
+        result = self.child([sys.executable, "-c", "import socket; socket.socket()"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("network disabled", result.stderr)
+
+    def test_native_console_and_published_example(self):
+        self.write(EXAMPLE.read_text("utf-8"))
+        console = shutil.which("vectorprobe")
+        self.assertIsNotNone(console, "install the project and place its console script on PATH")
+        for extra, cells in (([], 16), (["--runs", "3"], 24)):
+            result = self.child([console, "validate", str(self.path), *extra])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"{cells} cells", result.stdout)
+        self.assertFalse((self.root / "results").exists())
+        result = self.child([console, "run", str(self.path)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("answered=8, unverified=8", result.stdout)
+        rows = self.rows()
+        self.assertEqual(len({r["job_id"] for r in rows}), 16)
+        self.assertTrue(all(r["transport_mode"] == "fake" and r["schema_version"] == 1 for r in rows))
+        for row in rows:
+            if row["provider"] == "gemini":
+                self.assertIsNone(row["raw_request"])
+                self.assertIsNone(row["attempt_id"])
+                self.assertEqual(row["search"]["observed"], "not_applicable")
+
+    def test_wire_exactness_and_search_evidence(self):
+        self.write(BASE.replace("languages =", 'system_prompt="  guide  "\nlanguages =') + ROW
+                   + "[run]\nweb_search=[false,true]\n[providers.openai.generation]\nreasoning_effort='low'")
+        received = []
+
+        def transport(wire):
+            received.append(wire)
+            body = fake_transport(wire)
+            body["id"] = "fixture-id"
+            body["extra"] = {"preserved": [1, None]}
+            body["usage"] = {"input_tokens": 10, "extra_tokens": 4}
+            body["output"][0]["content"].append({"type": "output_text", "text": " More."})
+            if "tools" in wire:
+                body["output"].append({"type": "web_search_call", "status": "completed",
+                                       "action": {"sources": [{"url": "https://example.org/x"}]}})
+            return body
+
+        prompt = "  árbol\n🌳  "
+        code, _, err = self.cli("run", "--query", prompt, "--language", "es", transport=transport)
+        self.assertEqual(code, 0, err)
+        off, on = self.rows()
+        common = {"model": "model-a", "input": prompt, "instructions": "  guide  ", "reasoning": {"effort": "low"}}
+        self.assertEqual(received[0], common)
+        self.assertEqual(received[1], common | {"tools": [{"type": "web_search"}], "tool_choice": "auto",
+                                                "include": ["web_search_call.action.sources"]})
+        self.assertEqual([off["raw_request"], on["raw_request"]], received)
+        self.assertEqual((off["search"]["observed"], on["search"]["observed"]), ("not_used", "used"))
+        self.assertEqual(on["answer"], "Offline fixture response. More.")
+        self.assertEqual(on["raw_response"]["extra"], {"preserved": [1, None]})
+        self.assertEqual(on["usage"], {"input_tokens": 10, "extra_tokens": 4})
+        self.assertEqual(on["response_id"], "fixture-id")
+        self.assertIsNone(on["returned_model_version"])
+
+    def test_automatic_selection_can_have_unknown_use(self):
+        self.write(BASE + ROW + "[run]\nweb_search=[true]")
+        code, _, err = self.cli("run")
+        self.assertEqual(code, 0, err)
+        row, = self.rows()
+        self.assertNotIn("instructions", row["raw_request"])
+        self.assertEqual((row["search"]["sent"], row["search"]["observed"]), (True, "unknown"))
+        self.assertIsNone(row["usage"])
+        self.assertIsNone(row["cost_usd"])
+
+    def test_received_error_through_entry_point(self):
+        body = {"status": "failed", "error": {"code": "invalid_request", "message": "fixture failure"}, "extra": 17}
+        transport = Mock(return_value=body)
+        code, out, _ = self.cli("run", transport=transport)
+        self.assertEqual(code, 1)
+        self.assertIn("received_error=1", out)
+        row, = self.rows()
+        self.assertEqual(row["raw_response"], body)
+        self.assertEqual((row["error_code"], row["error_message"]), ("invalid_request", "fixture failure"))
+        self.assertIsNotNone(row["attempt_id"])
+        self.assertIsNone(row["answer"])
+        transport.assert_called_once()
+
+    def test_native_console_retains_error_receipt(self):
+        startup = self.root / "fixture"
+        startup.mkdir()
+        (startup / "sitecustomize.py").write_text(
+            f"import runpy\nrunpy.run_path({sitecustomize.__file__!r})\n"
+            "from vectorprobe import adapter\n"
+            "adapter.fake_transport = lambda request: "
+            "{'error': {'code': 'fixture_error', 'message': 'synthetic'}, 'extra': [17]}\n",
+            encoding="utf-8",
+        )
+        result = self.child([shutil.which("vectorprobe"), "run", str(self.path)], startup=startup)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("received_error=1", result.stdout)
+        row, = self.rows()
+        self.assertEqual(row["error_code"], "fixture_error")
+        self.assertEqual(row["raw_response"]["extra"], [17])
+
+    def test_transport_without_receipt(self):
+        transport = Mock(side_effect=TimeoutError("fixture timeout"))
+        self.assertEqual(self.cli("run", transport=transport)[0], 1)
+        row, = self.rows()
+        self.assertEqual(row["status"], "outcome_unknown")
+        self.assertIsNone(row["raw_response"])
+        self.assertIsNotNone(row["raw_request"])
+        transport.assert_called_once()
+
+    def test_refusal_filter_truncation_and_malformed_receipts(self):
+        msg = {"type": "message", "content": [{"type": "refusal", "refusal": "fixture refusal"}]}
+        cases = [
+            ({"status": "completed", "output": [msg]}, "refused", 0),
+            ({"status": "incomplete", "output": [], "incomplete_details": {"reason": "max_output_tokens"}},
+             "truncated", 1),
+            ({"status": "incomplete", "output": [], "incomplete_details": {"reason": "content_filter"}},
+             "filtered", 0),
+            ({"status": "incomplete", "output": [], "incomplete_details": {"reason": {}}}, "incomplete", 1),
+            ({"status": "completed", "output": [{"type": "message", "content": "bad"}]}, "parse_error", 1),
+        ]
+        for body, status, expected_code in cases:
+            with self.subTest(status=status):
+                self.write(BASE + ROW + f'[run]\nkey="{status}"')
+                code, output, err = self.cli("run", transport=Mock(return_value=body))
+                self.assertEqual(code, expected_code, err)
+                row = json.loads(Path(output.splitlines()[-1]).read_text("utf-8"))
+                self.assertEqual(row["status"], status)
+                self.assertEqual(row["raw_response"], body)
+
+    def test_compatible_growth_keeps_original_records(self):
+        transport = Mock(side_effect=fake_transport)
+        self.assertEqual(self.cli("run", "--runs", "2", transport=transport)[0], 0)
+        first = self.rows()
+        self.assertEqual(transport.call_count, 2)
+        self.assertEqual(self.cli("run", "--runs", "3", transport=transport)[0], 0)
+        three = self.rows()
+        self.assertEqual(len(three), 3)
+        self.assertEqual(three[:2], first)
+        self.write(BASE + ROW + SECOND)
+        self.assertIn("Matched 2 | kept 1 | new 2", self.cli("validate", "--runs", "2")[1])
+        self.assertEqual(self.cli("run", "--runs", "2", transport=transport)[0], 0)
+        five = self.rows()
+        self.assertEqual(five[:3], three)
+        self.assertEqual([r["plan_revision"] for r in five], [1, 1, 2, 3, 3])
+        self.assertEqual(transport.call_count, 5)
+        self.assertEqual(self.cli("run", "--runs", "2", transport=transport)[0], 0)
+        self.assertEqual(transport.call_count, 5)
+        self.write(BASE + ROW.replace("leaves", "buds") + SECOND)
+        self.assertEqual(self.cli("run", transport=transport)[0], 2)
+        self.assertEqual(transport.call_count, 5)
+        self.assertEqual(self.rows(), five)
+
+    def test_interrupted_write_preserves_published_file(self):
+        self.assertEqual(self.cli("run")[0], 0)
+        result, = self.root.rglob("results.jsonl")
+        saved = result.read_bytes()
+        self.write(BASE + ROW + SECOND)
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            self.cli("run", transport=Mock(side_effect=RuntimeError("interrupted")))
+        self.assertEqual(result.read_bytes(), saved)
+        stage = result.with_suffix(".jsonl.tmp")
+        self.assertFalse(stage.exists())
+        stage.write_text("in progress", "utf-8")
+        code, _, err = self.cli("run")
+        self.assertEqual(code, 2)
+        self.assertIn("publication already in progress", err)
+        self.assertEqual(result.read_bytes(), saved)
+        self.assertEqual(stage.read_text("utf-8"), "in progress")
+
+    def test_damaged_result_cannot_be_overwritten(self):
+        self.assertEqual(self.cli("run")[0], 0)
+        row, = self.rows()
+        result, = self.root.rglob("results.jsonl")
+        row["effective_request"]["prompt"] = "altered"
+        for corrupt in (json.dumps(row), "", "{"):
+            with self.subTest(corrupt=corrupt):
+                result.write_text(corrupt, "utf-8")
+                transport = Mock(side_effect=AssertionError("unexpected dispatch"))
+                self.assertEqual(self.cli("run", "--runs", "2", transport=transport)[0], 2)
+                self.assertEqual(result.read_text("utf-8"), corrupt)
+                transport.assert_not_called()
+
+    def test_positional_file_and_only_documented_flags(self):
+        for args in (["--study", str(self.path)], [str(self.path), "--fake"],
+                     [str(self.path), "--run", "3"], [str(self.path), "--resend-unknown"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                self.entry(["validate", *args])
+            self.assertEqual(caught.exception.code, 2)
+        for cmd in ("estimate", "resume", "export", "auth"):
+            with self.subTest(cmd=cmd), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.entry([cmd, str(self.path)])

@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = "wheel_backend"
+backend-path = ["packaging"]
+
+[project]
+name = "vectorprobe"
+version = "0.1.0"
+description = "Plan multilingual model studies and collect offline fixture responses"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+vectorprobe = "vectorprobe.cli:main"

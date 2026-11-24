@@ -1,0 +1,99 @@
+"""Read a version-one study and resolve invocation-local overrides."""
+
+import tomllib
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+from .queries import Query, expand_queries
+from .schema import StudyError, integer, languages, table, text
+from .settings import Target, generation_settings, resolve_targets
+
+
+@dataclass(frozen=True)
+class Operations:
+    max_in_flight: int = 4
+    request_timeout_seconds: int = 120
+    max_attempts: int = 3
+    retry_window_seconds: int = 180
+
+
+@dataclass(frozen=True)
+class Budget:
+    max_usd: str | None
+    price_catalog: Path | None
+
+
+@dataclass(frozen=True)
+class Study:
+    id: str
+    key: str
+    languages: tuple[str, ...]
+    system_prompt: str | None
+    queries: tuple[Query, ...]
+    targets: tuple[Target, ...]
+    search: tuple[bool, ...]
+    repetitions: int
+    output: Path
+    operations: Operations
+    budget: Budget
+
+
+def _conditions(run: dict) -> tuple[bool, ...]:
+    values = run.get("web_search", [False])
+    if (not isinstance(values, list) or not values or any(type(v) is not bool for v in values)
+            or len(values) != len(set(values))):
+        raise StudyError("run.web_search: use distinct booleans, e.g. [false, true]; omission selects [false]")
+    return tuple(values)
+
+
+def _policy(raw: dict, directory: Path) -> tuple[Operations, Budget]:
+    defaults = Operations()
+    ops = table(raw.get("operations", {}), "operations", set(vars(defaults)))
+    policy = Operations(**{key: integer(value, f"operations.{key}", maximum=3 if key == "max_attempts" else None)
+                           for key, value in ops.items()})
+    budget = table(raw.get("budget", {}), "budget", {"max_usd", "price_catalog"})
+    cap = budget.get("max_usd")
+    if cap is not None and cap != "unlimited":
+        try:
+            amount = Decimal(text(cap, "budget.max_usd"))
+        except InvalidOperation as exc:
+            raise StudyError("budget.max_usd: expected a positive decimal string or 'unlimited'") from exc
+        if not amount.is_finite() or amount <= 0:
+            raise StudyError("budget.max_usd: expected a positive decimal string or 'unlimited'")
+    catalog = directory / text(budget["price_catalog"], "budget.price_catalog") if "price_catalog" in budget else None
+    return policy, Budget(cap, catalog)
+
+
+def load_study(path: Path, *, runs: int | None = None, query: str | None = None,
+               language: str | None = None) -> Study:
+    path = Path(path).absolute()
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
+        raise StudyError(f"{path}: {exc}") from exc
+    if type(raw.get("schema_version")) is not int or raw["schema_version"] != 1:
+        raise StudyError("schema_version: expected the integer 1")
+    table(raw, "study file", {"schema_version", "study", "run", "output", "defaults",
+                              "providers", "operations", "budget", "queries"})
+    cfg = table(raw.get("study"), "study", {"id", "languages", "system_prompt"})
+    study_id = text(cfg.get("id"), "study.id")
+    langs = languages(cfg.get("languages"))
+    system = cfg.get("system_prompt")
+    if system is not None and not isinstance(system, str):
+        raise StudyError("study.system_prompt: expected a string")
+    run = table(raw.get("run", {}), "run", {"key", "repetitions", "web_search"})
+    key = text(run.get("key", "default"), "run.key")
+    repetitions = integer(run.get("repetitions", 1), "run.repetitions")
+    if runs is not None:
+        repetitions = integer(runs, "--runs")
+    conditions = _conditions(run)
+    output = table(raw.get("output"), "output", {"directory"})
+    output_dir = path.parent / text(output.get("directory"), "output.directory")
+    defaults = table(raw.get("defaults", {}), "defaults", {"generation"})
+    shared = generation_settings(defaults.get("generation", {}), "defaults.generation")
+    targets = resolve_targets(raw.get("providers"), shared)
+    ops, budget = _policy(raw, path.parent)
+    queries = expand_queries(raw.get("queries", {}), path.parent, langs, query, language)
+    return Study(study_id, key, langs, system, queries, targets, conditions, repetitions,
+                 output_dir, ops, budget)
