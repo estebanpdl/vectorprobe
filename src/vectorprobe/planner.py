@@ -29,6 +29,12 @@ def job_identity(run_id: str, coordinate: Coordinate, request_digest: str) -> st
     return digest("job", {"run_id": run_id, "coordinate": asdict(coordinate), "request_digest": request_digest})
 
 
+def research_digest(request: dict) -> str:
+    if not isinstance(request, dict):
+        raise ValueError("expected a saved request object")
+    return digest("research-request", {key: value for key, value in request.items() if key != "adapter"})
+
+
 @dataclass(frozen=True)
 class Admission:
     run_id: str
@@ -75,7 +81,7 @@ def compile_plan(study: Study) -> Plan:
                 "system_prompt": study.system_prompt, "prompt": query.text,
                 "web_search": search, "search_options": target.search if search else {},
             }
-            requests[search] = (request, digest("request", request))
+            requests[search] = (request, research_digest(request))
         for repetition, search in product(range(1, study.repetitions + 1), study.search):
             request, fingerprint = requests[search]
             coord = Coordinate(query.id, target.provider, target.model, search, repetition)

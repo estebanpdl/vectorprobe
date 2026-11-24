@@ -4,10 +4,10 @@ Vectorprobe expands multilingual studies into individual model requests. The off
 
 ## Run the example
 
-Install with Python 3.11 or later. The build, CLI and tests use the standard library.
+Install with Python 3.11 or later. The [operator tour](docs/operator-tour.md) covers installation, local keys, study inputs, output interpretation and the separately approved adapter check.
 
 ```sh
-python -m pip install --no-index --no-deps .
+python -m pip install -e .
 vectorprobe validate examples/study.toml
 vectorprobe validate examples/study.toml --runs 3
 vectorprobe run examples/study.toml
@@ -17,7 +17,7 @@ The paired example has 16 cells across two prompts, two models, two search condi
 
 ## Supply prompts
 
-List query tables in `queries.inline`, then optionally add `[[queries.files]]` entries with unique `id` and `path` values. Paths are relative to the study file. Inline, CSV and JSONL rows require `id`, `text` and a declared `language`. Optional fields are `narrative`, `variant` and a string array of `tags`. CSV stores tags as JSON in a single field. TXT files require a file-level language. Each nonblank line becomes one prompt with an ID of the form `file-id:physical-line-number`. All inputs use UTF-8 and accept an initial BOM.
+List query tables in `queries.inline`, then optionally add `[[queries.files]]` entries with unique `id` and `path` values. Paths are relative to the study file. Inline, CSV and JSONL rows require `id`, `text` and a declared `language`. Optional fields are `narrative`, `variant` and a string array of `tags`. CSV stores tags as JSON in a single field. TXT files require a file-level language. Each nonblank line becomes one prompt with an ID of the form `file-id:physical-line-number`. Append new TXT prompts at the end when reusing a run key. Inserting or deleting lines changes subsequent IDs. All inputs use UTF-8 and accept an initial BOM.
 
 ```sh
 vectorprobe validate examples/study.toml --query "What affects spring budburst?" --language en

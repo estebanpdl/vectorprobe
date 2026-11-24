@@ -65,6 +65,17 @@ def _search_settings(raw: dict, provider: str, where: str) -> dict:
     return values
 
 
+def check_anthropic_generation(model: str, values: dict) -> None:
+    if "max_output_tokens" not in values:
+        raise StudyError("Anthropic requires a positive max_output_tokens")
+    sampling = {"temperature", "top_p"} & values.keys()
+    if sampling:
+        if model not in {"claude-haiku-4-5-20251001", "claude-haiku-4-5"}:
+            raise StudyError("Anthropic sampling settings are unqualified for this model")
+        if len(sampling) > 1 or values.get("temperature", 0) > 1:
+            raise StudyError("Select one Anthropic sampling setting in the range [0, 1]")
+
+
 def _endpoint(provider: str, cfg: dict, where: str) -> str:
     default, _ = ENDPOINTS[provider]
     endpoint = text(cfg.get("endpoint", default), f"{where}.endpoint")
@@ -101,8 +112,8 @@ def _targets(provider: str, raw: dict, defaults: dict) -> list[Target]:
         effective = generation | generation_settings(opts.get("generation", {}), f"{name}.generation")
         if "reasoning_effort" in effective and provider not in {"openai", "openrouter"}:
             raise StudyError(f"{name}: no established reasoning_effort mapping for {provider}")
-        if provider == "anthropic" and "max_output_tokens" not in effective:
-            raise StudyError(f"{name}: Anthropic requires a positive max_output_tokens")
+        if provider == "anthropic":
+            check_anthropic_generation(model, effective)
         if provider == "openrouter" and (model.endswith(":online") or model.startswith("@")
                                         or model == "openrouter/auto" or model.startswith("~")):
             raise StudyError(f"{name}: select one literal model without a routing or search alias")

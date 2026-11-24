@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .adapter import Outcome, Transport, dispatch
-from .planner import Admission, Cell, Comparison, Coordinate, Plan, compare_cells, digest, job_identity
+from .planner import Admission, Cell, Comparison, Coordinate, Plan, compare_cells, digest, job_identity, research_digest
 from .schema import StudyError
 
 
@@ -26,9 +26,9 @@ def _old_admission(row: dict) -> Admission:
             or type(coord.search_requested) is not bool or type(coord.repetition_index) is not int
             or coord.repetition_index < 1):
         raise ValueError("invalid saved coordinate")
-    if (row["request_digest"] != digest("request", row["effective_request"])
+    if (row["request_digest"] != research_digest(row["effective_request"])
             or row["job_id"] != job_identity(row["run_id"], coord, row["request_digest"])):
-        raise ValueError("saved request or job identity mismatch")
+        raise ValueError("saved request or job identity mismatch; use a new output directory or run key for older fixtures")
     return Admission(row["run_id"], row["job_id"], coord, row["request_digest"], row["language"],
                      row["narrative"], row["variant"], tuple(row["tags"]), row["capability"])
 

@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from vectorprobe.planner import compare_cells, compile_plan, digest
+from vectorprobe.planner import compare_cells, compile_plan, digest, research_digest
 from vectorprobe.schema import StudyError
 from .support import BASE, EXAMPLE, ROW, SECOND, StudyCase
 
@@ -10,6 +10,12 @@ def admissions(plan):
 
 
 class PlannerTests(StudyCase):
+    def test_implementation_label_is_provenance(self):
+        cell = compile_plan(self.study()).cells[0]
+        original = cell.admission.request_digest
+        self.assertEqual(research_digest(cell.request | {"adapter": "new-implementation"}), original)
+        self.assertNotEqual(research_digest(cell.request | {"prompt": "New request"}), original)
+
     def test_example_growth_preserves_old_ids(self):
         sample = EXAMPLE.read_text("utf-8")
         two = compile_plan(self.study(sample))

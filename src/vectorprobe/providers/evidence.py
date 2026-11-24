@@ -1,0 +1,101 @@
+"""Interpret direct-provider JSON while retaining the original receipt."""
+
+from ..adapter import Outcome, extract
+
+GEMINI_BILLING = "https://aistudio.google.com/docs/billing#am-i-charged-for-failed-requests"
+
+
+def received_error(provider, status, body):
+    detail = body.get("error") if isinstance(body, dict) else None
+    error = detail if isinstance(detail, dict) else {}
+    code = error.get("status") if provider == "gemini" else error.get("code") or error.get("type")
+    if not isinstance(code, str):
+        code = None
+    message = error.get("message") if isinstance(error.get("message"), str) else None
+    classification = "unclassified"
+    labels = ((code or "") + " " + (message or "")).lower()
+    hard_quota = any(term in labels for term in (
+        "insufficient_quota", "billing_hard_limit", "billing_not_active", "billing disabled",
+        "billing is disabled", "credit balance", "spend limit", "spending limit",
+        "daily quota", "perday", "per_day", "per day", "monthly", "hard limit",
+    ))
+    rate_window = any(term in labels for term in ("rate limit", "per minute", "per second"))
+    if provider == "gemini" and isinstance(error.get("details"), list):
+        # QuotaFailure can identify daily or zero allocation in structured details.
+        for detail in error["details"]:
+            if not isinstance(detail, dict) or not isinstance(detail.get("violations"), list):
+                continue
+            for violation in detail["violations"]:
+                if isinstance(violation, dict):
+                    metric = str(violation.get("quotaId", "")).lower()
+                    hard_quota |= "perday" in metric or str(violation.get("quotaValue")) == "0"
+                    rate_window |= "perminute" in metric or "persecond" in metric
+    if hard_quota or status in (400, 401, 402, 403, 404, 405, 413, 422) or code in (
+        "authentication_error", "permission_error", "invalid_request_error", "model_not_found",
+        "invalid_api_key", "INVALID_ARGUMENT", "PERMISSION_DENIED", "NOT_FOUND",
+    ):
+        classification = "terminal"
+    elif status in (408, 409, 500, 502, 503, 504, 529) or code in (
+        "slow_down", "server_is_overloaded", "timeout_error", "overloaded_error", "UNAVAILABLE",
+    ):
+        classification = "transient"
+    elif status == 429 and (code in ("rate_limit_error", "rate_limit_exceeded", "slow_down") or rate_window):
+        classification = "transient"
+
+    billing = None
+    # A gateway HTML/JSON failure alone does not establish a Gemini API error.
+    google_statuses = {400: ("INVALID_ARGUMENT", "FAILED_PRECONDITION", "OUT_OF_RANGE"),
+                       500: ("INTERNAL", "UNKNOWN", "DATA_LOSS")}
+    if provider == "gemini" and error.get("code") == status and code in google_statuses.get(status, ()):
+        billing = {"kind": "documented_unbilled", "scope": "search-off token charges",
+                   "date": "2026-11-24", "source": GEMINI_BILLING}
+    return {"status": "received_error", "error_code": code, "error_message": message,
+            "error_class": classification, "billing_evidence": billing,
+            "safe_to_retry": classification == "transient" and billing is not None}
+
+
+def _parts_text(parts, *, anthropic=False):
+    if not isinstance(parts, list) or any(not isinstance(part, dict) for part in parts):
+        raise ValueError("invalid content array")
+    parts = [p for p in parts if p.get("type") == "text"] if anthropic else [p for p in parts if not p.get("thought")]
+    return "".join(p["text"] for p in parts if isinstance(p.get("text"), str)) or None
+
+
+def response_metadata(provider, body):
+    """Extract identifiers and usage independently of whether answer parsing succeeds."""
+    body = body if isinstance(body, dict) else {}
+    candidates = body.get("candidates")
+    first = candidates[0] if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict) else {}
+    feedback = body.get("promptFeedback")
+    gemini_finish = first.get("finishReason") or (feedback.get("blockReason") if isinstance(feedback, dict) else None)
+    finish = {"openai": body.get("status"), "anthropic": body.get("stop_reason"), "gemini": gemini_finish}[provider]
+    return {"response_id": body.get("responseId" if provider == "gemini" else "id"),
+            "finish_reason": finish, "returned_model": body.get("model"),
+            "returned_model_version": body.get("modelVersion", body.get("model_version")),
+            "provider_created_at": body.get("createTime", body.get("created_at")),
+            "usage": body.get("usageMetadata" if provider == "gemini" else "usage")}
+
+
+def successful(provider, body):
+    if not isinstance(body, dict):
+        return {"status": "parse_error"}
+    if provider == "openai":
+        outcome = extract(body, False)
+    elif provider == "anthropic":
+        finish = body.get("stop_reason")
+        text = _parts_text(body.get("content", []), anthropic=True)
+        status = {"end_turn": "answered", "stop_sequence": "answered", "max_tokens": "truncated",
+                  "model_context_window_exceeded": "truncated", "refusal": "refused"}.get(finish, "incomplete")
+        outcome = Outcome(status if finish is not None else "parse_error", "not_used", text)
+    else:
+        blocked = (body.get("promptFeedback") or {}).get("blockReason")
+        candidates = body.get("candidates") or []
+        first = candidates[0] if candidates else {}
+        finish = first.get("finishReason") or blocked
+        text = _parts_text((first.get("content") or {}).get("parts", []))
+        status = {"STOP": "answered", "MAX_TOKENS": "truncated", "SAFETY": "filtered",
+                  "RECITATION": "filtered", "BLOCKLIST": "filtered", "PROHIBITED_CONTENT": "filtered",
+                  "SPII": "filtered"}.get(finish, "filtered" if blocked else "incomplete")
+        outcome = Outcome(status if finish is not None else "parse_error", "not_used", text)
+    status = "parse_error" if outcome.status == "answered" and outcome.answer is None else outcome.status
+    return {"status": status, "answer": outcome.answer, "reason": outcome.reason}
