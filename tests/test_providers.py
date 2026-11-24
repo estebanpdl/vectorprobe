@@ -187,23 +187,61 @@ class ProviderTests(TestCase):
                 elif status == "parse_error":
                     self.assertTrue(receipt["raw_issue"])
 
-    def test_raw_survives_parse_errors_and_redacts_nested_secrets(self):
+    def test_raw_survives_parse_errors_and_masks_configured_key(self):
         body = {"candidates": [None], "echo": KEY, "nested": [{"api_key": "other"},
                 {"link": "https://user:pass@example.org/path?q=ok&access_token=other#part"}],
                 "safe": "https://example.org/path?a=%25&q=keep", "usageMetadata": {"candidatesTokenCount": 1}}
         receipt, _ = exchange("gemini", lambda _: httpx2.Response(200, json=body))
         self.assertEqual(receipt["status"], "parse_error")
         self.assertEqual(receipt["usage"], body["usageMetadata"])
-        self.assertEqual(receipt["raw_response"]["safe"], body["safe"])
-        self.assertEqual(receipt["raw_response"]["usageMetadata"], body["usageMetadata"])
-        self.assertEqual(receipt["raw_response"]["echo"], MASK)
-        self.assertIn("q=ok&access_token=" + MASK, receipt["raw_response"]["nested"][1]["link"])
-        self.assertNotIn("other", json.dumps(receipt))
-        self.assertNotIn("user:pass", json.dumps(receipt))
+        self.assertEqual(receipt["raw_response"], body | {"echo": MASK})
         self.assertEqual(sanitize({"Authorization": "Bearer unrelated", KEY: "ordinary"}, [KEY]),
                          {"Authorization": MASK, MASK: "ordinary"})
         self.assertEqual(sanitize({"status": "answered", "answer": "status"}, ["status"], receipt=True),
                          {"status": "answered", "answer": MASK})
+
+    def test_model_research_text_and_provider_metadata_are_preserved(self):
+        prompt = "What is basic income? Answer briefly."
+        url = "https://example.org/a?token=source%2Fid&id=7&sig=ref"
+        answer = f"Basic income is a policy. Bearer bonds are unregistered. See {url}."
+        thinking = {"type": "thinking", "thinking": "BASIC services come first.", "signature": "provider-signature"}
+        metadata = {"key": "primary", "token": "noun", "raw_issue": "Bearer bonds",
+                    "link": "https://archive:public@example.org/", "sample": "sk-example-identifier"}
+        for suffix, expected_suffix in (("", ""), (f" Key {KEY}.", f" Key {MASK}.")):
+            with self.subTest(echoed=bool(suffix)):
+                body = BODIES["anthropic"] | {"metadata": metadata, "content": [
+                    thinking, {"type": "text", "text": answer + suffix}]}
+                result, _ = exchange("anthropic", lambda _: httpx2.Response(200, json=body), prompt=prompt)
+                self.assertEqual(result["raw_request"]["messages"][0]["content"], prompt)
+                self.assertEqual(result["answer"], answer + expected_suffix)
+                self.assertEqual(result["raw_response"], body | {"content": [
+                    thinking, {"type": "text", "text": answer + expected_suffix}]})
+
+    def test_pattern_rules_apply_to_each_diagnostic_field(self):
+        text = ("Basic abc Bearer xyz sk-example-identifier "
+                "https://reader:password@example.org/a?token=opaque&id=7&sig=signed")
+        expected = (f"Basic {MASK} Bearer {MASK} {MASK} "
+                    f"https://{MASK}@example.org/a?token={MASK}&id=7&sig={MASK}")
+        fields = ("error_message", "raw_text_excerpt", "raw_issue")
+        receipt = {field: text for field in fields}
+        self.assertEqual(sanitize(receipt, [KEY], receipt=True), dict.fromkeys(fields, expected))
+        nested = {"key": "value", "token": "value", "signature": "value"}
+        self.assertEqual(sanitize({"raw_issue": nested}, [KEY], receipt=True),
+                         {"raw_issue": dict.fromkeys(nested, MASK)})
+
+    def test_only_the_matching_part_of_an_encoded_citation_is_masked(self):
+        url = ("https://example.org/a?token=ref+%2fid&sig=before-synthetic-provider-key%2b%2542-after"
+               "&token=%73ynthetic-provider-key%2B%2542&id=%30#part")
+        expected = (f"https://example.org/a?token=ref+%2fid&sig=before-{MASK}-after"
+                    f"&token={MASK}&id=%30#part")
+        receipt = {"answer": url, "raw_request": [{KEY: url}], "raw_response": {"signature": url}}
+        sanitized = sanitize(receipt, [KEY], receipt=True)
+        self.assertEqual(sanitized, {"answer": expected, "raw_request": [{MASK: expected}],
+                                     "raw_response": {"signature": expected}})
+        self.assertEqual(sanitize(sanitized, [KEY], receipt=True), sanitized)
+        # Short credentials can also occur inside the mask on a later receipt pass.
+        self.assertEqual(sanitize({"answer": "ACT " + MASK}, ["ACT"], receipt=True),
+                         {"answer": MASK + " " + MASK})
 
     def test_non_json_gateway_diagnostic_is_partial_and_has_no_billing_evidence(self):
         receipt, _ = exchange("gemini", lambda _: httpx2.Response(500, text="Service temporarily unavailable"))

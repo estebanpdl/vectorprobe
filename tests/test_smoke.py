@@ -29,12 +29,14 @@ class SmokeTests(TestCase):
     def test_three_sdk_posts_and_private_sanitized_receipts(self):
         sends = []
         requests = []
+        citation = {"token": "source-id", "text": "Basic income", "url": "https://example.org/?sig=ref"}
         def dispatch(req, key):
             provider = req["provider"]
             requests.append(req)
             def reply(wire):
                 sends.append((provider, wire))
-                return httpx2.Response(200, json=BODIES[provider] | {"echo": self.env["GEMINI_API_KEY"]})
+                return httpx2.Response(200, json=BODIES[provider] | {"echo": self.env["GEMINI_API_KEY"],
+                                                                    "citation": citation})
             return collect(req, key.value, 12, httpx2.MockTransport(reply))
         self.assertEqual(smoke(self.dest, dispatch=dispatch), 0)
         self.assertEqual(len(sends), 3)
@@ -49,6 +51,7 @@ class SmokeTests(TestCase):
         rows = [json.loads(line) for line in stored.splitlines()]
         self.assertEqual(len(rows), 3)
         self.assertTrue(all(row["status"] == "answered" and row["raw_response"]["echo"] == "[REDACTED]" for row in rows))
+        self.assertEqual([row["raw_response"]["citation"] for row in rows], [citation] * len(rows))
         with self.assertRaises(ValueError):
             smoke(self.dest, dispatch=dispatch)
         self.assertEqual(len(sends), 3)
