@@ -4,7 +4,7 @@ Vectorprobe expands multilingual studies into individual model requests. The off
 
 ## Run the example
 
-Install with Python 3.11 or later. The [operator tour](docs/operator-tour.md) covers installation, local keys, study inputs, output interpretation and the separately approved adapter check.
+Use Python 3.11 or later and run these commands from the repository root.
 
 ```sh
 python -m pip install -e .
