@@ -1,0 +1,119 @@
+"""Local SQLite journal and exclusive campaign ownership."""
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import errno
+import json
+import os
+from pathlib import Path
+import sqlite3
+
+from .auth import protection
+from .schema import StudyError
+
+
+FORMAT = 1
+PROJECTIONS = ("results.jsonl", "study.snapshot.json", "attempts.jsonl")
+SCHEMA = """
+CREATE TABLE revisions (
+    revision INTEGER PRIMARY KEY, spec_digest TEXT NOT NULL, manifest_digest TEXT NOT NULL, manifest TEXT NOT NULL
+);
+CREATE TABLE jobs (
+    position INTEGER PRIMARY KEY, job_id TEXT NOT NULL UNIQUE, coordinate TEXT NOT NULL UNIQUE,
+    admitted_revision INTEGER NOT NULL REFERENCES revisions, active_revision INTEGER NOT NULL REFERENCES revisions,
+    admitted TEXT NOT NULL, active TEXT NOT NULL, normal_limit INTEGER NOT NULL,
+    scheduled_at REAL NOT NULL
+);
+CREATE TABLE attempts (
+    attempt_id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs(job_id),
+    ordinal INTEGER NOT NULL, reason TEXT NOT NULL, resend_of_attempt_id TEXT REFERENCES attempts,
+    active_revision INTEGER NOT NULL REFERENCES revisions, adapter TEXT NOT NULL, wire TEXT NOT NULL,
+    state TEXT NOT NULL, prepared_at REAL NOT NULL, dispatched_at REAL, transport_started_at REAL,
+    observed_at REAL, received_at REAL,
+    wait_seconds REAL NOT NULL DEFAULT 0, latency_seconds REAL, observation TEXT, outcome TEXT,
+    retry_at REAL, UNIQUE(job_id, ordinal)
+);
+CREATE TABLE exposures (
+    job_id TEXT NOT NULL REFERENCES jobs(job_id), attempt_id TEXT UNIQUE REFERENCES attempts,
+    state TEXT NOT NULL, cost_usd TEXT, evidence TEXT
+);
+CREATE INDEX job_exposures ON exposures(job_id);
+CREATE TABLE cooldowns (provider TEXT PRIMARY KEY, until_time REAL NOT NULL);
+"""
+
+
+def encode(value) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def timestamp(seconds):
+    if seconds is None:
+        return None
+    try:
+        return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="microseconds")
+    except (OverflowError, OSError, ValueError):
+        # A provider can supply a Retry-After beyond the range of calendar dates.
+        return None
+
+
+def check_directory(directory: Path, *, required=False):
+    journal = directory / "journal.sqlite"
+    if journal.is_file() and journal.stat().st_size:
+        return
+    if any((directory / name).exists() for name in (*PROJECTIONS, "results.jsonl.tmp")):
+        raise StudyError("Pre-journal fixture preserved. Use a new output directory or run key "
+                         "([output].directory or [run].key) for journaled work.")
+    if required:
+        raise StudyError(f"No campaign journal in {directory}")
+
+
+@contextmanager
+def writer_lock(directory: Path, *, existing=False):
+    check_directory(directory, required=existing)
+    protection.ensure_home(directory)
+    path = directory / ".run.lock"
+    protection.inspect_path(path)
+    protection.inspect_path(directory / "journal.sqlite")
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise
+            raise StudyError("Campaign is busy. Retry after the current writer finishes.") from None
+        check_directory(directory, required=existing)
+        yield
+    finally:
+        # Closing the descriptor also releases the kernel lock after a process exit.
+        os.close(fd)
+
+
+@contextmanager
+def connect(directory: Path, *, readonly=False, create=False):
+    path = (directory / "journal.sqlite").absolute()
+    mode = "ro" if readonly else "rwc" if create else "rw"
+    db = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("PRAGMA foreign_keys=ON")
+        if readonly:
+            db.execute("BEGIN")
+        else:
+            db.execute("PRAGMA synchronous=FULL")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if create and version == 0 and not db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+            if any((directory / name).exists() for name in PROJECTIONS):
+                raise StudyError("Existing projections have no usable journal. Use a new output directory or run key.")
+            db.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA}\nPRAGMA user_version={FORMAT};\nCOMMIT;")
+        elif version != FORMAT:
+            raise StudyError("Unsupported campaign journal format")
+        yield db
+    finally:
+        db.close()

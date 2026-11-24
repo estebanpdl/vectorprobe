@@ -1,7 +1,8 @@
 """Read a version-one study and resolve invocation-local overrides."""
 
+import hashlib
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -37,6 +38,7 @@ class Study:
     output: Path
     operations: Operations
     budget: Budget
+    input_hashes: dict = field(default_factory=dict)
 
 
 def _conditions(run: dict) -> tuple[bool, ...]:
@@ -65,13 +67,18 @@ def _policy(raw: dict, directory: Path) -> tuple[Operations, Budget]:
     return policy, Budget(cap, catalog)
 
 
+def read_toml(path: Path) -> tuple[dict, str]:
+    try:
+        data = path.read_bytes()
+        return tomllib.loads(data.decode("utf-8-sig")), hashlib.sha256(data).hexdigest()
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
+        raise StudyError(f"{path}: {exc}") from exc
+
+
 def load_study(path: Path, *, runs: int | None = None, query: str | None = None,
                language: str | None = None) -> Study:
     path = Path(path).absolute()
-    try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
-        raise StudyError(f"{path}: {exc}") from exc
+    raw, study_hash = read_toml(path)
     if type(raw.get("schema_version")) is not int or raw["schema_version"] != 1:
         raise StudyError("schema_version: expected the integer 1")
     table(raw, "study file", {"schema_version", "study", "run", "output", "defaults",
@@ -94,6 +101,7 @@ def load_study(path: Path, *, runs: int | None = None, query: str | None = None,
     shared = generation_settings(defaults.get("generation", {}), "defaults.generation")
     targets = resolve_targets(raw.get("providers"), shared)
     ops, budget = _policy(raw, path.parent)
-    queries = expand_queries(raw.get("queries", {}), path.parent, langs, query, language)
+    hashes = {}
+    queries = expand_queries(raw.get("queries", {}), path.parent, langs, query, language, hashes)
     return Study(study_id, key, langs, system, queries, targets, conditions, repetitions,
-                 output_dir, ops, budget)
+                 output_dir, ops, budget, {"toml": study_hash, "query_files": hashes})

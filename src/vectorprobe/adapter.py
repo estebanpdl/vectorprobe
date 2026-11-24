@@ -1,11 +1,23 @@
 """A Responses-shaped offline adapter with one injectable transport call per cell."""
 
 from dataclasses import dataclass
-from time import monotonic
 from typing import Callable
 
 
-Transport = Callable[[dict], dict]
+@dataclass(frozen=True)
+class TransportReceipt:
+    """Evidence observed at the transport boundary, independent of response parsing."""
+
+    body: object = None
+    http_status: int | None = 200
+    delivery: str = "received"
+    retry_after: str | float | None = None
+    billing_evidence: dict | None = None
+    issue: str | None = None
+    error_class: str | None = None
+
+
+Transport = Callable[[dict], dict | TransportReceipt]
 
 
 def fake_transport(request: dict) -> dict:
@@ -90,20 +102,9 @@ def extract(response: dict, search_requested: bool) -> Outcome:
     return Outcome("answered", observed, answer)
 
 
-@dataclass
-class Receipt:
-    wire: dict
-    response: dict | None
-    outcome: Outcome
-    latency_seconds: float
-
-
-def dispatch(request: dict, transport: Transport) -> Receipt:
-    wire = wire_request(request)
-    start = monotonic()
+def capture(wire: dict, transport: Transport) -> TransportReceipt:
     try:
         response = transport(wire)
-    except OSError as exc:
-        return Receipt(wire, None, Outcome("outcome_unknown", "unknown", error_message=str(exc)), monotonic() - start)
-    latency = monotonic() - start
-    return Receipt(wire, response, extract(response, request["web_search"]), latency)
+    except OSError:
+        return TransportReceipt(http_status=None, delivery="missing", issue="No reliable transport receipt")
+    return response if isinstance(response, TransportReceipt) else TransportReceipt(body=response)

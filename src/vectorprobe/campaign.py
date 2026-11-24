@@ -1,0 +1,202 @@
+"""Compare proposals to saved research plans and atomically admit compatible work."""
+
+from dataclasses import asdict, dataclass, replace
+import json
+from pathlib import Path
+
+from . import planner
+from .journal import check_directory, connect, encode
+from .planner import Admission, Cell, Comparison, Coordinate, Plan, campaign_id, compare_cells, job_identity, research_digest
+from .schema import StudyError, text
+from .study import read_toml
+
+
+def locate(path: Path) -> tuple[Path, str | None]:
+    path = path.absolute()
+    if path.is_dir():
+        return path, None
+    raw, _ = read_toml(path)
+    try:
+        study_id = text(raw["study"]["id"], "study.id")
+        key = text(raw.get("run", {}).get("key", "default"), "run.key")
+        output = text(raw["output"]["directory"], "output.directory")
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise StudyError("Campaign locator requires study.id, output.directory and an optional run.key") from exc
+    run_id = campaign_id(study_id, key)
+    return path.parent / output / run_id, run_id
+
+
+def decode_cell(data: str) -> Cell:
+    value = json.loads(data)
+    fields = value["admission"]
+    fields["coordinate"] = Coordinate(**fields["coordinate"])
+    fields["tags"] = tuple(fields["tags"])
+    return Cell(Admission(**fields), value["request"], value["endpoint_explicit"])
+
+
+def verify_cell(cell: Cell, *, active: bool):
+    admission, request = cell.admission, cell.request
+    coord = admission.coordinate
+    if (research_digest(request) != admission.request_digest or
+        (coord.provider, coord.requested_model, coord.search_requested) !=
+        (request["provider"], request["model"], request["web_search"])):
+        raise StudyError(f"Saved request digest or coordinate mismatch for {admission.job_id}")
+    if active and admission.capability == "supported":
+        mapping = planner.offline_mapping(request)
+        if (mapping["wire"] is None or encode(mapping["wire"]) != encode(request["wire"]) or
+                mapping["operation"] != request["operation"]):
+            raise StudyError(f"Saved wire serialization changed for {admission.job_id}. Use a new run key.")
+
+
+@dataclass(frozen=True)
+class Job:
+    original: Cell
+    cell: Cell
+    admitted_revision: int
+    active_revision: int
+    normal_limit: int
+    scheduled_at: float
+
+    @property
+    def id(self):
+        return self.original.admission.job_id
+
+    @property
+    def provider(self):
+        return self.cell.admission.coordinate.provider
+
+
+@dataclass
+class Campaign:
+    jobs: dict[str, Job]
+    revision: int
+    manifest: dict
+
+
+def read_campaign(db, expected_run: str | None = None) -> Campaign:
+    latest = db.execute("SELECT * FROM revisions ORDER BY revision DESC LIMIT 1").fetchone()
+    if latest is None:
+        return Campaign({}, 0, {})
+    try:
+        manifest = json.loads(latest["manifest"])
+        if planner.digest("manifest", manifest) != latest["manifest_digest"]:
+            raise StudyError("Saved manifest fingerprint mismatch")
+        run_id = campaign_id(manifest["study_id"], manifest["key"])
+        if run_id != manifest["run_id"] or (expected_run is not None and run_id != expected_run):
+            raise StudyError("Campaign identity does not match its locator")
+        jobs = {}
+        for row in db.execute("SELECT * FROM jobs ORDER BY position"):
+            original, active = (decode_cell(row[name]) for name in ("admitted", "active"))
+            a, b = original.admission, active.admission
+            verify_cell(original, active=False)
+            verify_cell(active, active=False)
+            if (a.job_id != job_identity(run_id, a.coordinate, a.request_digest) or
+                    not (a.job_id == b.job_id == row["job_id"]) or a.run_id != run_id or
+                    replace(a, request_digest=b.request_digest, capability=b.capability) != b or
+                    encode(asdict(a.coordinate)) != row["coordinate"]):
+                raise StudyError("Saved admission identity mismatch")
+            jobs[a.job_id] = Job(original, active, row["admitted_revision"], row["active_revision"],
+                                 row["normal_limit"], row["scheduled_at"])
+        active_cells = [asdict(job.cell) for job in jobs.values()]
+        spec = planner.digest("spec", [job.cell.admission.identity_fields() for job in jobs.values()])
+        if encode(active_cells) != encode(manifest["cells"]) or spec != latest["spec_digest"]:
+            raise StudyError("Saved jobs disagree with the admitted revision")
+        return Campaign(jobs, latest["revision"], manifest)
+    except (KeyError, TypeError, ValueError) as exc:
+        if isinstance(exc, StudyError):
+            raise
+        raise StudyError(f"Invalid saved campaign plan: {exc}") from exc
+
+
+@dataclass
+class Preview:
+    comparison: Comparison
+    additions: list[Cell]
+    upgrades: list[Cell]
+    cells: list[Cell]
+
+
+def _upgrade_allowed(db, job: Job, proposed: Cell) -> bool:
+    old = job.cell
+    derived = {"adapter", "sdk", "sdk_version", "operation", "wire", "api_version"}
+    if not (old.endpoint_explicit or proposed.endpoint_explicit):
+        derived.add("endpoint")
+    def intent(request):
+        return {k: v for k, v in request.items() if k not in derived}
+    if (old.request["adapter"] != "unimplemented/1" or old.admission.capability != "unverified" or
+            proposed.admission.capability != "supported" or proposed.request["adapter"] == "unimplemented/1" or
+            intent(old.request) != intent(proposed.request) or
+            replace(old.admission, request_digest=proposed.admission.request_digest,
+                    capability="supported") != proposed.admission):
+        return False
+    evidence = db.execute("""SELECT 1 FROM attempts WHERE job_id=?
+                             UNION ALL SELECT 1 FROM exposures WHERE job_id=? LIMIT 1""", (job.id, job.id))
+    return evidence.fetchone() is None
+
+
+def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
+    known = {job.cell.admission.coordinate: job for job in campaign.jobs.values()}
+    active = {coordinate: job.cell for coordinate, job in known.items()}
+    upgrades = []
+    candidates = []
+    for cell in plan.cells:
+        verify_cell(cell, active=True)
+        job = known.get(cell.admission.coordinate)
+        if job is not None:
+            cell = replace(cell, admission=replace(cell.admission, job_id=job.id))
+            if cell.admission != job.cell.admission and _upgrade_allowed(db, job, cell):
+                upgrades.append(cell)
+                active[cell.admission.coordinate] = cell
+        candidates.append(cell)
+    comparison = compare_cells((c.admission for c in active.values()), (c.admission for c in candidates))
+    comparison = replace(comparison, matched=comparison.matched - len(upgrades))
+    additions = [c for c in candidates if c.admission.coordinate not in known]
+    return Preview(comparison, additions, upgrades, [*active.values(), *additions])
+
+
+def preview(plan: Plan) -> Preview:
+    directory = plan.study.output / plan.run_id
+    check_directory(directory)
+    if not (directory / "journal.sqlite").exists():
+        return compare(plan, Campaign({}, 0, {}))
+    with connect(directory, readonly=True) as db:
+        return compare(plan, read_campaign(db, plan.run_id), db)
+
+
+def _manifest(plan, campaign, view):
+    previous = campaign.manifest.get("policy", {})
+    providers = dict(previous.get("providers", {}))
+    for target in plan.study.targets:
+        providers[target.provider] = {"max_in_flight": target.max_in_flight,
+                                      "requests_per_minute": target.requests_per_minute}
+    budget = dict(previous.get("budget", {}))
+    if plan.study.budget.max_usd is not None:
+        budget["max_usd"] = None if plan.study.budget.max_usd == "unlimited" else plan.study.budget.max_usd
+    if plan.study.budget.price_catalog is not None:
+        budget["price_catalog"] = str(plan.study.budget.price_catalog)
+    return {"schema_version": 1, "transport_mode": "fake", "study_id": plan.study.id, "key": plan.study.key,
+            "run_id": plan.run_id, "repetitions": plan.study.repetitions,
+            "policy": {"operations": asdict(plan.study.operations), "providers": providers, "budget": budget},
+            "input_hashes": plan.study.input_hashes, "cells": [asdict(c) for c in view.cells]}
+
+
+def admit(db, plan, campaign, view, now, fault):
+    manifest = _manifest(plan, campaign, view)
+    encoded = encode(manifest)
+    if campaign.revision and encoded == encode(campaign.manifest):
+        return
+    revision = campaign.revision + 1
+    with db:
+        db.execute("INSERT INTO revisions VALUES (?, ?, ?, ?)",
+                   (revision, view.comparison.spec_digest, planner.digest("manifest", manifest), encoded))
+        for cell in view.additions:
+            value = encode(asdict(cell))
+            db.execute("""INSERT INTO jobs(job_id, coordinate, admitted_revision, active_revision, admitted,
+                          active, normal_limit, scheduled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (cell.admission.job_id, encode(asdict(cell.admission.coordinate)), revision, revision,
+                        value, value, plan.study.operations.max_attempts, now))
+        for cell in view.upgrades:
+            db.execute("UPDATE jobs SET active=?, active_revision=? WHERE job_id=?",
+                       (encode(asdict(cell)), revision, cell.admission.job_id))
+        fault("before_admission_commit")
+    fault("after_admission")

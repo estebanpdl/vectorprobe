@@ -1,0 +1,173 @@
+"""Commit attempt boundaries, reconcile delivery evidence and select eligible work."""
+
+from dataclasses import asdict, dataclass
+from email.utils import parsedate_to_datetime
+import json
+import math
+
+from .adapter import TransportReceipt, extract
+from .journal import encode
+from . import planner
+from .planner import digest
+from .schema import StudyError
+from .settings import ENDPOINTS
+
+
+def _seconds(value, now):
+    try:
+        number = float(value)
+    except (ValueError, TypeError, OverflowError):
+        try:
+            number = parsedate_to_datetime(value).timestamp() - now
+        except (ValueError, TypeError, AttributeError, OverflowError, OSError):
+            return 0.0
+    return max(0.0, number) if math.isfinite(number) else 0.0
+
+
+def retry_hint(observation, now):
+    wait = _seconds(observation.get("retry_after"), now)
+    body = observation.get("body")
+    error = body.get("error") if isinstance(body, dict) else None
+    details = error.get("details") if isinstance(error, dict) else None
+    for detail in details if isinstance(details, list) else ():
+        if isinstance(detail, dict) and detail.get("@type") == "type.googleapis.com/google.rpc.RetryInfo":
+            delay = detail.get("retryDelay")
+            if isinstance(delay, str) and delay.endswith("s"):
+                wait = max(wait, _seconds(delay[:-1], now))
+    return wait
+
+
+def normalize(job, observed):
+    delivery, body = observed["delivery"], observed["body"]
+    if delivery == "missing":
+        return {"status": "outcome_unknown", "observed": "unknown", "safe_to_retry": False,
+                "error_message": observed["issue"]}
+    if delivery == "unsent":
+        kind = observed.get("error_class") or "unclassified"
+        return {"status": "unsent", "observed": "not_applicable", "safe_to_retry": kind == "transient",
+                "error_class": kind, "billing_evidence": {"kind": "proven_unsent", "source": "transport boundary"}}
+    if delivery != "received":
+        raise StudyError("Unknown transport delivery evidence")
+    status = observed["http_status"]
+    if (status is not None and not 200 <= status < 300) or (isinstance(body, dict) and (
+            body.get("error") is not None or body.get("status") == "failed")):
+        from .providers.evidence import received_error
+        result = received_error(job.provider, status, body)
+        req = job.cell.request
+        if (req["web_search"] or req["region"] or req["route"] or
+                (req["endpoint"], req["api_version"]) != ENDPOINTS[job.provider]):
+            result.update(billing_evidence=None, safe_to_retry=False)
+        evidence = observed.get("billing_evidence")
+        if isinstance(evidence, dict) and evidence.get("kind") in {"documented_unbilled", "measured_unbilled"}:
+            result.update(billing_evidence=evidence, safe_to_retry=result["error_class"] == "transient")
+        return result | {"observed": "unknown"}
+    return asdict(extract(body, job.cell.admission.coordinate.search_requested)) | {"safe_to_retry": False}
+
+
+def latest(db, job_id):
+    return db.execute("SELECT * FROM attempts WHERE job_id=? ORDER BY ordinal DESC LIMIT 1", (job_id,)).fetchone()
+
+
+def normal_count(db, job_id):
+    return db.execute("SELECT count(*) FROM attempts WHERE job_id=? AND resend_of_attempt_id IS NULL",
+                      (job_id,)).fetchone()[0]
+
+
+@dataclass(frozen=True)
+class Work:
+    job_id: str
+    reason: str
+    due: float = 0
+    resend_of: str | None = None
+    prepared_id: str | None = None
+
+
+def eligible(db, job, *, resend=False):
+    if job.cell.admission.capability != "supported":
+        return None
+    attempt = latest(db, job.id)
+    if attempt is None:
+        return Work(job.id, "initial")
+    if attempt["state"] == "prepared":
+        return Work(job.id, attempt["reason"], resend_of=attempt["resend_of_attempt_id"],
+                    prepared_id=attempt["attempt_id"])
+    if attempt["state"] != "finished":
+        raise StudyError("Attempt recovery must finish before dispatch")
+    outcome = json.loads(attempt["outcome"])
+    if outcome["safe_to_retry"] and normal_count(db, job.id) < job.normal_limit:
+        return Work(job.id, "retry", attempt["retry_at"] or 0)
+    kind = outcome["status"]
+    uncertain_error = kind == "received_error" and outcome.get("error_class") == "transient" and not outcome.get("billing_evidence")
+    if resend and outcome.get("answer") is None and (kind == "outcome_unknown" or uncertain_error):
+        return Work(job.id, "resend_" + kind, attempt["retry_at"] or 0, attempt["attempt_id"])
+    return None
+
+
+def prepare(db, job, work, now):
+    if work.prepared_id is not None:
+        return work.prepared_id
+    previous = latest(db, job.id)
+    ordinal = previous["ordinal"] + 1 if previous else 1
+    attempt_id = digest("attempt", {"job_id": job.id, "ordinal": ordinal})
+    with db:
+        db.execute("""INSERT INTO attempts(attempt_id, job_id, ordinal, reason, resend_of_attempt_id,
+                      active_revision, adapter, wire, state, prepared_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'prepared', ?)""",
+                   (attempt_id, job.id, ordinal, work.reason, work.resend_of, job.active_revision,
+                    planner.offline_mapping(job.cell.request)["adapter"], encode(job.cell.request["wire"]), now))
+        db.execute("INSERT INTO exposures(job_id, attempt_id, state) VALUES (?, ?, 'reserved')", (job.id, attempt_id))
+    return attempt_id
+
+
+def mark_dispatched(db, attempt_id, now, wait):
+    with db:
+        updated = db.execute("""UPDATE attempts SET state='dispatched', dispatched_at=?, wait_seconds=?
+                                WHERE attempt_id=? AND state='prepared'""", (now, wait, attempt_id))
+        if updated.rowcount != 1:
+            raise StudyError("Attempt has already crossed the dispatch boundary")
+
+
+def receive(db, attempt_id, observation: TransportReceipt, now, latency, started=None):
+    with db:
+        updated = db.execute("""UPDATE attempts SET state='received', observation=?, observed_at=?, received_at=?,
+                                latency_seconds=?, transport_started_at=?
+                                WHERE attempt_id=? AND state='dispatched'""",
+                             (encode(asdict(observation)), now, now if observation.delivery == "received" else None,
+                              latency, started, attempt_id))
+        if updated.rowcount != 1:
+            raise StudyError("Receipt has no outstanding dispatch marker")
+
+
+def finish(db, job, attempt, jitter):
+    observed = json.loads(attempt["observation"])
+    result = normalize(job, observed)
+    evidence = result.get("billing_evidence")
+    if evidence:
+        exposure, cost = "uncharged", "0"
+    elif result["status"] in {"received_error", "outcome_unknown"}:
+        exposure, cost = "unresolved", None
+    else:
+        exposure, cost = "unpriced", None
+    eligible_at = None
+    now = attempt["observed_at"]
+    minimum = retry_hint(observed, now)
+    if result["safe_to_retry"] or result.get("error_class") == "transient":
+        backoff = min(60, 2 ** min(6, attempt["ordinal"] - 1))
+        eligible_at = now + max(minimum, backoff) + jitter(0, min(1.0, backoff / 4))
+    with db:
+        db.execute("UPDATE attempts SET state='finished', outcome=?, retry_at=? WHERE attempt_id=?",
+                   (encode(result), eligible_at, attempt["attempt_id"]))
+        db.execute("UPDATE exposures SET state=?, cost_usd=?, evidence=? WHERE attempt_id=?",
+                   (exposure, cost, encode(evidence) if evidence else None, attempt["attempt_id"]))
+        if minimum and result.get("error_class") == "transient":
+            db.execute("""INSERT INTO cooldowns VALUES (?, ?) ON CONFLICT(provider) DO UPDATE
+                          SET until_time=max(until_time, excluded.until_time)""", (job.provider, now + minimum))
+
+
+def recover(db, campaign, now, jitter):
+    rows = db.execute("SELECT * FROM attempts WHERE state IN ('dispatched','received') ORDER BY rowid").fetchall()
+    for attempt in rows:
+        if attempt["state"] == "dispatched":
+            missing = TransportReceipt(http_status=None, delivery="missing", issue="Dispatch marker has no durable receipt")
+            receive(db, attempt["attempt_id"], missing, now, None)
+            attempt = latest(db, attempt["job_id"])
+        finish(db, campaign.jobs[attempt["job_id"]], attempt, jitter)
