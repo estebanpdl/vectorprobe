@@ -3,7 +3,7 @@
 from collections import defaultdict
 from decimal import Decimal
 
-from .pricing import quote, snapshot, total_usd, usd
+from .pricing import money, quote, snapshot, total_usd, usd
 
 
 def _display(amount):
@@ -17,6 +17,23 @@ def show_budget(budget, balance):
           f" | outstanding unbounded {balance.unknown}")
 
 
+def show_fixture_spend(mode):
+    if mode == "fake":
+        print("Fixture provider spend USD 0. Each attempt reserves USD 0. The estimates use direct API list prices.")
+
+
+def show_zero_rates(request_prices):
+    zero_rates = defaultdict(set)
+    for request, prices in request_prices:
+        entry = prices["entry"] or {}
+        rates = entry.get("usd_per_million", {}) | {"search": entry.get("usd_per_search")}
+        components = [name for name, value in rates.items() if money(value) == 0]
+        if components:
+            zero_rates[request["provider"], request["model"]].update(components)
+    for (provider, model), names in sorted(zero_rates.items()):
+        print(f"{provider}/{model} configured zero rate: {', '.join(sorted(names))}")
+
+
 def show_costs(items, *, label):
     groups = defaultdict(list)
     for reason, request, prices in items:
@@ -27,7 +44,7 @@ def show_costs(items, *, label):
     incomplete = unbounded = 0
     print("Input estimate: UTF-8 bytes / 4 rounded up + 16 framing tokens; Haiku search adds 496."
           " Output estimate: up to 64 tokens. Each search-on estimate assumes one search."
-          " Reservations use published model limits. Retrieved text and actual output can change costs.")
+          " Direct reservations use published model limits. Retrieved text and actual output can change costs.")
     for (reason, provider, model, search), quotes in groups.items():
         subtotal = total_usd(q.subtotal for q in quotes)
         caps = [q.bound for q in quotes]
@@ -59,6 +76,9 @@ def show_costs(items, *, label):
 def proposal_costs(view):
     budget = view.budget
     show_budget(budget, view.balance)
+    show_zero_rates((c.request, snapshot(budget["catalog"], c.request)) for c in view.cells
+                    if c.admission.capability == "supported")
+    show_fixture_spend(view.transport)
     cap = budget.get("max_usd")
     if cap != view.previous_cap:
         print(f"Cap change USD {view.previous_cap or 'unlimited'} -> {cap or 'unlimited'}")
@@ -67,7 +87,7 @@ def proposal_costs(view):
             items = [(reason, c.request, snapshot(budget["catalog"], c.request))
                      for c in cells if c.admission.capability == "supported"]
             bounds = show_costs(items, label=label)
-            if cap is not None and items:
+            if view.transport == "direct" and cap is not None and items:
                 available = total_usd((Decimal(cap), view.balance.settled.copy_negate(), view.balance.reserved.copy_negate()))
                 blocked = len(bounds) if view.balance.unknown else sum(upper is None or upper > available for upper in bounds)
                 print(f"With the current balance, {blocked} of {len(bounds)} calls cannot reserve individually.", flush=True)
@@ -75,7 +95,8 @@ def proposal_costs(view):
 
 def resume_costs(items, budget, balance):
     show_budget(budget, balance)
+    show_zero_rates((request, prices) for _, request, prices in items)
     show_costs(items, label="Selected resume work")
     new = [quote(request, prices).bound for reason, request, prices in items if not reason.startswith("prepared ")]
-    print(f"Additional reservation upper USD {_display(None if None in new else total_usd(new))}"
+    print(f"Additional list-price upper USD {_display(None if None in new else total_usd(new))}"
           f" | already prepared {len(items) - len(new)}", flush=True)

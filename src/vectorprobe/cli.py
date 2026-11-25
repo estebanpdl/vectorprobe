@@ -11,7 +11,7 @@ from .auth.commands import manage
 from .auth.schema import AuthError, ENVIRONMENT
 from .campaign import Preview, preview
 from .planner import Plan, compile_plan
-from .preflight import proposal_costs, resume_costs
+from .preflight import proposal_costs, resume_costs, show_fixture_spend
 from .results import results_path
 from .runner import publish, resume
 from .schema import StudyError
@@ -83,8 +83,9 @@ def _resume_preflight(campaign, counts, resend, outstanding):
           f"transient received_error={counts['resend_received_error']}")
     selected = sum(counts.values()) if resend else 0
     print(f"Selected replacements: {selected}. Transport: {campaign.manifest['transport_mode']}.")
+    show_fixture_spend(campaign.manifest["transport_mode"])
     if selected:
-        print("A replacement can duplicate an earlier dispatch. Prior billing exposure stays in attempts.jsonl.")
+        print("A replacement can duplicate an earlier dispatch. Both attempts remain in attempts.jsonl.")
     for row in outstanding:
         amount = "unbounded" if row["upper_usd"] is None else row["upper_usd"]
         print(f"Exposure {row['state']} | job {row['job_id']} | attempt {row['attempt_id']} | USD {amount}")

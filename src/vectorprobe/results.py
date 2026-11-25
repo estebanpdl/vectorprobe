@@ -38,7 +38,8 @@ def _attempt_record(row, job, mode):
     outcome = json.loads(row["outcome"]) if row["outcome"] else {}
     request = job.cell.request
     sdk = observation.get("sdk_receipt") or {}
-    mode = sdk.get("transport_mode", mode)
+    if mode == "direct":
+        mode = sdk.get("transport_mode", mode)
     scope = "offline" if mode == "fake" else "direct"
     raw_request = sdk.get("raw_request") if sdk or mode == "direct" else json.loads(row["wire"])
     accounting = json.loads(row["accounting"]) if row["accounting"] else None

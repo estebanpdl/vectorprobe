@@ -145,7 +145,7 @@ class CliTests(StudyCase):
         self.assertNotIn("instructions", row["raw_request"])
         self.assertEqual((row["search"]["sent"], row["search"]["observed"]), (True, "unknown"))
         self.assertIsNone(row["usage"])
-        self.assertIsNone(row["cost_usd"])
+        self.assertEqual((row["cost_usd"], row["cost_kind"]), ("0", "fixture"))
 
     def test_received_error_through_entry_point(self):
         body = {"status": "failed", "error": {"code": "invalid_request", "message": "fixture failure"}, "extra": 17}

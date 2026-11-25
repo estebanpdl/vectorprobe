@@ -120,7 +120,7 @@ def prepare(db, job, work, now, budget, revision, mode):
     with db:
         db.execute("BEGIN IMMEDIATE")
         if work.prepared_id is not None:
-            reserve(db, job, work, work.prepared_id, budget, revision)
+            reserve(db, job, work, work.prepared_id, budget, revision, mode)
             return work.prepared_id
         previous = latest(db, job.id)
         ordinal = previous["ordinal"] + 1 if previous else 1
@@ -130,7 +130,7 @@ def prepare(db, job, work, now, budget, revision, mode):
                       active_revision, adapter, wire, state, prepared_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'prepared', ?)""",
                    (attempt_id, job.id, ordinal, work.reason, work.resend_of, job.active_revision,
                     adapter, encode(job.cell.request["wire"]), now))
-        reserve(db, job, work, attempt_id, budget, revision)
+        reserve(db, job, work, attempt_id, budget, revision, mode)
     return attempt_id
 
 
@@ -153,7 +153,7 @@ def receive(db, attempt_id, observation: TransportReceipt, now, latency, started
             raise StudyError("Receipt has no outstanding dispatch marker")
 
 
-def finish(db, job, attempt, jitter):
+def finish(db, job, attempt, jitter, mode):
     observed = json.loads(attempt["observation"])
     result = normalize(job, observed)
     evidence = result.get("billing_evidence")
@@ -161,7 +161,8 @@ def finish(db, job, attempt, jitter):
     if stored is None:
         raise StudyError("Saved attempt has no exposure record")
     prices = json.loads(stored[0]) if stored[0] else {}
-    exposure, cost, accounting = account(job.cell.request, prices, observed, result)
+    fixture = mode == "fake" or (observed.get("sdk_receipt") or {}).get("transport_mode") == "fake"
+    exposure, cost, accounting = account(job.cell.request, prices, observed, result, fixture=fixture)
     eligible_at = None
     now = attempt["observed_at"]
     minimum = retry_hint(observed, now)
@@ -189,4 +190,4 @@ def recover(db, campaign, now, jitter):
             missing = TransportReceipt(http_status=None, delivery="missing", issue="Dispatch marker has no durable receipt")
             receive(db, attempt["attempt_id"], missing, now, None)
             attempt = latest(db, attempt["job_id"])
-        finish(db, job, attempt, jitter)
+        finish(db, job, attempt, jitter, campaign.manifest["transport_mode"])

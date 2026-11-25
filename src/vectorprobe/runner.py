@@ -111,7 +111,7 @@ class Scheduler:
         job, work = self.running.pop(future)
         self.active[job.provider] -= 1
         future.result()
-        attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter)
+        attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter, self.mode)
         cooldown = self.db.execute("SELECT until_time FROM cooldowns WHERE provider=?", (job.provider,)).fetchone()
         if cooldown:
             self.cooldowns[job.provider] = cooldown[0]
@@ -174,7 +174,7 @@ def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=
         view = compare(plan, campaign, db)
         preflight(plan, view)
         enable_wal(db)
-        upgrade(db)
+        upgrade(db, view.transport)
         admit(db, plan, campaign, view, clock.now(), fault)
         campaign = read_campaign(db, plan.run_id)
         attempts.recover(db, campaign, clock.now(), clock.jitter)
@@ -194,7 +194,7 @@ def resume(locator, transport, preflight, *, resend=False, clock=None, fault=no_
         if campaign.revision == 0:
             raise StudyError("No admitted revision. Run the study to finish initial admission.")
         enable_wal(db)
-        upgrade(db)
+        upgrade(db, campaign.manifest["transport_mode"])
         campaign = pin_legacy_prices(db, campaign)
         attempts.recover(db, campaign, clock.now(), clock.jitter)
         candidates = _work(db, campaign, campaign.jobs, resend=True)

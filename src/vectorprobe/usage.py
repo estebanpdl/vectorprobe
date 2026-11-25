@@ -108,7 +108,7 @@ def search_usage(provider, requested, body, usage, evidence):
     return count, None
 
 
-def account(request, prices, observation, outcome):
+def account(request, prices, observation, outcome, *, fixture=False):
     body = _object(observation.get("body"))
     provider = request["provider"]
     usage = _object(body.get("usageMetadata" if provider == "gemini" else "usage"))
@@ -124,6 +124,8 @@ def account(request, prices, observation, outcome):
                     "cached_input": units.get("cached") if usage else None,
                     "cache_write": sum(writes) if usage and None not in writes else None,
                     "reasoning": reasoning if usage else None}
+    if fixture:
+        return "uncharged", "0", {"kind": "fixture", "token_counts": token_counts}
     entry = prices.get("entry") or {}
     counts = dict(units)
     costs, missing = {}, []

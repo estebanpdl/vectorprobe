@@ -99,6 +99,7 @@ class LiveCampaignTests(StudyCase):
         directory = next(self.root.rglob("results.jsonl")).parent
         for row in records(directory):
             self.assertEqual((row["transport_mode"], row["search"]["scope"]), ("fake", "offline"))
+            self.assertEqual((row["cost_kind"], row["cost_usd"], row["outstanding_exposure"]), ("fixture", "0", []))
         self.assertEqual(self.cli("resume", Mock(side_effect=AssertionError)), 0)
         self.assertEqual(len(calls), 6)
 

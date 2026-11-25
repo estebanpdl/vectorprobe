@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 import json
 
-from .journal import encode
+from .journal import FINISHED_SDK_FIXTURE, FORMAT, encode
 from .pricing import load_catalog, money, quote, snapshot, total_usd, usd
 from .schema import StudyError
 
@@ -46,9 +46,18 @@ def balance(db, excluding=None):
     if db is None:
         return result
     columns = "attempt_id, state, cost_usd"
-    if db.execute("PRAGMA user_version").fetchone()[0] >= 2:
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version >= 2:
         columns += ", reservation_usd, accounting"
-    for row in db.execute(f"SELECT {columns} FROM exposures"):
+    # A read-only preview can see an older journal before its first writer upgrades it.
+    where = ""
+    if version < FORMAT:
+        saved = db.execute("""SELECT json_extract(manifest,'$.transport_mode') FROM revisions
+                              ORDER BY revision DESC LIMIT 1""").fetchone()
+        if saved and saved[0] == "fake":
+            return result
+        where = f" WHERE NOT {FINISHED_SDK_FIXTURE}"
+    for row in db.execute(f"SELECT {columns} FROM exposures{where}"):
         if excluding is not None and row["attempt_id"] == excluding:
             continue
         if row["state"] in ("settled", "uncharged"):
@@ -96,24 +105,31 @@ def check_cap(db, cap, upper, *, excluding=None):
                       f"+ attempt {usd(upper)} exceeds USD {cap}")
 
 
-def reserve(db, job, work, attempt_id, budget, revision):
+def reserve(db, job, work, attempt_id, budget, revision, mode):
+    fixture = mode == "fake"
+    state = "uncharged" if fixture else "reserved"
     existing = None
     if work.prepared_id is not None:
         existing = db.execute("SELECT * FROM exposures WHERE attempt_id=?", (attempt_id,)).fetchone()
-        if existing is None or existing["state"] != "reserved":
+        if existing is None or existing["state"] != state:
             raise StudyError("Prepared attempt has no active reservation")
     if existing is not None and existing["price_snapshot"] is not None:
-        check_cap(db, budget.get("max_usd"), money(existing["reservation_usd"]), excluding=attempt_id)
+        if not fixture:
+            check_cap(db, budget.get("max_usd"), money(existing["reservation_usd"]), excluding=attempt_id)
         return
     prices = snapshot(budget["catalog"], job.cell.request)
-    estimate = quote(job.cell.request, prices)
-    if budget.get("max_usd") is not None and estimate.limits:
-        raise CapStop(", ".join(estimate.limits))
-    check_cap(db, budget.get("max_usd"), estimate.bound, excluding=attempt_id)
-    values = (usd(estimate.bound), encode(prices), revision, attempt_id)
+    upper = Decimal(0)
+    if not fixture:
+        estimate = quote(job.cell.request, prices)
+        if budget.get("max_usd") is not None and estimate.limits:
+            raise CapStop(", ".join(estimate.limits))
+        upper = estimate.bound
+        check_cap(db, budget.get("max_usd"), upper, excluding=attempt_id)
+    values = (usd(upper), encode(prices), revision, attempt_id)
     if existing is None:
-        db.execute("""INSERT INTO exposures(reservation_usd,price_snapshot,pricing_revision,attempt_id,job_id,state)
-                      VALUES (?,?,?,?,?,'reserved')""", (*values, job.id))
+        db.execute("""INSERT INTO exposures(reservation_usd,price_snapshot,pricing_revision,attempt_id,
+                      job_id,state,cost_usd,accounting) VALUES (?,?,?,?,?,?,?,?)""",
+                   (*values, job.id, state, "0" if fixture else None, encode({"kind": "fixture"}) if fixture else None))
     else:
         # A legacy prepared attempt never crossed the dispatch marker and can still be priced.
         db.execute("""UPDATE exposures SET reservation_usd=?,price_snapshot=?,pricing_revision=?
