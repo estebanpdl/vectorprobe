@@ -1,1 +1,1 @@
-"""One-shot SDK adapters for direct, search-off requests."""
+"""Direct provider request shapes, SDK adapters and response evidence."""

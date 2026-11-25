@@ -5,10 +5,13 @@ from email.utils import parsedate_to_datetime
 import json
 import math
 
-from .adapter import TransportReceipt, extract
+from .adapter import TransportReceipt
+from .campaign import verify_cell
 from .journal import encode
 from . import planner
 from .planner import digest
+from .providers.evidence import is_error_response, received_error, successful
+from .providers.search_evidence import search_evidence
 from .schema import StudyError
 from .settings import ENDPOINTS
 
@@ -49,19 +52,18 @@ def normalize(job, observed):
     if delivery != "received":
         raise StudyError("Unknown transport delivery evidence")
     status = observed["http_status"]
-    if (status is not None and not 200 <= status < 300) or (isinstance(body, dict) and (
-            body.get("error") is not None or body.get("status") == "failed")):
-        from .providers.evidence import received_error
-        result = received_error(job.provider, status, body)
-        req = job.cell.request
-        if (req["web_search"] or req["region"] or req["route"] or
+    req = job.cell.request
+    if is_error_response(status, body):
+        result = received_error(job.provider, status, body, search_requested=req["web_search"])
+        if (req["region"] or req["route"] or
                 (req["endpoint"], req["api_version"]) != ENDPOINTS[job.provider]):
             result.update(billing_evidence=None, safe_to_retry=False)
         evidence = observed.get("billing_evidence")
         if isinstance(evidence, dict) and evidence.get("kind") in {"documented_unbilled", "measured_unbilled"}:
             result.update(billing_evidence=evidence, safe_to_retry=result["error_class"] == "transient")
-        return result | {"observed": "unknown"}
-    return asdict(extract(body, job.cell.admission.coordinate.search_requested)) | {"safe_to_retry": False}
+        search = search_evidence(job.provider, body, req["web_search"]) if isinstance(body, dict) else None
+        return result | {"observed": search["observed"] if search else "unknown", "search_evidence": search}
+    return successful(job.provider, body, req["web_search"]) | {"safe_to_retry": False}
 
 
 def latest(db, job_id):
@@ -166,8 +168,12 @@ def finish(db, job, attempt, jitter):
 def recover(db, campaign, now, jitter):
     rows = db.execute("SELECT * FROM attempts WHERE state IN ('dispatched','received') ORDER BY rowid").fetchall()
     for attempt in rows:
+        job = campaign.jobs[attempt["job_id"]]
+        verify_cell(job.cell, active=True)
+        if attempt["active_revision"] != job.active_revision or attempt["wire"] != encode(job.cell.request["wire"]):
+            raise StudyError("Recorded attempt differs from the saved request")
         if attempt["state"] == "dispatched":
             missing = TransportReceipt(http_status=None, delivery="missing", issue="Dispatch marker has no durable receipt")
             receive(db, attempt["attempt_id"], missing, now, None)
             attempt = latest(db, attempt["job_id"])
-        finish(db, campaign.jobs[attempt["job_id"]], attempt, jitter)
+        finish(db, job, attempt, jitter)

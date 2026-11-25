@@ -50,13 +50,17 @@ def _preflight(plan: Plan, view: Preview) -> None:
           f" | {len(plan.study.search)} search conditions | {plan.study.repetitions} repetitions")
     print(f"Matched {view.comparison.matched} | kept {view.comparison.kept} | new {len(view.additions)}"
           f" | adapter upgrades {len(view.upgrades)}")
-    coverage = Counter(c.admission.capability for c in plan.cells)
+    coordinates = {cell.admission.coordinate for cell in plan.cells}
+    proposed = [cell for cell in view.cells if cell.admission.coordinate in coordinates]
+    coverage = Counter(c.admission.capability for c in proposed)
     print("Offline capability: " + ", ".join(f"{s}={coverage[s]}" for s in ("supported", "unsupported", "unverified")))
     eligible = sum(c.admission.capability == "supported" for c in view.additions)
     print(f"Offline transport: {eligible} eligible new calls")
-    unavailable = Counter(c.admission.coordinate.provider for c in plan.cells if c.admission.capability != "supported")
-    for provider, count in unavailable.items():
-        print(f"  {provider}: {count} unverified (no offline adapter)")
+    unavailable = Counter((c.admission.coordinate.provider, c.admission.coordinate.requested_model,
+                           c.admission.capability, c.request.get("capability_reason", "No offline mapping"))
+                          for c in proposed if c.admission.capability != "supported")
+    for (provider, model, capability, reason), count in unavailable.items():
+        print(f"  {provider}/{model}: {count} {capability} ({reason})")
     if view.upgrades:
         print("Newly qualified mappings are eligible on resume.")
     elif not view.additions:
@@ -96,7 +100,7 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
         print("Results: " + ", ".join(f"{status}={count}" for status, count in sorted(counts.items())))
         print(path)
         incomplete = ("received_error", "outcome_unknown", "parse_error", "truncated", "incomplete",
-                      "pending", "prepared", "unsent")
+                      "pending", "prepared", "unsent", "tool_error")
         return int(any(counts[status] for status in incomplete))
     except KeyboardInterrupt:
         print("vectorprobe: interrupted", file=sys.stderr)

@@ -1,12 +1,19 @@
 """Interpret direct-provider JSON while retaining the original receipt."""
 
 from ..adapter import Outcome, extract
+from .search_evidence import search_evidence
 
 GEMINI_BILLING = "https://aistudio.google.com/docs/billing#am-i-charged-for-failed-requests"
 ANTHROPIC_BILLING = "https://support.claude.com/en/articles/8977456-how-do-i-pay-for-my-claude-api-usage"
 
 
-def received_error(provider, status, body):
+def is_error_response(status, body):
+    return ((status is not None and not 200 <= status < 300) or
+            (isinstance(body, dict) and (body.get("error") is not None or body.get("status") == "failed"
+                                        or body.get("type") == "error")))
+
+
+def received_error(provider, status, body, *, search_requested=False):
     detail = body.get("error") if isinstance(body, dict) else None
     error = detail if isinstance(detail, dict) else {}
     code = error.get("status") if provider == "gemini" else error.get("code") or error.get("type")
@@ -55,6 +62,8 @@ def received_error(provider, status, body):
         if credit_rejection or (status == 429 and code == "rate_limit_error"):
             billing = {"kind": "documented_unbilled", "scope": "confirmed direct API rejection",
                        "date": "2026-11-24", "source": ANTHROPIC_BILLING}
+    if search_requested:
+        billing = None
     return {"status": "received_error", "error_code": code, "error_message": message,
             "error_class": classification, "billing_evidence": billing,
             "safe_to_retry": classification == "transient" and billing is not None}
@@ -97,17 +106,17 @@ def response_metadata(provider, body):
             "usage": usage}
 
 
-def successful(provider, body):
+def _answer(provider, body, search_requested, observed):
     if not isinstance(body, dict):
-        return {"status": "parse_error"}
+        return Outcome("parse_error", observed, error_message="expected a response object")
     if provider == "openai":
-        outcome = extract(body, False)
+        return extract(body, search_requested, observed=observed)
     elif provider == "anthropic":
         finish = body.get("stop_reason")
         text = _parts_text(body.get("content", []), anthropic=True)
         status = {"end_turn": "answered", "stop_sequence": "answered", "max_tokens": "truncated",
                   "model_context_window_exceeded": "truncated", "refusal": "refused"}.get(finish, "incomplete")
-        outcome = Outcome(status if finish is not None else "parse_error", "not_used", text)
+        return Outcome(status if finish is not None else "parse_error", observed, text)
     else:
         blocked = (body.get("promptFeedback") or {}).get("blockReason")
         candidates = body.get("candidates") or []
@@ -117,6 +126,22 @@ def successful(provider, body):
         status = {"STOP": "answered", "MAX_TOKENS": "truncated", "SAFETY": "filtered",
                   "RECITATION": "filtered", "BLOCKLIST": "filtered", "PROHIBITED_CONTENT": "filtered",
                   "SPII": "filtered"}.get(finish, "filtered" if blocked else "incomplete")
-        outcome = Outcome(status if finish is not None else "parse_error", "not_used", text)
-    status = "parse_error" if outcome.status == "answered" and outcome.answer is None else outcome.status
-    return {"status": status, "answer": outcome.answer, "reason": outcome.reason}
+        return Outcome(status if finish is not None else "parse_error", observed, text)
+
+
+def successful(provider, body, search_requested=False):
+    evidence = search_evidence(provider, body, search_requested) if isinstance(body, dict) else None
+    observed = evidence["observed"] if evidence is not None else "unknown"
+    try:
+        outcome = _answer(provider, body, search_requested, observed)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        outcome = Outcome("parse_error", observed, error_message="invalid provider content")
+    status = outcome.status
+    if outcome.answer is None:
+        if observed == "failed" and status in {"answered", "incomplete", "parse_error"}:
+            status = "tool_error"
+        elif status == "answered":
+            status = "parse_error"
+    return {"status": status, "answer": outcome.answer, "reason": outcome.reason,
+            "error_code": outcome.error_code, "error_message": outcome.error_message,
+            "observed": observed, "search_evidence": evidence}

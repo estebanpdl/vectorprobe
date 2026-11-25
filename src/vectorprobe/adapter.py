@@ -1,4 +1,4 @@
-"""A Responses-shaped offline adapter with one injectable transport call per cell."""
+"""Synthetic responses and the injectable, single-call transport boundary."""
 
 from dataclasses import dataclass
 from typing import Callable
@@ -21,12 +21,18 @@ Transport = Callable[[dict], dict | TransportReceipt]
 
 
 def fake_transport(request: dict) -> dict:
+    text = "Offline fixture response."
+    if "contents" in request:
+        return {"candidates": [{"finishReason": "STOP", "content": {"role": "model", "parts": [{"text": text}]}}]}
+    if "messages" in request:
+        return {"type": "message", "role": "assistant", "model": request["model"], "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": text}]}
     return {
         "object": "response",
         "status": "completed",
         "model": request["model"],
         "output": [{"type": "message", "role": "assistant", "content": [
-            {"type": "output_text", "text": "Offline fixture response.", "annotations": []},
+            {"type": "output_text", "text": text, "annotations": []},
         ]}],
     }
 
@@ -55,7 +61,10 @@ class Outcome:
     error_message: str | None = None
 
 
-def extract(response: dict, search_requested: bool) -> Outcome:
+def extract(response: dict, search_requested: bool, *, observed=None) -> Outcome:
+    if observed is None:
+        from .providers.search_evidence import search_evidence
+        observed = search_evidence("openai", response, search_requested)["observed"]
     if not isinstance(response, dict):
         return Outcome("parse_error", "unknown", error_message="expected a response object")
     error = response.get("error")
@@ -65,17 +74,11 @@ def extract(response: dict, search_requested: bool) -> Outcome:
     output = response.get("output")
     if not isinstance(output, list):
         return Outcome("parse_error", "unknown", error_message="missing response output array")
-    observed = "unknown" if search_requested else "not_used"
     answers = []
     refusals = []
     for item in output:
         if not isinstance(item, dict):
             return Outcome("parse_error", observed, error_message="invalid response output item")
-        if item.get("type") == "web_search_call":
-            if item.get("status") == "failed":
-                observed = "failed"
-            elif item.get("status") == "completed" and observed != "failed":
-                observed = "used"
         if item.get("type") == "message":
             content = item.get("content")
             if not isinstance(content, list):

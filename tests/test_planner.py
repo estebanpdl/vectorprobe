@@ -44,7 +44,7 @@ class PlannerTests(StudyCase):
         comparison = compare_cells(original, adhoc)
         self.assertEqual((comparison.matched, comparison.kept, comparison.added), (0, 4, adhoc))
         self.assertEqual(compare_cells(original, []).union, original)
-        models = BASE.replace('["model-a"]', '["model-a","model-b"]') + ROW + SECOND
+        models = BASE.replace('["gpt-6-luna"]', '["gpt-6-luna","model-b"]') + ROW + SECOND
         comparison = compare_cells(original, admissions(compile_plan(self.study(models, runs=2))))
         self.assertEqual((comparison.matched, comparison.kept, len(comparison.added)), (4, 0, 4))
         self.assertTrue(all(a.coordinate.requested_model == "model-b" for a in comparison.added))
