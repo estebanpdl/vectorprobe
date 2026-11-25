@@ -5,9 +5,10 @@ from importlib.metadata import version
 import httpx2
 
 from ..settings import ENDPOINTS
-from .evidence import received_error, response_metadata, successful
+from .evidence import is_error_response, received_error, response_metadata, successful
 from .redaction import sanitize
 from .requests import OPERATIONS, PACKAGES, prepare
+from .search_evidence import search_evidence, search_record
 from .transport import Exchange
 
 
@@ -38,7 +39,9 @@ def _send(provider, arguments, key, http, timeout):
 def collect(request, key, timeout, transport=None):
     provider = request["provider"]
     endpoint, arguments = prepare(request)
-    wire = Exchange(endpoint, transport if transport is not None else httpx2.HTTPTransport(retries=0, trust_env=False))
+    boundary = transport if transport is not None else httpx2.HTTPTransport(retries=0, trust_env=False)
+    fixture = isinstance(boundary, httpx2.MockTransport)
+    wire = Exchange(endpoint, boundary)
     with httpx2.Client(transport=wire, trust_env=False, follow_redirects=False, timeout=timeout) as http:
         try:
             _send(provider, arguments, key, http, timeout)
@@ -51,7 +54,8 @@ def collect(request, key, timeout, transport=None):
     receipt = {
         "provider": provider, "adapter": f"{provider}-direct/1", "sdk": package, "sdk_version": version(package),
         "operation": OPERATIONS[provider], "api_version": request["api_version"], "endpoint": endpoint,
-        "requested_model": request["model"], "search_requested": False,
+        "requested_model": request["model"], "search_requested": request["web_search"],
+        "transport_mode": "fake" if fixture else "direct",
         "dispatched": wire.dispatched, "http_status": wire.status, "request_id": wire.request_id,
         "retry_after": wire.retry_after, "latency_seconds": wire.latency, "raw_format": "http_json",
         "started_at": wire.started_at, "ended_at": wire.ended_at,
@@ -68,17 +72,18 @@ def collect(request, key, timeout, transport=None):
                            safe_to_retry=bool(wire.unsent_reason),
                            raw_issue=wire.unsent_reason or "request did not reach the HTTP transport",
                            billing_evidence={"kind": "proven_unsent", "source": "transport boundary"}, cost_usd="0")
-    elif not 200 <= wire.status < 300 or (isinstance(body, dict) and (
-            body.get("error") is not None or body.get("status") == "failed" or body.get("type") == "error")):
-        receipt.update(received_error(provider, wire.status, body), receipt="received_error")
+    elif is_error_response(wire.status, body):
+        receipt.update(received_error(provider, wire.status, body, search_requested=request["web_search"]),
+                       receipt="received_error")
+        if isinstance(body, dict):
+            receipt["search_evidence"] = search_evidence(provider, body, request["web_search"])
         if receipt["billing_evidence"]:
             receipt["cost_usd"] = "0"
     else:
         receipt["receipt"] = "received"
-        try:
-            receipt.update(successful(provider, body))
-        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
-            receipt.update(status="parse_error")
+        receipt.update(successful(provider, body, request["web_search"]))
+    receipt["search"] = search_record(request | {"wire": wire.request}, receipt["receipt"],
+                                      receipt.pop("search_evidence", None), "offline" if fixture else "direct")
     if isinstance(body, dict) and receipt["request_id"] is None:
         receipt["request_id"] = body.get("request_id")
     return sanitize(receipt, [key], receipt=True)

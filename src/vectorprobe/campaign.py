@@ -5,8 +5,10 @@ import json
 from pathlib import Path
 
 from . import planner
+from .adapter import wire_request
 from .journal import check_directory, connect, encode
 from .planner import Admission, Cell, Comparison, Coordinate, Plan, campaign_id, compare_cells, job_identity, research_digest
+from .providers.capabilities import LEGACY_OPENAI
 from .schema import StudyError, text
 from .study import read_toml
 
@@ -118,7 +120,8 @@ class Preview:
 
 def _upgrade_allowed(db, job: Job, proposed: Cell) -> bool:
     old = job.cell
-    derived = {"adapter", "sdk", "sdk_version", "operation", "wire", "api_version"}
+    derived = {"adapter", "sdk", "sdk_version", "operation", "wire", "api_version",
+               "capability_reason", "capability_matrix"}
     if not (old.endpoint_explicit or proposed.endpoint_explicit):
         derived.add("endpoint")
     def intent(request):
@@ -134,14 +137,41 @@ def _upgrade_allowed(db, job: Job, proposed: Cell) -> bool:
     return evidence.fetchone() is None
 
 
+def _target(request):
+    return tuple(request[k] for k in ("provider", "model", "endpoint", "api_version", "region", "route"))
+
+
+def _legacy_openai_cell(cell, existing):
+    """Keep an existing fixture pair on its original implicit service tier."""
+    request = cell.request
+    wire = wire_request(request)
+    if cell.admission.capability == "supported":
+        if request["operation"] != "responses.create" or request["wire"] != wire | {"service_tier": "default"}:
+            return cell
+    elif not existing:
+        return cell
+    request = request | {"wire": wire, "adapter": LEGACY_OPENAI, "operation": "responses.create"}
+    if cell.admission.capability != "supported":
+        request["capability_reason"] = "Retained original offline fixture mapping"
+    fingerprint = research_digest(request)
+    admission = cell.admission
+    return replace(cell, request=request, admission=replace(
+        admission, capability="supported", request_digest=fingerprint,
+        job_id=job_identity(admission.run_id, admission.coordinate, fingerprint)))
+
+
 def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
     known = {job.cell.admission.coordinate: job for job in campaign.jobs.values()}
     active = {coordinate: job.cell for coordinate, job in known.items()}
     upgrades = []
     candidates = []
+    legacy_targets = {_target(job.cell.request) for job in known.values()
+                      if job.cell.request["adapter"] == LEGACY_OPENAI}
     for cell in plan.cells:
-        verify_cell(cell, active=True)
         job = known.get(cell.admission.coordinate)
+        if _target(cell.request) in legacy_targets and (job is None or job.cell.request["adapter"] == LEGACY_OPENAI):
+            cell = _legacy_openai_cell(cell, existing=job is not None)
+        verify_cell(cell, active=True)
         if job is not None:
             cell = replace(cell, admission=replace(cell.admission, job_id=job.id))
             if cell.admission != job.cell.admission and _upgrade_allowed(db, job, cell):

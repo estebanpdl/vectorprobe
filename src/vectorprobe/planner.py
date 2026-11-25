@@ -7,6 +7,8 @@ from itertools import product
 from typing import Iterable
 
 from .adapter import wire_request
+from .providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess
+from .providers.requests import OPERATIONS, fixture_wire
 from .schema import StudyError
 from .study import Study
 
@@ -33,7 +35,7 @@ def job_identity(run_id: str, coordinate: Coordinate, request_digest: str) -> st
 def research_digest(request: dict) -> str:
     if not isinstance(request, dict):
         raise ValueError("expected a saved request object")
-    provenance = {"adapter", "sdk", "sdk_version"}
+    provenance = {"adapter", "sdk", "sdk_version", "capability_matrix", "capability_reason"}
     return digest("research-request", {key: value for key, value in request.items() if key not in provenance})
 
 
@@ -74,10 +76,20 @@ def campaign_id(study_id: str, key: str) -> str:
 
 
 def offline_mapping(request: dict) -> dict:
-    if request["provider"] == "openai":
-        return {"adapter": "openai-responses-fixture/1", "operation": "responses.create",
-                "wire": wire_request(request)}
-    return {"adapter": "unimplemented/1", "operation": None, "wire": None}
+    provider = request["provider"]
+    saved = request.get("adapter")
+    if saved == LEGACY_OPENAI and provider == "openai":
+        return {"adapter": saved, "operation": OPERATIONS[provider], "wire": wire_request(request)}
+    if saved == "unimplemented/1":
+        return {"adapter": saved, "operation": None, "wire": None}
+    if saved is not None and saved != ADAPTERS.get(provider):
+        raise StudyError(f"Unknown saved request mapping {saved} for {provider}")
+    capability, reason = assess(request)
+    provenance = {"capability_matrix": MATRIX_VERSION, "capability_reason": reason}
+    if saved is None and capability != "supported":
+        return {"adapter": "unimplemented/1", "operation": None, "wire": None, **provenance}
+    return {"adapter": ADAPTERS[provider], "operation": OPERATIONS[provider],
+            "wire": fixture_wire(request), **provenance}
 
 
 def compile_plan(study: Study) -> Plan:
@@ -94,10 +106,12 @@ def compile_plan(study: Study) -> Plan:
                 "web_search": search, "search_options": target.search if search else {},
             }
             request.update(offline_mapping(request))
-            requests[search] = (request, research_digest(request))
+            capability = "supported"
+            if request["wire"] is None:
+                capability = "unsupported" if assess(request)[0] == "unsupported" else "unverified"
+            requests[search] = (request, research_digest(request), capability)
         for repetition, search in product(range(1, study.repetitions + 1), study.search):
-            request, fingerprint = requests[search]
-            capability = "supported" if request["wire"] is not None else "unverified"
+            request, fingerprint, capability = requests[search]
             coord = Coordinate(query.id, target.provider, target.model, search, repetition)
             job_id = job_identity(run_id, coord, fingerprint)
             admission = Admission(run_id, job_id, coord, fingerprint, query.language, query.narrative,

@@ -12,7 +12,7 @@ languages = ["en", "es"]
 [output]
 directory = "observations"
 [providers.openai]
-models = ["model-a"]
+models = ["gpt-6-luna"]
 """
 ROW = """
 [[queries.inline]]

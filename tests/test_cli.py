@@ -57,19 +57,19 @@ class CliTests(StudyCase):
         self.assertFalse((self.root / "results").exists())
         result = self.child([console, "run", str(self.path)])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("answered=8, unverified=8", result.stdout)
+        self.assertIn("answered=16", result.stdout)
         rows = self.rows()
         self.assertEqual(len({r["job_id"] for r in rows}), 16)
         self.assertTrue(all(r["transport_mode"] == "fake" and r["schema_version"] == 1 for r in rows))
         for row in rows:
             if row["provider"] == "gemini":
-                self.assertIsNone(row["raw_request"])
-                self.assertIsNone(row["attempt_id"])
-                self.assertEqual(row["search"]["observed"], "not_applicable")
+                self.assertIn("contents", row["raw_request"])
+                self.assertIsNotNone(row["attempt_id"])
+                self.assertEqual(row["search"]["observed"], "unknown")
 
     def test_console_with_keys_still_uses_only_the_offline_transport(self):
         from vectorprobe.auth.schema import ENVIRONMENT
-        self.write(EXAMPLE.read_text("utf-8"))
+        self.write(EXAMPLE.read_text("utf-8") + '\n[providers.anthropic]\nmodels=["claude-haiku-4-5"]\n')
         # A real adapter worker would start another Python process even while its
         # own network was denied. Fail on the process boundary as well.
         startup = self.root / "isolated-startup"
@@ -78,7 +78,8 @@ class CliTests(StudyCase):
             f"import runpy, sys\nrunpy.run_path({sitecustomize.__file__!r})\n"
             "def deny(event, args):\n"
             "    if event == 'subprocess.Popen' or (event == 'import' and args[0].startswith("
-            "('openai', 'anthropic', 'google.genai', 'vectorprobe.providers'))):\n"
+            "('openai', 'anthropic', 'google.genai', 'vectorprobe.providers.direct', "
+            "'vectorprobe.providers.worker', 'vectorprobe.providers.sdk', 'vectorprobe.providers.transport'))):\n"
             "        raise AssertionError('unexpected provider dispatch')\n"
             "sys.addaudithook(deny)\n", encoding="utf-8")
         env = {name: "never-in-results" for name in ENVIRONMENT.values()}
@@ -95,9 +96,9 @@ class CliTests(StudyCase):
                 publish(pending, Mock(side_effect=AssertionError), lambda *_: None, fault=interrupt)
             recovered = self.child([shutil.which("vectorprobe"), "resume", str(self.path)], startup=startup)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("answered=8, unverified=8", result.stdout)
+        self.assertIn("answered=24", result.stdout)
         self.assertEqual(recovered.returncode, 0, recovered.stderr)
-        self.assertIn("answered=12, unverified=12", recovered.stdout)
+        self.assertIn("answered=36", recovered.stdout)
         rows = self.rows()
         self.assertTrue(all(r["transport_mode"] == "fake" for r in rows))
         self.assertNotIn("never-in-results", json.dumps(rows) + result.stdout + result.stderr)
@@ -123,7 +124,8 @@ class CliTests(StudyCase):
         code, _, err = self.cli("run", "--query", prompt, "--language", "es", transport=transport)
         self.assertEqual(code, 0, err)
         off, on = self.rows()
-        common = {"model": "model-a", "input": prompt, "instructions": "  guide  ", "reasoning": {"effort": "low"}}
+        common = {"model": "gpt-6-luna", "input": prompt, "instructions": "  guide  ",
+                  "reasoning": {"effort": "low"}, "service_tier": "default"}
         self.assertEqual(received[0], common)
         self.assertEqual(received[1], common | {"tools": [{"type": "web_search"}], "tool_choice": "auto",
                                                 "include": ["web_search_call.action.sources"]})

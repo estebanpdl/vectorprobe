@@ -1,9 +1,8 @@
 from collections import Counter
 from email.utils import formatdate
 from threading import Event, Lock
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
-from vectorprobe import planner
 from vectorprobe.adapter import TransportReceipt, fake_transport
 from vectorprobe.attempts import retry_hint
 from vectorprobe.planner import compile_plan
@@ -113,33 +112,29 @@ max_in_flight=2
 [providers.openai.limits]
 max_in_flight=1
 [providers.gemini]
-models=["model-b"]
+models=["gemini-3.5-flash-lite"]
 [providers.gemini.limits]
 max_in_flight=1
 """
-        mapping = planner.offline_mapping
-        def qualified(request):
-            return mapping(request | {"provider": "openai"})
         together, lock = Event(), Lock()
         counts, peaks = Counter(), Counter()
         observed = []
         def call(wire):
-            model = wire["model"]
+            provider = "gemini" if "contents" in wire else "openai"
             with lock:
-                counts[model] += 1
-                peaks[model] = max(peaks[model], counts[model])
+                counts[provider] += 1
+                peaks[provider] = max(peaks[provider], counts[provider])
                 observed.append(counts.total())
                 if len([v for v in counts.values() if v]) == 2:
                     together.set()
             if not together.wait(3):
                 raise AssertionError("independent providers did not overlap")
             with lock:
-                counts[model] -= 1
+                counts[provider] -= 1
             return fake_transport(wire)
-        with patch.object(planner, "offline_mapping", side_effect=qualified):
-            plan = compile_plan(self.study(cfg))
-            self.assertEqual(publish(plan, call, silent, clock=self.clock), {"answered": 8})
-        self.assertEqual((max(observed), dict(peaks)), (2, {"model-a": 1, "model-b": 1}))
+        plan = compile_plan(self.study(cfg))
+        self.assertEqual(publish(plan, call, silent, clock=self.clock), {"answered": 8})
+        self.assertEqual((max(observed), dict(peaks)), (2, {"openai": 1, "gemini": 1}))
 
     def test_two_resend_classes_link_once_per_invocation_and_retain_every_exposure(self):
         extra = ROW.replace("q1", "q3").replace("Where do leaves emerge?", "Authentication?")

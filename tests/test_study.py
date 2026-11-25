@@ -29,7 +29,7 @@ max_output_tokens=55
 temperature=1
 [providers.openai.generation]
 temperature=0.5
-[providers.openai.model_settings.model-a.generation]
+[providers.openai.model_settings.gpt-6-luna.generation]
 temperature=0
 [providers.openai.limits]
 requests_per_minute=12
@@ -50,7 +50,7 @@ price_catalog="prices.json"
         base = BASE.replace("providers.openai", "providers.anthropic") + ROW
         with self.assertRaisesRegex(StudyError, "max_output_tokens"):
             self.study(base)
-        for section in ("defaults", "providers.anthropic", "providers.anthropic.model_settings.model-a"):
+        for section in ("defaults", "providers.anthropic", "providers.anthropic.model_settings.gpt-6-luna"):
             with self.subTest(section=section):
                 study = self.study(f"{base}[{section}.generation]\nmax_output_tokens=25\n")
                 self.assertEqual(study.targets[0].generation["max_output_tokens"], 25)
@@ -64,7 +64,7 @@ price_catalog="prices.json"
             (BASE.replace('["en", "es"]', '["en", "EN"]') + ROW, "distinct"),
             (BASE.replace('["en", "es"]', '["en_us"]') + ROW, "language tags"),
             (BASE.replace('["en", "es"]', '[]') + ROW, "nonempty"),
-            (BASE.replace('["model-a"]', '["model-a","model-a"]') + ROW, "distinct"),
+            (BASE.replace('["gpt-6-luna"]', '["gpt-6-luna","gpt-6-luna"]') + ROW, "distinct"),
             (BASE.replace("providers.openai", "providers.other") + ROW, "unknown key"),
             (BASE + ROW + "[run]\nweb_search=[]", "omission selects"),
             (BASE + ROW + "[run]\nweb_search=[1]", "omission selects"),
@@ -79,7 +79,7 @@ price_catalog="prices.json"
             (BASE + ROW + "[providers.openai.generation]\nfoo=2", "unknown key"),
             (BASE + ROW + "[providers.openai.model_settings.unknown]\n", "unknown key"),
             (BASE + ROW + "[providers.openai.search]\nengine='native'", "unknown key"),
-            (BASE + ROW + "[providers.openai.model_settings.model-a]\nroute='other'", "unknown key"),
+            (BASE + ROW + "[providers.openai.model_settings.gpt-6-luna]\nroute='other'", "unknown key"),
             (BASE.replace('models =', 'endpoint="https://example.net/v1/responses"\nmodels =') + ROW, "trusted"),
             (BASE.replace('models =', 'endpoint="https://api.openai.com/v1/responses?key=x"\nmodels =') + ROW, "trusted"),
             (BASE + ROW + "unexpected=true", "unknown key"),

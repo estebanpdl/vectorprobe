@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from .schema import StudyError, integer, number, strings, table, text
 
 
-# Endpoint identities for planning. Only the OpenAI-shaped fixture is executable.
+# Endpoint and API identities shared by planning and the direct adapters.
 ENDPOINTS = {
     "openai": ("https://api.openai.com/v1/responses", "v1"),
     "anthropic": ("https://api.anthropic.com/v1/messages", "2023-06-01"),
@@ -54,7 +54,7 @@ def generation_settings(raw: dict, where: str) -> dict:
     return values
 
 
-def _search_settings(raw: dict, provider: str, where: str) -> dict:
+def search_settings(raw: dict, provider: str, where: str) -> dict:
     values = table(raw, where, SEARCH_KEYS[provider]).copy()
     for key, value in values.items():
         if key == "max_uses":
@@ -100,7 +100,7 @@ def _targets(provider: str, raw: dict, defaults: dict) -> list[Target]:
     endpoint = _endpoint(provider, cfg, where)
     region = text(cfg["region"], f"{where}.region") if "region" in cfg else None
     generation = defaults | generation_settings(cfg.get("generation", {}), f"{where}.generation")
-    search = _search_settings(cfg.get("search", {}), provider, f"{where}.search")
+    search = search_settings(cfg.get("search", {}), provider, f"{where}.search")
     overrides = table(cfg.get("model_settings", {}), f"{where}.model_settings", set(models))
     limits = table(cfg.get("limits", {}), f"{where}.limits", {"requests_per_minute", "max_in_flight"})
     rpm = integer(limits.get("requests_per_minute", 30), f"{where}.limits.requests_per_minute")
@@ -119,7 +119,7 @@ def _targets(provider: str, raw: dict, defaults: dict) -> list[Target]:
                                         or model == "openrouter/auto" or model.startswith("~")):
             raise StudyError(f"{name}: select one literal model without a routing or search alias")
         route = text(opts["route"], f"{name}.route") if "route" in opts else None
-        effective_search = search | _search_settings(opts.get("search", {}), provider, f"{name}.search")
+        effective_search = search | search_settings(opts.get("search", {}), provider, f"{name}.search")
         targets.append(Target(provider, model, endpoint, ENDPOINTS[provider][1], region,
                               route, effective, effective_search, rpm, concurrency, "endpoint" in cfg))
     return targets

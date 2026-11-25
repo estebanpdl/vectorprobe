@@ -1,0 +1,226 @@
+"""Ordered search signals and URL occurrences in provider HTTP JSON."""
+
+import re
+from dataclasses import dataclass, field
+
+from .capabilities import sent_tool
+
+
+def _objects(value, path):
+    for index, item in enumerate(value if isinstance(value, list) else ()):
+        if isinstance(item, dict):
+            yield item, f"{path}[{index}]"
+
+
+def _span(item, start, end):
+    span = {key: item[key] for key in (start, end) if key in item}
+    return span or None
+
+
+_URL = re.compile(r"""https?://[^\s<>"'\x60]+""", re.IGNORECASE)
+
+
+@dataclass
+class Evidence:
+    signals: list = field(default_factory=list)
+    occurrences: list = field(default_factory=list)
+
+    def signal(self, path, kind, raw, state=None):
+        self.signals.append({"path": path, "type": kind, "raw": raw, "state": state})
+
+    def occurrence(self, kind, path, url, raw=None, *, span=None, title=None, **indices):
+        self.occurrences.append({"kind": kind, "path": path, "url": url, "title": title,
+                                 "span": span, "raw": raw, **indices})
+
+    def links_in_text(self, text, path, kind="text_url"):
+        if not isinstance(text, str):
+            return
+        for match in _URL.finditer(text):
+            url = match.group().rstrip(".,;:!?")
+            for opening, closing in (("(", ")"), ("[", "]"), ("{", "}")):
+                while url.endswith(closing) and url.count(closing) > url.count(opening):
+                    url = url[:-1]
+            self.occurrence(kind, path, url, span={"start": match.start(), "end": match.start() + len(url)})
+
+    def tool_sources(self, value, path):
+        """Keep individual URL fields and links embedded in tool output text."""
+        if isinstance(value, dict):
+            for key, child in value.items():
+                child_path = f"{path}.{key}"
+                if key.lower().endswith(("url", "uri")) and isinstance(child, str):
+                    self.occurrence("source", child_path, child, value, title=value.get("title"))
+                elif key != "citations":
+                    self.tool_sources(child, child_path)
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                self.tool_sources(child, f"{path}[{index}]")
+        elif isinstance(value, str):
+            self.links_in_text(value, path, "source")
+
+
+def _openai(body, found):
+    for item, path in _objects(body.get("output"), "$.output"):
+        if item.get("type") == "web_search_call":
+            status = item.get("status")
+            action = item.get("action")
+            if status == "failed":
+                state = "failed"
+            elif status == "completed" or (isinstance(action, dict) and action.get("sources")):
+                state = "used"
+            else:
+                state = "attempted"
+            found.signal(path, "web_search_call", item, state)
+            found.tool_sources(action, path + ".action")
+        for part, part_path in _objects(item.get("content"), path + ".content"):
+            found.links_in_text(part.get("text"), part_path + ".text")
+            found.links_in_text(part.get("refusal"), part_path + ".refusal")
+            for cite, cite_path in _objects(part.get("annotations"), part_path + ".annotations"):
+                if "citation" in str(cite.get("type", "")):
+                    found.occurrence("citation", cite_path, cite.get("url"), cite, title=cite.get("title"),
+                                     span=_span(cite, "start_index", "end_index"))
+                if cite.get("type") == "url_citation":
+                    found.signal(cite_path, "url_citation", cite, "attributed")
+
+
+def _anthropic(body, found):
+    def blocks(content, root, *, tool_output=False):
+        for block, path in _objects(content, root):
+            kind = block.get("type")
+            if kind == "server_tool_use" and block.get("name") == "web_search":
+                found.signal(path, kind, block, "used")
+                found.tool_sources(block.get("input"), path + ".input")
+            if kind == "web_search_tool_result":
+                result = block.get("content")
+                failed = isinstance(result, dict) and result.get("type") == "web_search_tool_result_error"
+                found.signal(path, kind, block, "failed" if failed else "used")
+                found.tool_sources(result, path + ".content")
+            if kind == "text" and not tool_output:
+                found.links_in_text(block.get("text"), path + ".text")
+            for cite, cite_path in _objects(block.get("citations"), path + ".citations"):
+                found.occurrence("citation", cite_path, cite.get("url"), cite,
+                                 title=cite.get("title", cite.get("document_title")),
+                                 span=_span(cite, "start_char_index", "end_char_index"))
+                if cite.get("type") == "web_search_result_location":
+                    found.signal(cite_path, cite["type"], cite, "used")
+            if isinstance(block.get("content"), list):
+                blocks(block["content"], path + ".content", tool_output=tool_output or kind == "web_search_tool_result")
+
+    blocks(body.get("content"), "$.content")
+    usage = body.get("usage")
+    server = usage.get("server_tool_use") if isinstance(usage, dict) else None
+    if isinstance(server, dict) and "web_search_requests" in server:
+        count = server["web_search_requests"]
+        state = None
+        if type(count) is int and count >= 0:
+            state = "used" if count else "not_used"
+        found.signal("$.usage.server_tool_use.web_search_requests", "web_search_requests", count, state)
+
+
+def _chunk_source(chunk):
+    if isinstance(chunk, dict):
+        for kind in ("web", "retrievedContext", "maps", "image"):
+            if isinstance(chunk.get(kind), dict):
+                return chunk[kind]
+    return {}
+
+
+def _grounding(meta, path, found):
+    found.signal(path, "groundingMetadata", meta)
+    for key, kind in (("webSearchQueries", "webSearchQuery"), ("imageSearchQueries", "imageSearchQuery")):
+        queries = meta.get(key)
+        if isinstance(queries, list):
+            for i, query in enumerate(queries):
+                found.signal(f"{path}.{key}[{i}]", kind, query, "used" if isinstance(query, str) and query else None)
+    entry = meta.get("searchEntryPoint")
+    if isinstance(entry, dict):
+        present = entry.get("renderedContent") or entry.get("sdkBlob")
+        found.signal(path + ".searchEntryPoint", "searchEntryPoint", entry, "used" if present else None)
+        found.tool_sources(entry, path + ".searchEntryPoint")
+    found.tool_sources(meta.get("sourceFlaggingUris"), path + ".sourceFlaggingUris")
+    chunks = meta.get("groundingChunks")
+    chunks = chunks if isinstance(chunks, list) else []
+    for chunk, chunk_path in _objects(chunks, path + ".groundingChunks"):
+        if isinstance(chunk.get("web"), dict) and chunk["web"].get("uri"):
+            found.signal(chunk_path + ".web", "web", chunk["web"], "used")
+        found.tool_sources(chunk, chunk_path)
+    for support, support_path in _objects(meta.get("groundingSupports"), path + ".groundingSupports"):
+        indices = support.get("groundingChunkIndices")
+        if not isinstance(indices, list) or not indices:
+            found.occurrence("citation", support_path, None, support, span=support.get("segment"), source_index=None)
+            continue
+        for i, index in enumerate(indices):
+            source = _chunk_source(chunks[index]) if type(index) is int and 0 <= index < len(chunks) else {}
+            found.occurrence("citation", f"{support_path}.groundingChunkIndices[{i}]",
+                             source.get("uri", source.get("sourceUri")), support, title=source.get("title"),
+                             span=support.get("segment"), source_index=index)
+
+
+def _gemini(body, found):
+    for candidate, path in _objects(body.get("candidates"), "$.candidates"):
+        content = candidate.get("content")
+        for part, part_path in _objects(content.get("parts") if isinstance(content, dict) else None,
+                                       path + ".content.parts"):
+            if not part.get("thought"):
+                found.links_in_text(part.get("text"), part_path + ".text")
+            for key in ("toolCall", "toolResponse"):
+                event = part.get(key)
+                if isinstance(event, dict):
+                    state = None
+                    if event.get("toolType") in ("GOOGLE_SEARCH_WEB", "GOOGLE_SEARCH_IMAGE"):
+                        payload = event.get("response")
+                        failed = event.get("error") or (isinstance(payload, dict) and payload.get("error"))
+                        state = "failed" if failed else "used"
+                    found.signal(part_path + "." + key, key, event, state)
+                    found.tool_sources(event, part_path + "." + key)
+        meta = candidate.get("groundingMetadata")
+        if isinstance(meta, dict):
+            _grounding(meta, path + ".groundingMetadata", found)
+        cites = candidate.get("citationMetadata")
+        if isinstance(cites, dict):
+            for key in ("citationSources", "citations"):
+                for cite, cite_path in _objects(cites.get(key), f"{path}.citationMetadata.{key}"):
+                    found.occurrence("citation", cite_path, cite.get("uri"), cite, title=cite.get("title"),
+                                     span=_span(cite, "startIndex", "endIndex"))
+
+
+def _complete_openai_output(body):
+    output = body.get("output")
+    if body.get("status") != "completed" or not isinstance(output, list) or not output:
+        return False
+    for item in output:
+        if not isinstance(item, dict) or not isinstance(item.get("type"), str):
+            return False
+        if item["type"] == "message":
+            parts = item.get("content")
+            if not isinstance(parts, list) or not all(isinstance(part, dict) for part in parts):
+                return False
+    return True
+
+
+def search_evidence(provider, body, requested):
+    body = body if isinstance(body, dict) else {}
+    found = Evidence()
+    {"openai": _openai, "anthropic": _anthropic, "gemini": _gemini}[provider](body, found)
+    states = {signal["state"] for signal in found.signals}
+    observed = "unknown"
+    if "failed" in states:
+        observed = "failed"
+    elif "used" in states:
+        observed = "used"
+    elif not states.intersection(("attempted", "attributed")):
+        if "not_used" in states or (provider == "openai" and not requested and _complete_openai_output(body)):
+            observed = "not_used"
+    return {"observed": observed, "signals": found.signals, "occurrences": found.occurrences,
+            "off_condition_evidence": not requested and bool(states & {"failed", "used", "attempted", "attributed"})}
+
+
+def search_record(request, delivery, evidence, scope):
+    requested = request["web_search"]
+    mechanism, version = sent_tool(request)
+    sent = mechanism is not None and delivery in ("received", "received_error")
+    if requested and delivery == "missing":
+        sent = None
+    observed = "unknown" if delivery in ("received", "received_error", "missing") else "not_applicable"
+    return {"requested": requested, "scope": scope, "sent": sent, "mechanism": mechanism, "version": version,
+            "observed": observed, "off_condition_evidence": None, "signals": None, "occurrences": None,
+            **(evidence or {})}
