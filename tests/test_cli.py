@@ -316,7 +316,8 @@ class CliTests(StudyCase):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
                 self.entry(["validate", *args])
             self.assertEqual(caught.exception.code, 2)
-        for cmd in ("estimate", "export", "auth"):
+        self.assertEqual(self.cli("estimate")[0], 0)
+        for cmd in ("export", "auth"):
             with self.subTest(cmd=cmd), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 self.entry([cmd, str(self.path)])
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

@@ -161,7 +161,7 @@ max_in_flight=1
         self.assertEqual(summaries[-1], (expected, True, 3))
         resume(directory, transport, preflight, clock=self.clock)
         self.assertEqual(transport.call_count, 5)
-        answers = Mock(side_effect=fake_transport)
+        answers = Mock(side_effect=lambda wire: fake_transport(wire) | {"usage": {"input_tokens": 20, "output_tokens": 3}})
         counts = resume(self.path, answers, preflight, resend=True, clock=self.clock)[1]
         self.assertEqual((counts, answers.call_count), ({"answered": 2, "received_error": 1}, 2))
         resume(directory, answers, preflight, resend=True, clock=self.clock)

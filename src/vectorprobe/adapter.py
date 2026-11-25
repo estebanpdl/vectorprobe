@@ -6,7 +6,7 @@ from typing import Callable
 
 @dataclass(frozen=True)
 class TransportReceipt:
-    """Evidence observed at the transport boundary, independent of response parsing."""
+    """Delivery evidence; a reported whole-request charge carries amount, currency and source."""
 
     body: object = None
     http_status: int | None = 200
@@ -15,6 +15,8 @@ class TransportReceipt:
     billing_evidence: dict | None = None
     issue: str | None = None
     error_class: str | None = None
+    reported_charge: dict | None = None
+    sdk_receipt: dict | None = None
 
 
 Transport = Callable[[dict], dict | TransportReceipt]

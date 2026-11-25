@@ -50,7 +50,9 @@ class JournalContentionTests(StudyCase):
         result, = records(self.directory)
         self.assertEqual((attempt["ordinal"], attempt["state"], attempt["status"]), (1, "finished", "answered"))
         self.assertEqual(attempt["raw_response"], fake_transport(attempt["raw_request"]))
-        self.assertEqual((result["attempt_id"], result["outstanding_exposure"]), (attempt["attempt_id"], []))
+        exposure, = result["outstanding_exposure"]
+        self.assertEqual((result["attempt_id"], exposure["attempt_id"]), (attempt["attempt_id"], attempt["attempt_id"]))
+        self.assertEqual((exposure["state"], exposure["reservation_usd"]), ("unpriced", attempt["reservation_usd"]))
         self.assertEqual((result["status"], result["answer"]), ("answered", "Offline fixture response."))
 
     def test_open_read_snapshot_spans_transport_and_receipt_commit(self):

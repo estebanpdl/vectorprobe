@@ -1,4 +1,4 @@
-"""Command-line interface for local study validation and synthetic runs."""
+"""Plan model studies, estimate costs and run durable campaigns."""
 
 import argparse
 import sqlite3
@@ -11,6 +11,7 @@ from .auth.commands import manage
 from .auth.schema import AuthError, ENVIRONMENT
 from .campaign import Preview, preview
 from .planner import Plan, compile_plan
+from .preflight import proposal_costs, resume_costs
 from .results import results_path
 from .runner import publish, resume
 from .schema import StudyError
@@ -27,14 +28,15 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     parser_class = _AuthParser if auth else argparse.ArgumentParser
     parser = parser_class(prog="vectorprobe", description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, desc in (("validate", "Check study inputs and preview offline cells"),
-                       ("run", "Write synthetic results with the offline transport")):
+    for name, desc in (("validate", "Check study inputs and compare campaign cells"),
+                       ("estimate", "Estimate newly eligible work locally"),
+                       ("run", "Admit new work and run the study's configured transport")):
         cmd = commands.add_parser(name, help=desc, description=desc, allow_abbrev=False)
         cmd.add_argument("study", type=Path, metavar="STUDY.toml")
         cmd.add_argument("--runs", type=int, metavar="N", help="Override the repetition count")
         cmd.add_argument("--query", metavar="TEXT", help="Replace query inputs with one exact prompt")
         cmd.add_argument("--language", metavar="TAG", help="Select a language for a multilingual ad-hoc query")
-    recovery = commands.add_parser("resume", help="Recover a saved offline campaign", allow_abbrev=False)
+    recovery = commands.add_parser("resume", help="Recover a campaign using its saved policy", allow_abbrev=False)
     recovery.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     recovery.add_argument("--resend-unknown", action="store_true",
                           help="Allow one linked replacement for each eligible uncertain attempt")
@@ -55,7 +57,10 @@ def _preflight(plan: Plan, view: Preview) -> None:
     coverage = Counter(c.admission.capability for c in proposed)
     print("Offline capability: " + ", ".join(f"{s}={coverage[s]}" for s in ("supported", "unsupported", "unverified")))
     eligible = sum(c.admission.capability == "supported" for c in view.additions)
-    print(f"Offline transport: {eligible} eligible new calls")
+    print(f"{view.transport} transport: {eligible} eligible new calls")
+    new_ids = {c.admission.job_id for c in view.additions}
+    existing = Counter(c.request["web_search"] for c in view.cells if c.admission.job_id not in new_ids)
+    print(f"Existing cells: search-off={existing[False]}, search-on={existing[True]}")
     unavailable = Counter((c.admission.coordinate.provider, c.admission.coordinate.requested_model,
                            c.admission.capability, c.request.get("capability_reason", "No offline mapping"))
                           for c in proposed if c.admission.capability != "supported")
@@ -67,36 +72,50 @@ def _preflight(plan: Plan, view: Preview) -> None:
         print("All proposed cells are already present.")
 
 
+def _run_preflight(plan, view):
+    _preflight(plan, view)
+    proposal_costs(view)
+
+
 def _resume_preflight(campaign, counts, resend, outstanding):
     print(f"Study {campaign.manifest['study_id']} | campaign {campaign.manifest['run_id']} | revision {campaign.revision}")
     print(f"Eligible replacements: outcome_unknown={counts['resend_outcome_unknown']}, "
           f"transient received_error={counts['resend_received_error']}")
     selected = sum(counts.values()) if resend else 0
-    print(f"Selected replacements: {selected}. Offline provider spend: $0.")
+    print(f"Selected replacements: {selected}. Transport: {campaign.manifest['transport_mode']}.")
     if selected:
         print("A replacement can duplicate an earlier dispatch. Prior billing exposure stays in attempts.jsonl.")
     for row in outstanding:
-        amount = "unknown" if row["cost_usd"] is None else row["cost_usd"]
+        amount = "unbounded" if row["upper_usd"] is None else row["upper_usd"]
         print(f"Exposure {row['state']} | job {row['job_id']} | attempt {row['attempt_id']} | USD {amount}")
 
 
-def main(argv: list[str] | None = None, *, transport: Transport = fake_transport) -> int:
+def main(argv: list[str] | None = None, *, transport: Transport = fake_transport, dispatch=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     args = _parser(auth=argv[:1] == ["auth"]).parse_args(argv)
+    def cap_stop(job_id, reason):
+        print(f"Cap stop | job {job_id} | {reason}", flush=True)
+    def report_balance(mode, current):
+        print(f"{mode} campaign | settled USD {current.settled:f} | outstanding bounded USD {current.reserved:f}"
+              f" | outstanding unbounded {current.unknown}")
     try:
         if args.command == "auth":
             manage(args.action, args.provider)
             return 0
         if args.command == "resume":
-            path, counts = resume(args.campaign, transport, _resume_preflight, resend=args.resend_unknown)
+            path, counts = resume(args.campaign, transport, _resume_preflight, resend=args.resend_unknown,
+                                  dispatch=dispatch, on_stop=cap_stop, on_cost=resume_costs, on_balance=report_balance)
         else:
             study = load_study(args.study, runs=args.runs, query=args.query, language=args.language)
             plan = compile_plan(study)
-            if args.command == "validate":
-                _preflight(plan, preview(plan))
+            if args.command in ("validate", "estimate"):
+                view = preview(plan)
+                _preflight(plan, view)
+                if args.command == "estimate":
+                    proposal_costs(view)
                 return 0
             path = results_path(plan)
-            counts = publish(plan, transport, _preflight)
+            counts = publish(plan, transport, _run_preflight, dispatch=dispatch, on_stop=cap_stop, on_balance=report_balance)
         print("Results: " + ", ".join(f"{status}={count}" for status, count in sorted(counts.items())))
         print(path)
         incomplete = ("received_error", "outcome_unknown", "parse_error", "truncated", "incomplete",

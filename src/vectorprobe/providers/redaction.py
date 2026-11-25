@@ -88,7 +88,7 @@ def sanitize(data, secrets, *, receipt=False):
         # Application-defined keys and control values must remain interpretable,
         # even if a locally configured key is a short word such as "status".
         fixed = {"provider", "adapter", "sdk", "sdk_version", "operation", "api_version", "status",
-                 "receipt", "error_class", "raw_format", "billing_evidence"}
+                 "receipt", "error_class", "raw_format", "transport_mode", "billing_evidence"}
         return {field: value if field in fixed else clean(value, field in _DIAGNOSTIC_FIELDS)
                 for field, value in data.items()}
     return clean(data, diagnostic=True)

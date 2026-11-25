@@ -12,7 +12,7 @@ from .auth import protection
 from .schema import StudyError
 
 
-FORMAT = 1
+FORMAT = 2
 PROJECTIONS = ("results.jsonl", "study.snapshot.json", "attempts.jsonl")
 SCHEMA = """
 CREATE TABLE revisions (
@@ -35,7 +35,8 @@ CREATE TABLE attempts (
 );
 CREATE TABLE exposures (
     job_id TEXT NOT NULL REFERENCES jobs(job_id), attempt_id TEXT UNIQUE REFERENCES attempts,
-    state TEXT NOT NULL, cost_usd TEXT, evidence TEXT
+    state TEXT NOT NULL, cost_usd TEXT, evidence TEXT, reservation_usd TEXT, price_snapshot TEXT,
+    pricing_revision INTEGER REFERENCES revisions, accounting TEXT
 );
 CREATE INDEX job_exposures ON exposures(job_id);
 CREATE TABLE cooldowns (provider TEXT PRIMARY KEY, until_time REAL NOT NULL);
@@ -100,6 +101,16 @@ def enable_wal(db):
         raise StudyError("Campaign journal requires SQLite write-ahead logging")
 
 
+def upgrade(db):
+    if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            for column in ("reservation_usd TEXT", "price_snapshot TEXT",
+                           "pricing_revision INTEGER REFERENCES revisions", "accounting TEXT"):
+                db.execute(f"ALTER TABLE exposures ADD COLUMN {column}")
+            db.execute(f"PRAGMA user_version={FORMAT}")
+
+
 @contextmanager
 def connect(directory: Path, *, readonly=False, create=False):
     path = (directory / "journal.sqlite").absolute()
@@ -118,7 +129,7 @@ def connect(directory: Path, *, readonly=False, create=False):
                 raise StudyError("Existing projections have no usable journal. Use a new output directory or run key.")
             enable_wal(db)
             db.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA}\nPRAGMA user_version={FORMAT};\nCOMMIT;")
-        elif version != FORMAT:
+        elif version not in (1, FORMAT):
             raise StudyError("Unsupported campaign journal format")
         yield db
     finally:

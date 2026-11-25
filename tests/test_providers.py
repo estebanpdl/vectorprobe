@@ -244,6 +244,8 @@ class ProviderTests(TestCase):
                          {"Authorization": MASK, MASK: "ordinary"})
         self.assertEqual(sanitize({"status": "answered", "answer": "status"}, ["status"], receipt=True),
                          {"status": "answered", "answer": MASK})
+        self.assertEqual(sanitize({"transport_mode": "fake", "answer": "fake"}, ["fake"], receipt=True),
+                         {"transport_mode": "fake", "answer": MASK})
 
     def test_model_research_text_and_provider_metadata_are_preserved(self):
         prompt = "What is basic income? Answer briefly."

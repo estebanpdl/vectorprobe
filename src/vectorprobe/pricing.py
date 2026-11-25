@@ -1,0 +1,184 @@
+"""Dated local text prices, per-request estimates and billable upper bounds."""
+
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal, InvalidOperation, localcontext
+import json
+from pathlib import Path
+
+from .schema import StudyError
+from .settings import ENDPOINTS
+
+
+BUILTIN = Path(__file__).with_name("prices.json")
+INPUT_RATES = {"openai": ("input", "cached", "write_short", "write_long"),
+               "anthropic": ("input", "cached", "write_short", "write_long"),
+               "gemini": ("input", "cached")}
+
+
+def money(value):
+    """Accept only finite nonnegative decimal amounts from a known monetary field."""
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        return None
+    try:
+        amount = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    return amount if amount.is_finite() and amount >= 0 else None
+
+
+def usd(amount):
+    return None if amount is None else format(amount, "f")
+
+
+def total_usd(amounts):
+    """Keep small charges beside large reservations without rounding cap headroom."""
+    total = Decimal(0)
+    with localcontext() as ctx:
+        for amount in amounts:
+            if amount == 0:
+                continue
+            if total == 0:
+                total = amount
+                continue
+            places = min(total.as_tuple().exponent, amount.as_tuple().exponent)
+            ctx.prec = max(ctx.prec, max(total.adjusted(), amount.adjusted()) - places + 2)
+            total += amount
+    return total
+
+
+def priced_units(rate, units, *, per_million=False):
+    quantity = Decimal(units)
+    with localcontext() as ctx:
+        ctx.prec = max(ctx.prec, len(rate.as_tuple().digits) + len(quantity.as_tuple().digits))
+        value = rate * quantity
+        return value.scaleb(-6) if per_million else value
+
+
+def load_catalog(path=None):
+    path = path or BUILTIN
+    try:
+        catalog = json.loads(Path(path).read_text("utf-8-sig"), parse_float=str)
+        if (not isinstance(catalog, dict) or catalog.get("currency") != "USD"
+                or not isinstance(catalog.get("version"), str) or not catalog["version"]
+                or not isinstance(catalog.get("entries"), list)):
+            raise ValueError("expected version, USD currency and entries")
+        identities = set()
+        for entry in catalog["entries"]:
+            if (not isinstance(entry, dict) or entry.get("provider") not in INPUT_RATES
+                    or not isinstance(entry.get("models"), list) or not entry["models"]
+                    or not all(isinstance(m, str) and m for m in entry["models"])
+                    or not isinstance(entry.get("sources"), list) or not entry["sources"]
+                    or not all(isinstance(s, str) and s.startswith("https://") for s in entry["sources"])
+                    or not all(isinstance(entry.get(key), str) and entry[key]
+                               for key in ("tier", "region", "route", "search_unit", "token_rules"))):
+                raise ValueError("invalid price entry or source")
+            date.fromisoformat(entry["retrieved"])
+            if entry.get("effective") is not None:
+                date.fromisoformat(entry["effective"])
+            for model in entry["models"]:
+                identity = (entry["provider"], model, entry["tier"], entry["region"], entry["route"])
+                if identity in identities:
+                    raise ValueError(f"duplicate catalog entry for {model}")
+                identities.add(identity)
+            for key in ("input_limit", "output_limit", "long_input_threshold"):
+                value = entry.get(key)
+                if value is not None and (type(value) is not int or value <= 0):
+                    raise ValueError(f"invalid {key}")
+            rates = entry.get("usd_per_million", {})
+            if not isinstance(rates, dict):
+                raise ValueError("expected token rates")
+            for value in (*rates.values(), entry.get("usd_per_search")):
+                if value is not None:
+                    rate = money(value)
+                    if rate is None:
+                        raise ValueError("invalid USD price")
+        return catalog
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        raise StudyError(f"Invalid price catalog {path}: {err}") from err
+
+
+def snapshot(catalog, request):
+    provider = request["provider"]
+    route = (request.get("endpoint"), request.get("api_version"))
+    if route == ENDPOINTS.get(provider) and not (request.get("route") or request.get("region")):
+        for entry in catalog["entries"]:
+            if (entry["provider"] == provider and request["model"] in entry["models"]
+                    and (entry["tier"], entry["region"], entry["route"]) == ("standard", "global", "direct")):
+                return {"version": catalog["version"], "entry": entry}
+    return {"version": catalog["version"], "entry": None}
+
+
+def token_rate(entry, component, input_tokens):
+    rate = money(entry.get("usd_per_million", {}).get(component))
+    threshold = entry.get("long_input_threshold")
+    if rate is not None and threshold is not None and input_tokens > threshold:
+        rate = priced_units(rate, Decimal("1.5") if component == "output" else 2)
+    return rate
+
+
+@dataclass
+class Quote:
+    expected_input: int
+    expected_output: int
+    max_output: int | None
+    expected_searches: int
+    expected_tool_usd: Decimal | None
+    subtotal: Decimal
+    missing: list[str]
+    bound: Decimal | None
+    limits: list[str]
+
+
+def quote(request, prices):
+    entry = prices["entry"] or {}
+    provider = request["provider"]
+    search = request["web_search"]
+    prompt_bytes = sum(len((request.get(k) or "").encode("utf-8")) for k in ("prompt", "system_prompt"))
+    # An estimation heuristic only. Admission uses the published model windows.
+    expected_in = (prompt_bytes + 3) // 4 + 16
+    if search and provider == "anthropic":
+        expected_in += 496  # Published auto-tool prompt overhead for Haiku 4.5.
+    maximum_in = entry.get("input_limit")
+    maximum_out = request["generation"].get("max_output_tokens", entry.get("output_limit"))
+    if maximum_out is not None and entry.get("output_limit") is not None:
+        maximum_out = min(maximum_out, entry["output_limit"])
+    expected_out = min(64, maximum_out) if maximum_out is not None else 64
+    missing, limits = [], []
+    subtotal = Decimal(0)
+    for name, count in (("input", expected_in), ("output", expected_out)):
+        rate = token_rate(entry, name, expected_in)
+        if rate is None:
+            missing.append(f"missing {name} price")
+        else:
+            subtotal = total_usd((subtotal, priced_units(rate, count, per_million=True)))
+    search_rate = money(entry.get("usd_per_search"))
+    if search:
+        if search_rate is None:
+            missing.append("missing search price")
+        else:
+            subtotal = total_usd((subtotal, search_rate))
+    if entry and maximum_in is not None and maximum_out is not None:
+        rates = [token_rate(entry, k, maximum_in) for k in INPUT_RATES[provider]]
+        out = token_rate(entry, "output", maximum_in)
+        if None in rates or out is None:
+            limits.append("missing token or cache price for reservation")
+            if None in rates and not missing:
+                missing.append("incomplete input/cache pricing")
+        else:
+            bound = total_usd((priced_units(max(rates), maximum_in, per_million=True),
+                               priced_units(out, maximum_out, per_million=True)))
+    else:
+        limits.append("missing model price or token limit")
+    if search:
+        tools = (request.get("wire") or {}).get("tools", [])
+        uses = tools[0].get("max_uses") if provider == "anthropic" and tools else None
+        if type(uses) is not int or uses < 1:
+            limits.append("search has no enforced invocation limit")
+        if search_rate is None:
+            limits.append("missing search price")
+        if not limits:
+            # Each search can feed another full context into the same response.
+            bound = total_usd((priced_units(bound, uses + 1), priced_units(search_rate, uses)))
+    return Quote(expected_in, expected_out, maximum_out, int(search), search_rate if search else Decimal(0), subtotal, missing,
+                 None if limits else bound, limits)

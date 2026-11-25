@@ -39,6 +39,7 @@ class Study:
     operations: Operations
     budget: Budget
     input_hashes: dict = field(default_factory=dict)
+    transport: str | None = None
 
 
 def _conditions(run: dict) -> tuple[bool, ...]:
@@ -89,7 +90,10 @@ def load_study(path: Path, *, runs: int | None = None, query: str | None = None,
     system = cfg.get("system_prompt")
     if system is not None and not isinstance(system, str):
         raise StudyError("study.system_prompt: expected a string")
-    run = table(raw.get("run", {}), "run", {"key", "repetitions", "web_search"})
+    run = table(raw.get("run", {}), "run", {"key", "repetitions", "web_search", "transport"})
+    transport = run.get("transport")
+    if transport is not None and transport not in ("fake", "direct"):
+        raise StudyError("run.transport: expected fake or direct")
     key = text(run.get("key", "default"), "run.key")
     repetitions = integer(run.get("repetitions", 1), "run.repetitions")
     if runs is not None:
@@ -104,4 +108,4 @@ def load_study(path: Path, *, runs: int | None = None, query: str | None = None,
     hashes = {}
     queries = expand_queries(raw.get("queries", {}), path.parent, langs, query, language, hashes)
     return Study(study_id, key, langs, system, queries, targets, conditions, repetitions,
-                 output_dir, ops, budget, {"toml": study_hash, "query_files": hashes})
+                 output_dir, ops, budget, {"toml": study_hash, "query_files": hashes}, transport)
