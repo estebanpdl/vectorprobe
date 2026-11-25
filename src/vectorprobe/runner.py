@@ -1,0 +1,182 @@
+"""Schedule offline transport calls under one campaign lock."""
+
+from collections import Counter, defaultdict, deque
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+import json
+import random
+import sqlite3
+import time
+
+from . import attempts
+from .adapter import capture
+from .campaign import admit, compare, locate, read_campaign, verify_cell
+from .journal import connect, enable_wal, writer_lock
+from .results import project
+from .schema import StudyError
+
+
+class Clock:
+    now = staticmethod(time.time)
+    monotonic = staticmethod(time.monotonic)
+    sleep = staticmethod(time.sleep)
+    jitter = staticmethod(random.uniform)
+
+
+def no_fault(point):
+    pass
+
+
+def _record_call(directory, attempt_id, transport, wire, clock, fault, handoff):
+    try:
+        started, start = clock.now(), clock.monotonic()
+    except BaseException as exc:
+        handoff.set_exception(exc)
+        raise
+    handoff.set_result(started)
+    observed = capture(wire, transport)
+    received, latency = clock.now(), clock.monotonic() - start
+    fault("before_receipt_commit")
+    # Keep the captured observation through writer contention. Reopen the local
+    # transaction on BUSY (including BUSY_SNAPSHOT) without replaying transport.
+    while True:
+        try:
+            with connect(directory) as db:
+                attempts.receive(db, attempt_id, observed, received, latency, started)
+            break
+        except sqlite3.OperationalError as exc:
+            if getattr(exc, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY:
+                raise
+            time.sleep(0.05)
+    fault("after_receipt")
+
+
+class Scheduler:
+    def __init__(self, db, directory, campaign, transport, clock, fault):
+        self.db, self.campaign, self.transport = db, campaign, transport
+        self.directory = directory
+        self.clock, self.fault = clock, fault
+        self.policy = campaign.manifest["policy"]
+        self.maximum = self.policy["operations"]["max_in_flight"]
+        self.deadline = clock.monotonic() + self.policy["operations"]["retry_window_seconds"]
+        self.active = Counter()
+        self.running = {}
+        self.starts = defaultdict(deque)
+        rows = db.execute("""SELECT job_id, coalesce(transport_started_at, dispatched_at) AS start
+                             FROM attempts WHERE coalesce(transport_started_at, dispatched_at) > ?
+                             ORDER BY start""", (clock.now() - 60,))
+        for row in rows:
+            self.starts[campaign.jobs[row["job_id"]].provider].append(row["start"])
+        self.cooldowns = dict(db.execute("SELECT provider, until_time FROM cooldowns"))
+
+    def due(self, work, now):
+        job = self.campaign.jobs[work.job_id]
+        limit = self.policy["providers"][job.provider]
+        starts = self.starts[job.provider]
+        while starts and starts[0] <= now - 60:
+            starts.popleft()
+        due = max(work.due, self.cooldowns.get(job.provider, 0))
+        if len(starts) >= limit["requests_per_minute"]:
+            due = max(due, starts[-limit["requests_per_minute"]] + 60)
+        return due
+
+    def start(self, pool, work, queued):
+        job = self.campaign.jobs[work.job_id]
+        attempt_id = attempts.prepare(self.db, job, work, self.clock.now())
+        self.fault("after_prepared")
+        marker = attempts.latest(self.db, job.id)
+        wire = json.loads(marker["wire"])
+        if marker["active_revision"] != job.active_revision or wire != job.cell.request["wire"]:
+            raise StudyError("Prepared attempt differs from the saved request")
+        now = self.clock.now()
+        attempts.mark_dispatched(self.db, attempt_id, now, max(0, self.clock.monotonic() - queued))
+        self.fault("after_dispatch_marker")
+        handoff = Future()
+        future = pool.submit(_record_call, self.directory, attempt_id, self.transport, wire, self.clock, self.fault, handoff)
+        self.starts[job.provider].append(handoff.result())
+        self.running[future] = (job, work)
+        self.active[job.provider] += 1
+
+    def collect(self, future, pending):
+        job, work = self.running.pop(future)
+        self.active[job.provider] -= 1
+        future.result()
+        attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter)
+        cooldown = self.db.execute("SELECT until_time FROM cooldowns WHERE provider=?", (job.provider,)).fetchone()
+        if cooldown:
+            self.cooldowns[job.provider] = cooldown[0]
+        if work.resend_of is None:
+            retry = attempts.eligible(self.db, job)
+            if retry is not None:
+                pending.append((retry, self.clock.monotonic()))
+
+    def run(self, work_items):
+        for work in work_items:
+            verify_cell(self.campaign.jobs[work.job_id].cell, active=True)
+        pending = deque((item, self.clock.monotonic()) for item in work_items)
+        with ThreadPoolExecutor(max_workers=self.maximum) as pool:
+            while pending or self.running:
+                earliest = None
+                for _ in range(len(pending)):
+                    if len(self.running) >= self.maximum:
+                        break
+                    work, queued = pending.popleft()
+                    job = self.campaign.jobs[work.job_id]
+                    limit = self.policy["providers"][job.provider]["max_in_flight"]
+                    now = self.clock.now()
+                    due = self.due(work, now)
+                    delay = max(0.0, due - now)
+                    if ((work.reason != "initial" or self.cooldowns.get(job.provider, 0) > now)
+                            and self.clock.monotonic() + delay > self.deadline):
+                        continue  # The saved attempt and its earliest retry survive this invocation.
+                    if self.active[job.provider] >= limit or delay > 0:
+                        pending.append((work, queued))
+                        if self.active[job.provider] < limit:
+                            earliest = delay if earliest is None else min(earliest, delay)
+                        continue
+                    self.start(pool, work, queued)
+                if self.running:
+                    done, _ = wait(self.running, return_when=FIRST_COMPLETED, timeout=earliest)
+                    for future in done:
+                        self.collect(future, pending)
+                elif earliest is not None:
+                    self.clock.sleep(earliest)
+
+
+def _work(db, campaign, ids, *, resend=False):
+    return [work for job_id in ids if (work := attempts.eligible(db, campaign.jobs[job_id], resend=resend))]
+
+
+def publish(plan, transport, preflight, *, clock=None, fault=no_fault):
+    clock = clock or Clock()
+    directory = plan.study.output / plan.run_id
+    with writer_lock(directory), connect(directory, create=True) as db:
+        campaign = read_campaign(db, plan.run_id)
+        view = compare(plan, campaign, db)
+        preflight(plan, view)
+        enable_wal(db)
+        admit(db, plan, campaign, view, clock.now(), fault)
+        campaign = read_campaign(db, plan.run_id)
+        attempts.recover(db, campaign, clock.now(), clock.jitter)
+        work = _work(db, campaign, (c.admission.job_id for c in view.additions))
+        Scheduler(db, directory, campaign, transport, clock, fault).run(work)
+        return project(db, directory, campaign, fault)
+
+
+def resume(locator, transport, preflight, *, resend=False, clock=None, fault=no_fault):
+    clock = clock or Clock()
+    directory, expected_run = locate(locator)
+    with writer_lock(directory, existing=True), connect(directory) as db:
+        campaign = read_campaign(db, expected_run)
+        if campaign.revision == 0:
+            raise StudyError("No admitted revision. Run the study to finish initial admission.")
+        enable_wal(db)
+        attempts.recover(db, campaign, clock.now(), clock.jitter)
+        candidates = _work(db, campaign, campaign.jobs, resend=True)
+        uncertain = Counter(w.reason for w in candidates if w.resend_of is not None)
+        outstanding = db.execute("""SELECT job_id, attempt_id, state, cost_usd FROM exposures
+                                    WHERE state IN ('reserved','unresolved') ORDER BY rowid""").fetchall()
+        preflight(campaign, uncertain, resend, outstanding)
+        work = [w for w in candidates if w.resend_of is None or resend]
+        Scheduler(db, directory, campaign, transport, clock, fault).run(work)
+        counts = project(db, directory, campaign, fault)
+        return directory / "results.jsonl", counts

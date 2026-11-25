@@ -2,6 +2,7 @@
 
 import csv
 import hashlib
+import io
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -77,10 +78,12 @@ def _csv_rows(stream, path):
         raise StudyError(f"{path}:{reader.line_num}: {exc}") from exc
 
 
-def _file_rows(path: Path, file_id: str, language: str | None):
+def _file_rows(path: Path, file_id: str, language: str | None, hashes: dict):
     try:
+        data = path.read_bytes()
+        hashes[file_id] = hashlib.sha256(data).hexdigest()
         # Keep invalid bytes on their source row so validation can identify the field.
-        with path.open(encoding="utf-8-sig", errors="surrogateescape", newline="") as stream:
+        with io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", errors="surrogateescape", newline="") as stream:
             if path.suffix.lower() == ".csv":
                 yield from _csv_rows(stream, path)
                 return
@@ -100,7 +103,9 @@ def _file_rows(path: Path, file_id: str, language: str | None):
 
 
 def expand_queries(config: dict, directory: Path, langs: tuple[str, ...],
-                   prompt: str | None, language: str | None) -> tuple[Query, ...]:
+                   prompt: str | None, language: str | None, hashes: dict | None = None) -> tuple[Query, ...]:
+    if hashes is None:
+        hashes = {}
     if language is not None and prompt is None:
         raise StudyError("--language requires --query in a multilingual study")
     sources = table(config, "queries", {"inline", "files"})
@@ -136,7 +141,7 @@ def expand_queries(config: dict, directory: Path, langs: tuple[str, ...],
         if extension != ".txt" and "language" in entry:
             raise StudyError(f"{where}.language: CSV and JSONL supply a language per row")
         if prompt is None:
-            for location, row in _file_rows(path, file_id, file_language):
+            for location, row in _file_rows(path, file_id, file_language, hashes):
                 add(row, location)
 
     if prompt is not None:

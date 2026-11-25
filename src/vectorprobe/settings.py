@@ -38,6 +38,7 @@ class Target:
     search: dict
     requests_per_minute: int
     max_in_flight: int
+    endpoint_explicit: bool = False
 
 
 def generation_settings(raw: dict, where: str) -> dict:
@@ -120,7 +121,7 @@ def _targets(provider: str, raw: dict, defaults: dict) -> list[Target]:
         route = text(opts["route"], f"{name}.route") if "route" in opts else None
         effective_search = search | _search_settings(opts.get("search", {}), provider, f"{name}.search")
         targets.append(Target(provider, model, endpoint, ENDPOINTS[provider][1], region,
-                              route, effective, effective_search, rpm, concurrency))
+                              route, effective, effective_search, rpm, concurrency, "endpoint" in cfg))
     return targets
 
 

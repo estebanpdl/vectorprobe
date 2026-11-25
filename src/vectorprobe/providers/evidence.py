@@ -3,6 +3,7 @@
 from ..adapter import Outcome, extract
 
 GEMINI_BILLING = "https://aistudio.google.com/docs/billing#am-i-charged-for-failed-requests"
+ANTHROPIC_BILLING = "https://support.claude.com/en/articles/8977456-how-do-i-pay-for-my-claude-api-usage"
 
 
 def received_error(provider, status, body):
@@ -49,6 +50,11 @@ def received_error(provider, status, body):
     if provider == "gemini" and error.get("code") == status and code in google_statuses.get(status, ()):
         billing = {"kind": "documented_unbilled", "scope": "search-off token charges",
                    "date": "2026-11-24", "source": GEMINI_BILLING}
+    if provider == "anthropic" and isinstance(body, dict) and body.get("type") == "error":
+        credit_rejection = status == 400 and code == "invalid_request_error" and "credit balance is too low" in labels
+        if credit_rejection or (status == 429 and code == "rate_limit_error"):
+            billing = {"kind": "documented_unbilled", "scope": "confirmed direct API rejection",
+                       "date": "2026-11-24", "source": ANTHROPIC_BILLING}
     return {"status": "received_error", "error_code": code, "error_message": message,
             "error_class": classification, "billing_evidence": billing,
             "safe_to_retry": classification == "transient" and billing is not None}
@@ -69,11 +75,26 @@ def response_metadata(provider, body):
     feedback = body.get("promptFeedback")
     gemini_finish = first.get("finishReason") or (feedback.get("blockReason") if isinstance(feedback, dict) else None)
     finish = {"openai": body.get("status"), "anthropic": body.get("stop_reason"), "gemini": gemini_finish}[provider]
-    return {"response_id": body.get("responseId" if provider == "gemini" else "id"),
+    usage = body.get("usageMetadata" if provider == "gemini" else "usage")
+    extra = {}
+    if provider == "openai" and isinstance(usage, dict):
+        inputs, outputs = usage.get("input_tokens"), usage.get("output_tokens")
+        total = usage.get("total_tokens")
+        if total is None and type(inputs) is int and type(outputs) is int:
+            total = inputs + outputs
+        incoming = usage.get("input_tokens_details")
+        outgoing = usage.get("output_tokens_details")
+        extra["token_counts"] = {
+            "input": inputs, "output": outputs, "total": total,
+            "reasoning": outgoing.get("reasoning_tokens") if isinstance(outgoing, dict) else None,
+            "cached_input": incoming.get("cached_tokens") if isinstance(incoming, dict) else None,
+            "cache_write": incoming.get("cache_write_tokens") if isinstance(incoming, dict) else None,
+        }
+    return {**extra, "response_id": body.get("responseId" if provider == "gemini" else "id"),
             "finish_reason": finish, "returned_model": body.get("model"),
             "returned_model_version": body.get("modelVersion", body.get("model_version")),
             "provider_created_at": body.get("createTime", body.get("created_at")),
-            "usage": body.get("usageMetadata" if provider == "gemini" else "usage")}
+            "usage": usage}
 
 
 def successful(provider, body):

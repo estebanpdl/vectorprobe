@@ -1,144 +1,115 @@
-"""Publish one local fake result per admitted cell, preserving completed output."""
+"""Rebuild deterministic study, result and attempt projections from the journal."""
 
-import json
 from collections import Counter
-from dataclasses import dataclass
-from datetime import datetime, timezone
-from pathlib import Path
+from contextlib import contextmanager
+import json
+import os
 
-from .adapter import Outcome, Transport, dispatch
-from .planner import Admission, Cell, Comparison, Coordinate, Plan, compare_cells, digest, job_identity, research_digest
-from .schema import StudyError
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+from .auth.protection import sync_directory
+from .journal import encode, timestamp
 
 
-def results_path(plan: Plan) -> Path:
+def results_path(plan):
     return plan.study.output / plan.run_id / "results.jsonl"
 
 
-def _old_admission(row: dict) -> Admission:
-    coord = Coordinate(row["query_id"], row["provider"], row["requested_model"],
-                       row["search_requested"], row["repetition_index"])
-    if (not all(isinstance(value, str) for value in (coord.query_id, coord.provider, coord.requested_model))
-            or type(coord.search_requested) is not bool or type(coord.repetition_index) is not int
-            or coord.repetition_index < 1):
-        raise ValueError("invalid saved coordinate")
-    if (row["request_digest"] != research_digest(row["effective_request"])
-            or row["job_id"] != job_identity(row["run_id"], coord, row["request_digest"])):
-        raise ValueError("saved request or job identity mismatch; use a new output directory or run key for older fixtures")
-    return Admission(row["run_id"], row["job_id"], coord, row["request_digest"], row["language"],
-                     row["narrative"], row["variant"], tuple(row["tags"]), row["capability"])
-
-
-@dataclass
-class Preview:
-    previous: list[dict]
-    comparison: Comparison
-    additions: list[Cell]
-
-
-def preview(plan: Plan) -> Preview:
-    path = results_path(plan)
-    previous = []
-    admissions = []
+@contextmanager
+def _projection(directory, name, fault):
+    path = directory / name
+    stage = directory / (name + ".tmp")
+    # The single writer owns these staging names, including leftovers after a crash.
+    stage.unlink(missing_ok=True)
     try:
-        stream = path.open(encoding="utf-8")
-    except FileNotFoundError:
-        stream = None
-    if stream is not None:
-        with stream:
-            for line, value in enumerate(stream, 1):
-                try:
-                    row = json.loads(value)
-                    if (row["schema_version"] != 1 or row["transport_mode"] != "fake"
-                            or row["run_id"] != plan.run_id or type(row["plan_revision"]) is not int
-                            or row["plan_revision"] < 1 or not isinstance(row["status"], str)):
-                        raise ValueError("incompatible offline result")
-                    admissions.append(_old_admission(row))
-                    previous.append(row)
-                except (KeyError, ValueError, TypeError) as exc:
-                    raise StudyError(f"{path}:{line}: invalid result: {exc}") from exc
-        if not previous:
-            raise StudyError(f"{path}: empty offline result file")
-    comparison = compare_cells(admissions, (c.admission for c in plan.cells))
-    new = {cell.coordinate for cell in comparison.added}
-    return Preview(previous, comparison, [c for c in plan.cells if c.admission.coordinate in new])
+        with stage.open("x", encoding="utf-8", newline="\n") as stream:
+            yield stream
+            stream.flush()
+            os.fsync(stream.fileno())
+        fault("before_projection_replace")
+        stage.replace(path)
+    finally:
+        stage.unlink(missing_ok=True)
 
 
-def _record(plan: Plan, cell: Cell, revision: int, spec: str, transport: Transport) -> dict:
-    a = cell.admission
-    req = cell.request
-    scheduled = _now()
-    started = None
-    receipt = None
-    if a.capability == "supported":
-        started = _now()
-        receipt = dispatch(req, transport)
-    outcome = receipt.outcome if receipt else Outcome("unverified", "not_applicable",
-                                                       reason=f"no offline adapter for {a.coordinate.provider}")
-    raw = receipt.response if receipt else None
-    body = raw if isinstance(raw, dict) else {}
+def _attempt_record(row):
+    observation = json.loads(row["observation"]) if row["observation"] else {}
+    outcome = json.loads(row["outcome"]) if row["outcome"] else {}
     return {
-        "schema_version": 1, "transport_mode": "fake", "study_id": plan.study.id,
-        **a.identity_fields(), "plan_revision": revision, "spec_digest": spec,
-        "attempt_id": digest("attempt", {"job_id": a.job_id, "ordinal": 1}) if receipt else None,
-        "effective_request": req, "sdk_version": None,
-        "returned_model": body.get("model"), "returned_model_version": body.get("model_version"),
-        "returned_upstream": None, "served_region": None, "response_id": body.get("id"),
-        "search": {"requested": a.coordinate.search_requested, "scope": "offline",
-                   "mechanism": "web_search" if receipt and a.coordinate.search_requested else None,
-                   "sent": bool(receipt and a.coordinate.search_requested), "observed": outcome.observed},
-        "scheduled_at": scheduled, "started_at": started, "ended_at": _now(),
-        "provider_created_at": body.get("created_at"), "latency_seconds": receipt.latency_seconds if receipt else None,
-        "status": outcome.status, "provider_status": body.get("status"),
-        "answer": outcome.answer, "reason": outcome.reason,
-        "error_code": outcome.error_code, "error_message": outcome.error_message,
-        "usage": body.get("usage"), "cost_usd": None,
-        "raw_format": "fixture_json" if receipt else None,
-        "raw_request": receipt.wire if receipt else None, "raw_response": raw,
+        "attempt_id": row["attempt_id"], "job_id": row["job_id"], "ordinal": row["ordinal"],
+        "admission_reason": row["reason"], "resend_of_attempt_id": row["resend_of_attempt_id"],
+        "active_revision": row["active_revision"], "adapter": row["adapter"], "sdk_version": None,
+        "transport_mode": "fake", "state": row["state"], "status": outcome.get("status", row["state"]),
+        "prepared_at": timestamp(row["prepared_at"]), "dispatched_at": timestamp(row["dispatched_at"]),
+        "transport_started_at": timestamp(row["transport_started_at"]), "received_at": timestamp(row["received_at"]),
+        "ended_at": timestamp(row["observed_at"]),
+        "wait_seconds": row["wait_seconds"], "latency_seconds": row["latency_seconds"],
+        "raw_request": json.loads(row["wire"]), "raw_response": observation.get("body"),
+        "receipt": observation.get("delivery"), "http_status": observation.get("http_status"),
+        "retry_after": observation.get("retry_after"), "retry_at": timestamp(row["retry_at"]),
+        "retry_not_before_epoch": row["retry_at"],
+        "outcome": outcome, "exposure": row["exposure"], "cost_usd": row["cost_usd"],
+        "billing_evidence": json.loads(row["evidence"]) if row["evidence"] else None,
     }
 
 
-def _write_results(stream, plan: Plan, view: Preview, transport: Transport) -> Counter:
-    counts = Counter(row["status"] for row in view.previous)
-    if not view.additions:
-        return counts
-    revision = 1 + max((row["plan_revision"] for row in view.previous), default=0)
-    spec = view.comparison.spec_digest
+def _result(campaign, job, attempts, revisions, exposures):
+    active = job.cell.admission
+    first = job.original.admission
+    selected = attempts[-1] if attempts else {}
+    outcome = selected.get("outcome", {})
+    raw = selected.get("raw_response")
+    body = raw if isinstance(raw, dict) else {}
+    supported = active.capability == "supported"
+    status = selected.get("status", "pending" if supported else active.capability)
+    search = active.coordinate.search_requested
+    sent = search and selected.get("receipt") == "received"
+    if search and selected.get("receipt") == "missing":
+        sent = None
+    return {
+        "schema_version": 1, "transport_mode": "fake", "study_id": campaign.manifest["study_id"],
+        **first.identity_fields(), "plan_revision": job.admitted_revision, "spec_digest": revisions[job.admitted_revision],
+        "active_revision": job.active_revision, "active_spec_digest": revisions[job.active_revision],
+        "active_request_digest": active.request_digest, "admission_capability": first.capability,
+        "capability": active.capability, "effective_request": job.cell.request,
+        "attempt_id": selected.get("attempt_id"), "attempt_count": len(attempts),
+        "normal_attempts_remaining": job.normal_limit - sum(a["resend_of_attempt_id"] is None for a in attempts),
+        "outstanding_exposure": exposures, "billing_evidence": selected.get("billing_evidence"),
+        "sdk_version": None, "returned_model": body.get("model"), "returned_model_version": body.get("model_version"),
+        "returned_upstream": None, "served_region": None, "response_id": body.get("id"),
+        "search": {"requested": search, "scope": "offline", "sent": sent,
+                   "mechanism": "web_search" if sent else None,
+                   "observed": outcome.get("observed", "not_applicable")},
+        "scheduled_at": timestamp(job.scheduled_at), "started_at": selected.get("transport_started_at"),
+        "ended_at": selected.get("ended_at"), "latency_seconds": selected.get("latency_seconds"),
+        "provider_created_at": body.get("created_at"), "provider_status": body.get("status"),
+        "status": status, "answer": outcome.get("answer"),
+        "reason": outcome.get("reason") if supported else f"no offline adapter for {job.provider}",
+        "error_code": outcome.get("error_code"), "error_message": outcome.get("error_message"),
+        "error_class": outcome.get("error_class"), "retry_at": selected.get("retry_at"),
+        "usage": body.get("usage"), "cost_usd": selected.get("cost_usd"),
+        "raw_format": "fixture_json" if selected.get("receipt") == "received" else None,
+        "raw_request": selected.get("raw_request"), "raw_response": raw,
+    }
 
-    def write(row):
-        stream.write(json.dumps(row, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n")
 
-    for row in view.previous:
-        write(row)
-    for cell in view.additions:
-        row = _record(plan, cell, revision, spec, transport)
-        write(row)
-        counts[row["status"]] += 1
-    return counts
-
-
-def publish(plan: Plan, transport: Transport, preflight) -> Counter:
-    path = results_path(plan)
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    stage = path.with_suffix(".jsonl.tmp")
-    try:
-        stream = stage.open("x", encoding="utf-8", newline="\n")
-    except FileExistsError as exc:
-        raise StudyError(f"offline publication already in progress or interrupted: {stage}") from exc
-    try:
-        with stream:
-            view = preview(plan)
-            preflight(plan, view)
-            counts = _write_results(stream, plan, view, transport)
-        if view.additions:
-            stage.replace(path)
-        else:
-            stage.unlink()
-    except BaseException:
-        stage.unlink(missing_ok=True)
-        raise
+def project(db, directory, campaign, fault):
+    revisions = {row[0]: row[1] for row in db.execute("SELECT revision, spec_digest FROM revisions ORDER BY revision")}
+    counts = Counter()
+    snapshot = campaign.manifest | {"revision": campaign.revision, "spec_digest": revisions[campaign.revision],
+                                    "revisions": [{"revision": k, "spec_digest": v} for k, v in revisions.items()]}
+    with _projection(directory, "study.snapshot.json", fault) as stream:
+        stream.write(encode(snapshot) + "\n")
+    with _projection(directory, "results.jsonl", fault) as results, _projection(directory, "attempts.jsonl", fault) as ledger:
+        for job in campaign.jobs.values():
+            rows = db.execute("""SELECT a.*, e.state AS exposure, e.cost_usd, e.evidence
+                                 FROM attempts a JOIN exposures e USING(attempt_id)
+                                 WHERE a.job_id=? ORDER BY ordinal""", (job.id,))
+            attempts = [_attempt_record(row) for row in rows]
+            for record in attempts:
+                ledger.write(encode(record) + "\n")
+            exposures = [dict(row) for row in db.execute("""SELECT attempt_id, state, cost_usd FROM exposures
+                         WHERE job_id=? AND state IN ('reserved','unresolved') ORDER BY rowid""", (job.id,))]
+            result = _result(campaign, job, attempts, revisions, exposures)
+            results.write(encode(result) + "\n")
+            counts[result["status"]] += 1
+    sync_directory(directory)
     return counts

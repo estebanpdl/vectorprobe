@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from itertools import product
 from typing import Iterable
 
+from .adapter import wire_request
 from .schema import StudyError
 from .study import Study
 
@@ -32,7 +33,8 @@ def job_identity(run_id: str, coordinate: Coordinate, request_digest: str) -> st
 def research_digest(request: dict) -> str:
     if not isinstance(request, dict):
         raise ValueError("expected a saved request object")
-    return digest("research-request", {key: value for key, value in request.items() if key != "adapter"})
+    provenance = {"adapter", "sdk", "sdk_version"}
+    return digest("research-request", {key: value for key, value in request.items() if key not in provenance})
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class Admission:
 class Cell:
     admission: Admission
     request: dict
+    endpoint_explicit: bool = False
 
 
 @dataclass(frozen=True)
@@ -66,29 +69,40 @@ class Plan:
     cells: tuple[Cell, ...]
 
 
+def campaign_id(study_id: str, key: str) -> str:
+    return digest("run", {"study_id": study_id, "key": key})
+
+
+def offline_mapping(request: dict) -> dict:
+    if request["provider"] == "openai":
+        return {"adapter": "openai-responses-fixture/1", "operation": "responses.create",
+                "wire": wire_request(request)}
+    return {"adapter": "unimplemented/1", "operation": None, "wire": None}
+
+
 def compile_plan(study: Study) -> Plan:
-    run_id = digest("run", {"study_id": study.id, "key": study.key})
+    run_id = campaign_id(study.id, study.key)
     cells = []
     for query, target in product(study.queries, study.targets):
         requests = {}
-        contract = "openai-responses-fixture/1" if target.provider == "openai" else "unimplemented/1"
-        capability = "supported" if target.provider == "openai" else "unverified"
         for search in study.search:
             request = {
-                "adapter": contract, "provider": target.provider, "model": target.model,
+                "provider": target.provider, "model": target.model,
                 "api_version": target.api_version, "endpoint": target.endpoint,
                 "region": target.region, "route": target.route, "generation": target.generation,
                 "system_prompt": study.system_prompt, "prompt": query.text,
                 "web_search": search, "search_options": target.search if search else {},
             }
+            request.update(offline_mapping(request))
             requests[search] = (request, research_digest(request))
         for repetition, search in product(range(1, study.repetitions + 1), study.search):
             request, fingerprint = requests[search]
+            capability = "supported" if request["wire"] is not None else "unverified"
             coord = Coordinate(query.id, target.provider, target.model, search, repetition)
             job_id = job_identity(run_id, coord, fingerprint)
             admission = Admission(run_id, job_id, coord, fingerprint, query.language, query.narrative,
                                   query.variant, query.tags, capability)
-            cells.append(Cell(admission, request))
+            cells.append(Cell(admission, request, target.endpoint_explicit))
     return Plan(study, run_id, tuple(cells))
 
 

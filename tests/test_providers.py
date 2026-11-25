@@ -168,6 +168,51 @@ class ProviderTests(TestCase):
                     self.assertIn("billing", receipt["billing_evidence"]["source"])
                     self.assertEqual(receipt["billing_evidence"]["date"], "2026-11-24")
 
+    def test_openai_reasoning_and_cache_are_breakdowns(self):
+        usage = {"input_tokens": 19, "input_tokens_details": {"cached_tokens": 5, "cache_write_tokens": 2,
+                 "cache_write_tokens_details": {"ttl_12h_tokens": 2, "ttl_30m_tokens": 0}},
+                 "output_tokens": 19, "output_tokens_details": {"reasoning_tokens": 12}}
+        for totals in ({"total_tokens": 38}, {}):
+            body = BODIES["openai"] | {"output": [{"type": "reasoning", "summary": []}, *BODIES["openai"]["output"]],
+                                      "usage": usage | totals}
+            receipt, calls = exchange("openai", lambda _: httpx2.Response(200, json=body))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(receipt["answer"], "onetwo")
+            self.assertEqual(receipt["raw_response"], body)
+            self.assertEqual(receipt["token_counts"], {"input": 19, "output": 19, "total": 38, "reasoning": 12,
+                                                      "cached_input": 5, "cache_write": 2})
+
+    def test_signed_gemini_text_and_body_id_without_http_id(self):
+        part = {"text": "blue", "thoughtSignature": "c2lnbmVk"}
+        body = {"responseId": "body-only", "modelVersion": "fixture-version",
+                "candidates": [{"finishReason": "STOP", "content": {"parts": [part]}}],
+                "usageMetadata": {"promptTokenCount": 14, "candidatesTokenCount": 2, "serviceTier": "standard"}}
+        receipt, calls = exchange("gemini", lambda _: httpx2.Response(200, json=body))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((receipt["request_id"], receipt["response_id"], receipt["answer"]), (None, "body-only", "blue"))
+        self.assertEqual(receipt["usage"]["serviceTier"], "standard")
+        self.assertEqual(receipt["raw_response"], body)
+
+    def test_confirmed_anthropic_rejections_and_lost_receipt(self):
+        for status, error, safe in (
+            (400, {"type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API."}, False),
+            (429, {"type": "rate_limit_error", "message": "Requests per minute exceeded."}, True),
+        ):
+            body = {"type": "error", "error": error, "request_id": "rejected-request"}
+            receipt, calls = exchange("anthropic", lambda _: httpx2.Response(status, json=body))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(receipt["raw_response"], body)
+            self.assertEqual((receipt["status"], receipt["cost_usd"], receipt["safe_to_retry"]), ("received_error", "0", safe))
+            self.assertEqual(receipt["error_class"], "transient" if safe else "terminal")
+            self.assertEqual(receipt["billing_evidence"]["date"], "2026-11-24")
+            self.assertIn("support.claude.com", receipt["billing_evidence"]["source"])
+        def lost(req):
+            raise httpx2.ReadTimeout("receipt lost", request=req)
+        receipt, _ = exchange("anthropic", lost)
+        self.assertEqual((receipt["status"], receipt["safe_to_retry"]), ("outcome_unknown", False))
+        self.assertIsNone(receipt["billing_evidence"])
+        self.assertIsNone(receipt["cost_usd"])
+
     def test_interrupted_unreadable_and_redirected_responses(self):
         def timeout(req):
             raise httpx2.ReadTimeout(KEY, request=req)

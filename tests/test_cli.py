@@ -84,8 +84,20 @@ class CliTests(StudyCase):
         env = {name: "never-in-results" for name in ENVIRONMENT.values()}
         with patch.dict(os.environ, env | {"VECTORPROBE_HOME": "invalid-relative-home"}):
             result = self.child([shutil.which("vectorprobe"), "run", str(self.path)], startup=startup)
+            from vectorprobe.planner import compile_plan
+            from vectorprobe.runner import publish
+            from vectorprobe.study import load_study
+            pending = compile_plan(load_study(self.path, runs=3))
+            def interrupt(point):
+                if point == "after_admission":
+                    raise RuntimeError("interrupted")
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                publish(pending, Mock(side_effect=AssertionError), lambda *_: None, fault=interrupt)
+            recovered = self.child([shutil.which("vectorprobe"), "resume", str(self.path)], startup=startup)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("answered=8, unverified=8", result.stdout)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertIn("answered=12, unverified=12", recovered.stdout)
         rows = self.rows()
         self.assertTrue(all(r["transport_mode"] == "fake" for r in rows))
         self.assertNotIn("never-in-results", json.dumps(rows) + result.stdout + result.stderr)
@@ -172,6 +184,37 @@ class CliTests(StudyCase):
         self.assertIsNotNone(row["raw_request"])
         transport.assert_called_once()
 
+    def test_resend_flag_reports_both_classes_before_handoff(self):
+        from vectorprobe.adapter import TransportReceipt
+        from .test_recovery_policy import TestClock
+        self.write(BASE + ROW + SECOND)
+        responses = [TimeoutError("lost"), TransportReceipt({"error": {"code": "slow_down"}}, 429)]
+        with patch("vectorprobe.runner.Clock", return_value=TestClock()):
+            self.assertEqual(self.cli("run", transport=Mock(side_effect=responses))[0], 1)
+            idle = Mock(side_effect=AssertionError)
+            code, out, _ = self.cli("resume", transport=idle)
+            self.assertEqual(code, 1)
+            self.assertIn("Selected replacements: 0", out)
+            idle.assert_not_called()
+            result, = self.root.rglob("results.jsonl")
+            out = io.StringIO()
+            def answer(wire):
+                self.assertIn("outcome_unknown=1, transient received_error=1", out.getvalue())
+                self.assertIn("Selected replacements: 2", out.getvalue())
+                return fake_transport(wire)
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(self.entry(["resume", str(result.parent), "--resend-unknown"], transport=answer), 0)
+            self.assertTrue(all(row["status"] == "answered" and row["attempt_count"] == 2 for row in self.rows()))
+
+    def test_interrupt_reports_how_to_recover_without_replaying(self):
+        code, _, message = self.cli("run", transport=Mock(side_effect=KeyboardInterrupt))
+        self.assertEqual(code, 130)
+        self.assertIn("Use resume", message)
+        transport = Mock(side_effect=AssertionError)
+        self.assertEqual(self.cli("resume", transport=transport)[0], 1)
+        transport.assert_not_called()
+        self.assertEqual(self.rows()[0]["status"], "outcome_unknown")
+
     def test_refusal_filter_truncation_and_malformed_receipts(self):
         msg = {"type": "message", "content": [{"type": "refusal", "refusal": "fixture refusal"}]}
         cases = [
@@ -215,7 +258,7 @@ class CliTests(StudyCase):
         self.assertEqual(transport.call_count, 5)
         self.assertEqual(self.rows(), five)
 
-    def test_interrupted_write_preserves_published_file(self):
+    def test_interrupted_dispatch_preserves_published_file_and_reconciles_from_journal(self):
         self.assertEqual(self.cli("run")[0], 0)
         result, = self.root.rglob("results.jsonl")
         saved = result.read_bytes()
@@ -226,40 +269,44 @@ class CliTests(StudyCase):
         stage = result.with_suffix(".jsonl.tmp")
         self.assertFalse(stage.exists())
         stage.write_text("in progress", "utf-8")
-        code, _, err = self.cli("run")
-        self.assertEqual(code, 2)
-        self.assertIn("publication already in progress", err)
-        self.assertEqual(result.read_bytes(), saved)
-        self.assertEqual(stage.read_text("utf-8"), "in progress")
+        transport = Mock(side_effect=AssertionError("unexpected replay"))
+        code, out, _ = self.cli("resume", transport=transport)
+        self.assertEqual(code, 1)
+        self.assertIn("outcome_unknown=1", out)
+        self.assertFalse(stage.exists())
+        self.assertEqual(self.rows()[0], json.loads(saved))
+        transport.assert_not_called()
 
-    def test_damaged_result_cannot_be_overwritten(self):
+    def test_damaged_projection_is_rebuilt_without_transport(self):
         self.assertEqual(self.cli("run")[0], 0)
         row, = self.rows()
         result, = self.root.rglob("results.jsonl")
+        original = result.read_bytes()
         row["effective_request"]["prompt"] = "altered"
         for corrupt in (json.dumps(row), json.dumps(row | {"effective_request": []}), "", "{"):
             with self.subTest(corrupt=corrupt):
                 result.write_text(corrupt, "utf-8")
                 transport = Mock(side_effect=AssertionError("unexpected dispatch"))
-                self.assertEqual(self.cli("run", "--runs", "2", transport=transport)[0], 2)
-                self.assertEqual(result.read_text("utf-8"), corrupt)
+                self.assertEqual(self.cli("resume", transport=transport)[0], 0)
+                self.assertEqual(result.read_bytes(), original)
                 transport.assert_not_called()
 
     def test_older_fixture_digest_requires_a_new_output_location_or_key(self):
         from vectorprobe.planner import Coordinate, digest, job_identity
-        self.assertEqual(self.cli("run")[0], 0)
-        row, = self.rows()
-        row["request_digest"] = digest("request", row["effective_request"])
-        coord = Coordinate(row["query_id"], row["provider"], row["requested_model"],
-                           row["search_requested"], row["repetition_index"])
-        row["job_id"] = job_identity(row["run_id"], coord, row["request_digest"])
-        result, = self.root.rglob("results.jsonl")
+        run_id = digest("run", {"study_id": "canopy", "key": "default"})
+        coord = Coordinate("q1", "openai", "model-a", False, 1)
+        row = {"request_digest": digest("request", {"adapter": "old"})}
+        row["job_id"] = job_identity(run_id, coord, row["request_digest"])
+        result = self.root / "observations" / run_id / "results.jsonl"
+        result.parent.mkdir(parents=True)
         original = json.dumps(row).encode("utf-8")
         result.write_bytes(original)
-        code, _, err = self.cli("run", "--runs", "2")
-        self.assertEqual(code, 2)
-        self.assertIn("new output directory or run key", err)
-        self.assertEqual(result.read_bytes(), original)
+        for argv in (("validate",), ("run", "--runs", "2"), ("resume",), ("resume", "--resend-unknown")):
+            code, _, err = self.cli(*argv, transport=Mock(side_effect=AssertionError))
+            self.assertEqual(code, 2)
+            self.assertIn("new output directory or run key", err)
+            self.assertEqual(result.read_bytes(), original)
+            self.assertEqual(list(result.parent.iterdir()), [result])
 
     def test_positional_file_and_only_documented_flags(self):
         for args in (["--study", str(self.path)], [str(self.path), "--fake"],
@@ -267,6 +314,8 @@ class CliTests(StudyCase):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
                 self.entry(["validate", *args])
             self.assertEqual(caught.exception.code, 2)
-        for cmd in ("estimate", "resume", "export", "auth"):
+        for cmd in ("estimate", "export", "auth"):
             with self.subTest(cmd=cmd), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 self.entry([cmd, str(self.path)])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.entry(["resume", str(self.path), "--runs", "2"])
