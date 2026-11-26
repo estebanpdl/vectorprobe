@@ -5,7 +5,7 @@ import re
 from ..adapter import wire_request
 from ..schema import StudyError
 from ..settings import ENDPOINTS, check_anthropic_generation, generation_settings, search_settings
-from .capabilities import ANTHROPIC_SEARCH, GATEWAY_ENGINE, assess
+from .capabilities import ANTHROPIC_SEARCH, GATEWAY_MODELS, assess
 
 PACKAGES = {"openai": "openai", "anthropic": "anthropic", "gemini": "google-genai",
             "xai": "xai-sdk", "mistral": "mistralai", "openrouter": "openrouter"}
@@ -53,12 +53,16 @@ def prepare(request, *, check_matrix=True):
                           **({"completion_args": completion} if completion else {}),
                           **({"tools": [{"type": "web_search"}]} if search else {})}
     if provider == "openrouter":
+        gateway = GATEWAY_MODELS[model]
+        routing = {"only": [gateway.route], "allow_fallbacks": False, "require_parameters": True}
+        if gateway.send_zdr_flag:
+            routing["zdr"] = True
         return endpoint, {"input": prompt, "model": model, "service_tier": "default", **generation,
-                          "provider": {"only": [request["route"]], "allow_fallbacks": False, "require_parameters": True},
+                          "provider": routing,
                           "plugins": [{"id": "web", "enabled": False}],
                           **({"instructions": system} if system is not None else {}),
                           **({"tools": [{"type": "openrouter:web_search",
-                                         "parameters": {"engine": GATEWAY_ENGINE, "mode": "fast", "max_uses": 1, "max_results": 1}}],
+                                         "parameters": {"engine": gateway.engine, "mode": "fast", "max_uses": 1, "max_results": 1}}],
                               "tool_choice": "auto", "max_tool_calls": 1} if search else {})}
     if provider == "openai":
         return endpoint, wire_request(request | {"generation": generation, "search_options": options}) | {"service_tier": "default"}

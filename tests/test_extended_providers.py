@@ -12,7 +12,7 @@ from google.rpc import error_details_pb2, status_pb2
 from xai_sdk.proto import chat_pb2, chat_pb2_grpc
 
 from vectorprobe.auth.schema import AuthError
-from vectorprobe.providers.capabilities import GATEWAY_MODEL, assess
+from vectorprobe.providers.capabilities import assess
 from vectorprobe.providers.direct import worker_environment
 from vectorprobe.providers.requests import OPERATIONS, fixture_wire, prepare
 from vectorprobe.providers.sdk import collect
@@ -21,7 +21,7 @@ from .support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
 from .test_providers import request
 
 
-MODELS = {"xai": "grok-4.3", "mistral": "mistral-small-2603", "openrouter": GATEWAY_MODEL}
+MODELS = {"xai": "grok-4.3", "mistral": "mistral-small-2603", "openrouter": "mistralai/mistral-small-2603"}
 KEYS = {p: f"stored-fixture-{p}" for p in MODELS}
 
 
@@ -41,7 +41,7 @@ def xai_body():
                "server_side_tools_used": ["SERVER_SIDE_TOOL_WEB_SEARCH"]})
 
 
-def http_body(provider, search=True):
+def http_body(provider, search=True, *, model=None, upstream="Mistral"):
     if provider == "mistral":
         items = [{"type": "tool.execution", "name": "web_search", "completed_at": "2026-11-01T10:00:00Z",
                   "info": {"sources": [{"url": "https://source.example/one"}]}}] if search else []
@@ -55,12 +55,13 @@ def http_body(provider, search=True):
                           "connectors": {"web_search": int(search)}}}
     items = [{"type": "openrouter:web_search", "id": "search", "status": "completed",
               "action": {"type": "search", "query": "tree", "sources": [{"type": "url", "url": "https://source.example/t"}]}}] if search else []
-    return {"id": "gateway-id", "status": "completed", "model": GATEWAY_MODEL,
+    model = model or MODELS["openrouter"]
+    return {"id": "gateway-id", "status": "completed", "model": model,
             "openrouter_metadata": {"region": "eu", "endpoints": {"available": [
-                {"selected": True, "model": GATEWAY_MODEL, "provider": "Mistral"}]}},
+                {"selected": True, "model": model, "provider": upstream}]}},
             "output": items + [{"type": "message", "role": "assistant", "content": [
                 {"type": "output_text", "text": "Oak", "annotations": [{"type": "url_citation",
-                 "url": "https://source.example/t", "start_index": 0, "end_index": 3}]}]}],
+                 "url": "https://source.example/t", "start_index": 0, "end_index": 3}] if search else []}]}],
             "usage": {"input_tokens": 20, "output_tokens": 3, "total_tokens": 23, "cost": 0.007005 if search else 0.000005,
                       "is_byok": False, "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
                       "server_tool_use_details": {"web_search_requests": int(search)}}}

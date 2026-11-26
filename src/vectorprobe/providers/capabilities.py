@@ -1,8 +1,10 @@
 """Versioned qualification of direct request shapes against offline fixtures."""
 
+from dataclasses import dataclass
+
 from ..settings import ENDPOINTS
 
-MATRIX_VERSION = "2026-11-26.2"
+MATRIX_VERSION = "2026-11-26.3"
 ANTHROPIC_SEARCH = "web_search_20250305"
 LEGACY_OPENAI = "openai-responses-fixture/1"
 ADAPTERS = {
@@ -14,9 +16,23 @@ ADAPTERS = {
     "openrouter": "openrouter-responses/1",
 }
 
-GATEWAY_MODEL = "mistralai/mistral-small-2603"
-GATEWAY_ROUTE = "mistral/zdr"
-GATEWAY_ENGINE = "exa"
+
+@dataclass(frozen=True)
+class GatewayQualification:
+    route: str
+    engine: str
+    controls: frozenset[str]
+    send_zdr_flag: bool
+    output_limit: int | None = None
+
+
+SAMPLING_CONTROLS = frozenset({"max_output_tokens", "temperature", "top_p"})
+GATEWAY_MODELS = {
+    # The original Mistral wire pins its dedicated ZDR slug without a separate flag.
+    "mistralai/mistral-small-2603": GatewayQualification("mistral/zdr", "exa", SAMPLING_CONTROLS, send_zdr_flag=False),
+    "reflection/beam-1.0-501b-a23b": GatewayQualification(
+        "nebius/fp4", "exa", SAMPLING_CONTROLS, send_zdr_flag=True, output_limit=131072),
+}
 
 # Both conditions use the same endpoint, API version and generation controls.
 MODELS = {
@@ -25,15 +41,14 @@ MODELS = {
     "gemini": {"gemini-3.5-flash-lite"},
     "xai": {"grok-4.3"},
     "mistral": {"mistral-small-2603"},
-    "openrouter": {GATEWAY_MODEL},
+    "openrouter": GATEWAY_MODELS.keys(),
 }
 CONTROLS = {
     "openai": {"max_output_tokens", "reasoning_effort"},
-    "anthropic": {"max_output_tokens", "temperature", "top_p"},
-    "gemini": {"max_output_tokens", "temperature", "top_p"},
-    "xai": {"max_output_tokens", "temperature", "top_p"},
-    "mistral": {"max_output_tokens", "temperature", "top_p"},
-    "openrouter": {"max_output_tokens", "temperature", "top_p"},
+    "anthropic": SAMPLING_CONTROLS,
+    "gemini": SAMPLING_CONTROLS,
+    "xai": SAMPLING_CONTROLS,
+    "mistral": SAMPLING_CONTROLS,
 }
 
 
@@ -46,16 +61,22 @@ def assess(request):
         return "unsupported", "The direct mapping requires its default endpoint, API version and route"
     if request["model"] not in MODELS[provider]:
         return "unverified", "Model is outside the fixture-qualified matrix"
-    if provider == "openrouter" and request.get("route") != GATEWAY_ROUTE:
-        return "unsupported", f"Pin the qualified upstream with route = '{GATEWAY_ROUTE}'"
-    unverified = sorted(request["generation"].keys() - CONTROLS[provider])
+    gateway = GATEWAY_MODELS[request["model"]] if provider == "openrouter" else None
+    if gateway and request.get("route") != gateway.route:
+        return "unsupported", f"Pin the qualified upstream with route = '{gateway.route}'"
+    controls = gateway.controls if gateway else CONTROLS[provider]
+    unverified = sorted(request["generation"].keys() - controls)
     if unverified:
         return "unverified", "Generation settings outside the fixture matrix: " + ", ".join(unverified)
+    output_tokens = request["generation"].get("max_output_tokens")
+    if (gateway and gateway.output_limit is not None and type(output_tokens) is int
+            and output_tokens > gateway.output_limit):
+        return "unsupported", f"The {gateway.route} endpoint allows at most {gateway.output_limit} output tokens"
     options = request.get("search_options", {})
     if request["web_search"] and provider == "mistral" and options.get("tool_version", "web_search") != "web_search":
         return "unsupported", "Only standard Conversations web_search is qualified"
-    if request["web_search"] and provider == "openrouter" and options.get("engine", GATEWAY_ENGINE) != GATEWAY_ENGINE:
-        return "unsupported", f"Only the pinned {GATEWAY_ENGINE} search engine is qualified"
+    if request["web_search"] and gateway and options.get("engine", gateway.engine) != gateway.engine:
+        return "unsupported", f"Only the pinned {gateway.engine} search engine is qualified"
     if (request["web_search"] and provider == "anthropic"
             and options.get("tool_version", ANTHROPIC_SEARCH) != ANTHROPIC_SEARCH):
         return "unsupported", "The configured search tool version has no direct mapping"
