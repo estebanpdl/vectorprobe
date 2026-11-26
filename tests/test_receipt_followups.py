@@ -104,6 +104,11 @@ class ReceiptTests(StudyCase):
             _, _, details = account(req, prices, observation, {"status": "received_error"})
             self.assertIsNone(details["counts"]["search"])
             self.assertEqual("missing billed search counter" in details["missing"], diagnosed)
+        observation = {"body": {"usage": {"prompt_tokens": 1043, "cached_prompt_text_tokens": 1024,
+                                          "completion_tokens": 1, "total_tokens": 1044}},
+                       "reported_charge": {"amount": "0.0002310500", "currency": "USD", "source": "usage ticks"}}
+        _, settled, details = account(req, prices, observation, {"status": "answered"})
+        self.assertEqual((settled, details["known_subtotal_usd"]), ("0.0002310500", "0.00023105"))
 
 
 class MistralBillingTests(StudyCase):

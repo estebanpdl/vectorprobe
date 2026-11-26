@@ -272,8 +272,9 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
     charge = _object(details["reported_charge"])
     reported = money(charge.get("amount"))
     if reported is not None and charge.get("currency") == "USD" and charge.get("source"):
-        return "settled", usd(reported), details | {"kind": "reported", "known_subtotal_usd": usd(reported),
-                                                    "unbounded_exposure": False}
+        if provider == "openrouter":
+            details.update(known_subtotal_usd=usd(reported), unbounded_exposure=False)
+        return "settled", usd(reported), details | {"kind": "reported"}
     unbilled = _object(outcome.get("billing_evidence")).get("kind")
     if unbilled in ("proven_unsent", "documented_unbilled", "measured_unbilled"):
         return "uncharged", "0", details | {"kind": unbilled}
