@@ -1,6 +1,6 @@
 # Vectorprobe
 
-Vectorprobe expands multilingual studies into individual model requests. It can send direct requests to the OpenAI Responses, Anthropic Messages and Gemini Developer APIs or generate local fixtures. Validation reports capability coverage. Each campaign saves its transport, pricing policy, attempts and receipts.
+Vectorprobe expands multilingual studies into individual model requests. It supports OpenAI Responses, Anthropic Messages, Gemini GenerateContent, xAI gRPC Chat, Mistral Conversations and OpenRouter Responses. It also generates local fixtures. Validation reports capability coverage. Each campaign saves its transport, pricing policy, attempts and receipts.
 
 ## Run the example
 
@@ -31,6 +31,31 @@ vectorprobe auth status openai
 ```
 
 `auth status` reports `store` or `missing`. Direct preflight checks the selected providers together before sending a request. Validation, estimates, fixture campaigns and offline receipt reconciliation work without keys.
+
+## Compare Grok, Mistral and OpenRouter
+
+Add the following tables to a study with a positive output maximum. Use `[run].web_search = [false, true]` for paired requests. Each adapter uses the same endpoint for both conditions.
+
+```toml
+[providers.xai]
+models = ["grok-4.3"]
+
+[providers.mistral]
+models = ["mistral-small-2603"]
+
+[providers.openrouter]
+models = ["mistralai/mistral-small-2603"]
+
+[providers.openrouter.model_settings."mistralai/mistral-small-2603"]
+route = "mistral/zdr"
+
+[providers.openrouter.search]
+engine = "exa"
+```
+
+Grok samples once with reasoning disabled. `grpc_status` records its RPC status, and `raw_format = "protobuf_json"` labels response messages. Mistral starts a new conversation with `store=false`. Its standard `web_search` tool can return references and connector counts. OpenRouter pins one upstream, disables fallback and the legacy web plugin, and limits Exa fast search to one use and one result. A gateway answer with a conflicting model or route has status `route_mismatch`. The answer and receipt remain available for inspection.
+
+The built-in catalog can bound the two direct search-off routes with an explicit output limit. The two direct search-on routes have no enforced limit on search invocations. Both OpenRouter conditions can incur an external upstream charge. An existing capped campaign needs a price catalog covering the new route before a placeholder can activate. Keep the existing campaign directory and set `[budget].price_catalog` to a dated catalog file to admit that policy change.
 
 ## Supply prompts
 

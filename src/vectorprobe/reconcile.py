@@ -30,8 +30,10 @@ def _reconcile_receipts(db, campaign):
         observed = json.loads(row["observation"])
         body = observed.get("body")
         status = observed.get("http_status")
-        if (observed["delivery"] != "received" or type(status) is not int or not isinstance(body, dict)
-                or is_error_response(status, body) or (observed.get("sdk_receipt") or {}).get("transport_mode") == "fake"):
+        grpc_status = observed.get("grpc_status")
+        success = grpc_status == "OK" if job.provider == "xai" else type(status) is int and 200 <= status < 300
+        if (observed["delivery"] != "received" or not success or not isinstance(body, dict)
+                or is_error_response(status, body, grpc_status) or (observed.get("sdk_receipt") or {}).get("transport_mode") == "fake"):
             continue
         if job.active_revision != row["active_revision"] or encode(request["wire"]) != row["wire"]:
             raise StudyError("Recorded attempt differs from its saved request")

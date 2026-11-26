@@ -128,7 +128,7 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
         print("Results: " + ", ".join(f"{status}={count}" for status, count in sorted(counts.items())))
         print(path)
         incomplete = ("received_error", "outcome_unknown", "parse_error", "truncated", "incomplete",
-                      "pending", "prepared", "unsent", "tool_error")
+                      "pending", "prepared", "unsent", "tool_error", "route_mismatch")
         return int(any(counts[status] for status in incomplete))
     except KeyboardInterrupt:
         print("vectorprobe: interrupted", file=sys.stderr)

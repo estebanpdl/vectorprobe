@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from .pricing import money, priced_units, token_rate, total_usd, usd
 from .providers.search_evidence import complete_openai_output
+from .providers.route_evidence import gateway_credits, gateway_usage
 
 
 def _count(data, key, default=None):
@@ -71,8 +72,58 @@ def _gemini(usage):
     return inputs, {"input": _subtract(inputs, cached), "cached": cached, "output": outputs}, thoughts
 
 
+def _xai(usage):
+    inputs = _count(usage, "prompt_tokens")
+    cached = _count(usage, "cached_prompt_text_tokens", 0)
+    visible = _count(usage, "completion_tokens")
+    reasoning = _count(usage, "reasoning_tokens", 0)
+    total = _count(usage, "total_tokens")
+    output = visible
+    if total is not None and None not in (inputs, visible, reasoning):
+        if total == inputs + visible + reasoning:
+            output = visible + reasoning
+        elif total != inputs + visible:
+            output = None
+    elif reasoning:
+        output = None
+    return inputs, {"input": _subtract(inputs, cached), "cached": cached, "output": output}, reasoning
+
+
+def _mistral(usage):
+    inputs = _count(usage, "prompt_tokens")
+    cached = _count(_object(usage.get("prompt_tokens_details")), "cached_tokens")
+    outputs = _count(usage, "completion_tokens")
+    total = _count(usage, "total_tokens")
+    connector = _count(usage, "connector_tokens", 0)
+    if None not in (inputs, outputs, total, connector) and total != inputs + outputs + connector:
+        outputs = None
+    return inputs, {"input": _subtract(inputs, cached), "cached": cached, "output": outputs}, None
+
+
+def _openrouter(usage):
+    inputs, outputs = _count(usage, "input_tokens"), _count(usage, "output_tokens")
+    parts = _object(usage.get("input_tokens_details"))
+    cached, written = _count(parts, "cached_tokens"), _count(parts, "cache_write_tokens", 0)
+    reasoning = _count(_object(usage.get("output_tokens_details")), "reasoning_tokens")
+    total = _count(usage, "total_tokens")
+    if None not in (inputs, outputs, total) and total != inputs + outputs:
+        outputs = None
+    return inputs, {"input": _subtract(inputs, cached, written), "cached": cached,
+                    "write_short": written, "output": outputs}, reasoning
+
+
 def search_usage(provider, requested, body, usage, evidence):
     signals = (evidence or {}).get("signals", [])
+    counters = {"xai": "server_side_web_search", "mistral": "web_search_connector",
+                "openrouter": "gateway_web_search_requests"}
+    if provider in counters:
+        for signal in signals:
+            number = signal["raw"]
+            if signal["type"] == counters[provider] and type(number) is int and number >= 0:
+                if number == 0 and (evidence or {}).get("observed") in ("used", "failed"):
+                    return None, "search counter conflicts with execution evidence"
+                return number, None
+        return None, "missing billed search counter"
     if provider == "anthropic":
         count = _count(_object(usage.get("server_tool_use")), "web_search_requests")
         if count is None and (requested or signals) and (evidence or {}).get("observed") != "not_used":
@@ -111,7 +162,10 @@ def account(request, prices, observation, outcome, *, fixture=False):
     body = _object(observation.get("body"))
     provider = request["provider"]
     usage = _object(body.get("usageMetadata" if provider == "gemini" else "usage"))
-    inputs, units, reasoning = {"openai": _openai, "anthropic": _anthropic, "gemini": _gemini}[provider](usage)
+    if provider == "openrouter":
+        usage = gateway_usage(body)
+    inputs, units, reasoning = {"openai": _openai, "anthropic": _anthropic, "gemini": _gemini,
+                               "xai": _xai, "mistral": _mistral, "openrouter": _openrouter}[provider](usage)
     reported_total = _count(usage, "totalTokenCount" if provider == "gemini" else "total_tokens")
     writes = (units.get("write_short"), units.get("write_long"))
     outputs = units["output"]
@@ -126,25 +180,57 @@ def account(request, prices, observation, outcome, *, fixture=False):
     if fixture:
         return "uncharged", "0", {"kind": "fixture", "token_counts": token_counts}
     entry = prices.get("entry") or {}
+    route_mismatch = outcome.get("status") == "route_mismatch"
+    external = provider == "openrouter" and not gateway_credits(body, usage)
+    if route_mismatch or external:
+        entry = {}
     counts = dict(units)
     costs, missing = {}, []
+    failed_gateway = (provider == "openrouter" and outcome["status"] == "received_error"
+                      and type(observation.get("http_status")) is int
+                      and _object(body.get("error")).get("code") == observation.get("http_status"))
+    rate_input = inputs or 0
+    if provider == "xai" and request["web_search"] and entry.get("long_input_threshold") and rate_input >= entry["long_input_threshold"]:
+        # Aggregated server-side turns may cross a threshold only in aggregate.
+        rate_input = 0
+        missing.append("input tier of individual server-side turns")
     for name, count in units.items():
-        rate = token_rate(entry, name, inputs or 0)
+        if failed_gateway and not external:
+            costs[name] = "0"
+            continue
+        rate = token_rate(entry, name, rate_input)
         if count is None or (count and (rate is None or (inputs is None and entry.get("long_input_threshold")))):
             missing.append(name)
         else:
             costs[name] = usd(Decimal(0) if count == 0 else priced_units(rate, count, per_million=True))
     tool_count, issue = search_usage(provider, request["web_search"], body, usage, outcome.get("search_evidence"))
     counts["search"] = tool_count
-    rate = money(entry.get("usd_per_search"))
-    if tool_count and rate is None:
+    # The gateway bills its server tool even when an external key funds inference.
+    tool_entry = (prices.get("entry") or {}) if external and not route_mismatch else entry
+    rate = money(tool_entry.get("usd_per_search"))
+    tool_charge = money(_object(usage.get("cost_details")).get("server_tool_cost")) if provider == "openrouter" else None
+    if tool_charge is not None:
+        costs["server_tools"] = usd(tool_charge)
+        issue = None
+    elif tool_count and rate is None:
         missing.append("search price")
-    else:
+    elif tool_count is not None:
         costs["search"] = usd(priced_units(rate, tool_count) if tool_count else Decimal(0))
     if issue:
         missing.append(issue)
-    if not entry:
+    if not prices.get("entry"):
         missing.append("missing catalog entry")
+    if route_mismatch:
+        missing.append("reported route differs from the price snapshot")
+    if provider == "mistral" and _count(usage, "connector_tokens", 0) not in (0,):
+        missing.append("connector token billing requires separate evidence")
+    if provider == "mistral" and inputs is not None and units["cached"] is None:
+        floor = token_rate(entry, "cached", inputs)
+        if floor is not None and token_rate(entry, "input", inputs) is not None:
+            costs["input_lower_bound"] = usd(priced_units(min(floor, token_rate(entry, "input", inputs)),
+                                                        inputs, per_million=True))
+    if external:
+        missing.append("gateway funding or external upstream charges are unverified")
     search_evidence = outcome.get("search_evidence") or {}
     outside_request = not request["web_search"] and bool(search_evidence.get("off_condition_evidence"))
     if provider == "anthropic" and request["web_search"]:
@@ -155,8 +241,11 @@ def account(request, prices, observation, outcome, *, fixture=False):
     calculated = None if missing else usd(subtotal)
     details = {"catalog_version": prices.get("version"), "counts": counts, "token_counts": token_counts,
                "components_usd": costs, "known_subtotal_usd": usd(subtotal), "missing": missing,
-               "unbounded_exposure": outside_request and bool(missing),
+               "unbounded_exposure": (outside_request or route_mismatch or external) and bool(missing),
                "calculated_usd": calculated, "reported_charge": observation.get("reported_charge")}
+    if failed_gateway:
+        details["token_billing_evidence"] = {"kind": "failed_gateway_model_tokens", "date": "2026-11-26",
+                                             "source": "https://openrouter.ai/pricing"}
 
     charge = _object(details["reported_charge"])
     reported = money(charge.get("amount"))

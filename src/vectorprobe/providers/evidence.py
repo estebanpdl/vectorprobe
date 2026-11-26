@@ -1,25 +1,33 @@
 """Interpret direct-provider JSON while retaining the original receipt."""
 
 from ..adapter import Outcome, extract
+from . import route_evidence
 from .search_evidence import search_evidence
 
 GEMINI_BILLING = "https://aistudio.google.com/docs/billing#am-i-charged-for-failed-requests"
 ANTHROPIC_BILLING = "https://support.claude.com/en/articles/8977456-how-do-i-pay-for-my-claude-api-usage"
 
 
-def is_error_response(status, body):
-    return ((status is not None and not 200 <= status < 300) or
+def is_error_response(status, body, grpc_status=None):
+    return (grpc_status not in (None, "OK") or (status is not None and not 200 <= status < 300) or
             (isinstance(body, dict) and (body.get("error") is not None or body.get("status") == "failed"
                                         or body.get("type") == "error")))
 
 
-def received_error(provider, status, body, *, search_requested=False):
+def received_error(provider, status, body, *, search_requested=False, grpc_status=None):
     detail = body.get("error") if isinstance(body, dict) else None
     error = detail if isinstance(detail, dict) else {}
     code = error.get("status") if provider == "gemini" else error.get("code") or error.get("type")
     if not isinstance(code, str):
         code = None
     message = error.get("message") if isinstance(error.get("message"), str) else None
+    if provider == "xai" and grpc_status:
+        code, message = grpc_status, route_evidence.obj(body).get("message")
+    elif provider == "mistral" and isinstance(body, dict) and not error:
+        code = str(body["code"]) if isinstance(body.get("code"), (int, str)) else None
+        message = body.get("message") if isinstance(body.get("message"), str) else None
+    elif provider == "openrouter" and type(error.get("code")) is int:
+        code = str(error["code"])
     classification = "unclassified"
     labels = ((code or "") + " " + (message or "")).lower()
     hard_quota = any(term in labels for term in (
@@ -40,14 +48,15 @@ def received_error(provider, status, body, *, search_requested=False):
                     rate_window |= "perminute" in metric or "persecond" in metric
     if hard_quota or status in (400, 401, 402, 403, 404, 405, 413, 422) or code in (
         "authentication_error", "permission_error", "invalid_request_error", "model_not_found",
-        "invalid_api_key", "INVALID_ARGUMENT", "PERMISSION_DENIED", "NOT_FOUND",
+        "invalid_api_key", "INVALID_ARGUMENT", "PERMISSION_DENIED", "NOT_FOUND", "UNAUTHENTICATED",
+        "FAILED_PRECONDITION", "OUT_OF_RANGE", "UNIMPLEMENTED",
     ):
         classification = "terminal"
     elif status in (408, 409, 500, 502, 503, 504, 529) or code in (
-        "slow_down", "server_is_overloaded", "timeout_error", "overloaded_error", "UNAVAILABLE",
+        "slow_down", "server_is_overloaded", "timeout_error", "overloaded_error", "UNAVAILABLE", "DEADLINE_EXCEEDED", "ABORTED",
     ):
         classification = "transient"
-    elif status == 429 and (code in ("rate_limit_error", "rate_limit_exceeded", "slow_down") or rate_window):
+    elif (status == 429 or code == "RESOURCE_EXHAUSTED") and (code in ("rate_limit_error", "rate_limit_exceeded", "slow_down") or rate_window):
         classification = "transient"
 
     billing = None
@@ -79,6 +88,8 @@ def _parts_text(parts, *, anthropic=False):
 def response_metadata(provider, body):
     """Extract identifiers and usage independently of whether answer parsing succeeds."""
     body = body if isinstance(body, dict) else {}
+    if provider in ("xai", "mistral", "openrouter"):
+        return route_evidence.metadata(provider, body)
     candidates = body.get("candidates")
     first = candidates[0] if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict) else {}
     feedback = body.get("promptFeedback")
@@ -109,8 +120,12 @@ def response_metadata(provider, body):
 def _answer(provider, body, search_requested, observed):
     if not isinstance(body, dict):
         return Outcome("parse_error", observed, error_message="expected a response object")
-    if provider == "openai":
+    if provider in ("openai", "openrouter"):
         return extract(body, search_requested, observed=observed)
+    if provider == "xai":
+        return route_evidence.xai_answer(body, observed)
+    if provider == "mistral":
+        return route_evidence.mistral_answer(body, observed)
     elif provider == "anthropic":
         finish = body.get("stop_reason")
         text = _parts_text(body.get("content", []), anthropic=True)
@@ -129,7 +144,7 @@ def _answer(provider, body, search_requested, observed):
         return Outcome(status if finish is not None else "parse_error", observed, text)
 
 
-def successful(provider, body, search_requested=False):
+def successful(provider, body, search_requested=False, *, request=None, upstream=None):
     evidence = search_evidence(provider, body, search_requested) if isinstance(body, dict) else None
     observed = evidence["observed"] if evidence is not None else "unknown"
     try:
@@ -142,6 +157,10 @@ def successful(provider, body, search_requested=False):
             status = "tool_error"
         elif status == "answered":
             status = "parse_error"
+    if provider == "openrouter" and request is not None and isinstance(body, dict):
+        mismatch = route_evidence.gateway_mismatches(request, body, upstream)
+        if mismatch:
+            status, outcome.reason = "route_mismatch", ", ".join(mismatch)
     return {"status": status, "answer": outcome.answer, "reason": outcome.reason,
             "error_code": outcome.error_code, "error_message": outcome.error_message,
             "observed": observed, "search_evidence": evidence}

@@ -115,8 +115,8 @@ def _targets(provider: str, raw: dict, defaults: dict) -> list[Target]:
             raise StudyError(f"{name}: no established reasoning_effort mapping for {provider}")
         if provider == "anthropic":
             check_anthropic_generation(model, effective)
-        if provider == "openrouter" and (model.endswith(":online") or model.startswith("@")
-                                        or model == "openrouter/auto" or model.startswith("~")):
+        if provider == "openrouter" and (":" in model or "@" in model or "~" in model
+                                        or model in {"openrouter/auto", "openrouter/free", "openrouter/bodybuilder", "openrouter/fusion"}):
             raise StudyError(f"{name}: select one literal model without a routing or search alias")
         route = text(opts["route"], f"{name}.route") if "route" in opts else None
         effective_search = search | search_settings(opts.get("search", {}), provider, f"{name}.search")

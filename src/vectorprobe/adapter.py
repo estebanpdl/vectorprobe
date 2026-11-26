@@ -17,13 +17,21 @@ class TransportReceipt:
     error_class: str | None = None
     reported_charge: dict | None = None
     sdk_receipt: dict | None = None
+    grpc_status: str | None = None
 
 
 Transport = Callable[[dict], dict | TransportReceipt]
 
 
-def fake_transport(request: dict) -> dict:
+def fake_transport(request: dict) -> dict | TransportReceipt:
     text = "Offline fixture response."
+    if "n" in request and "messages" in request:
+        body = {"model": request["model"], "outputs": [{"finish_reason": "REASON_STOP",
+                "message": {"role": "ROLE_ASSISTANT", "content": text}}]}
+        return TransportReceipt(body=body, http_status=None, grpc_status="OK")
+    if "inputs" in request:
+        return {"object": "conversation.response", "outputs": [{"type": "message.output",
+                "role": "assistant", "model": request["model"], "content": text}]}
     if "contents" in request:
         return {"candidates": [{"finishReason": "STOP", "content": {"role": "model", "parts": [{"text": text}]}}]}
     if "messages" in request:

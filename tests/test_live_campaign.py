@@ -14,6 +14,7 @@ from vectorprobe.journal import connect
 from vectorprobe.providers.sdk import collect
 from vectorprobe.runner import publish
 from vectorprobe.planner import compile_plan
+from vectorprobe.pricing import load_catalog
 from .support import PROVIDER_KEY_VARIABLES, StudyCase, forbid_provider_key_reads
 from .test_campaign import Interrupted, interrupt, records, silent
 from .test_providers import BODIES
@@ -51,7 +52,7 @@ class LiveCampaignTests(StudyCase):
                                         USING(attempt_id) JOIN jobs j USING(job_id) WHERE j.job_id=?""",
                                      (next(c.admission.job_id for c in plan.cells if c.request == req),)).fetchone()
                     self.assertEqual((row["state"], json.loads(row["price_snapshot"])["version"]),
-                                     ("dispatched", "2026-11-26.1"))
+                                     ("dispatched", load_catalog()["version"]))
                 self.assertEqual(raw, req["wire"])
                 sent.append(req["provider"])
                 return httpx2.Response(200, json=BODIES[req["provider"]], headers={"x-request-id": "exchange-1"})

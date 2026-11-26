@@ -13,7 +13,8 @@ from .settings import ENDPOINTS
 BUILTIN = Path(__file__).with_name("prices.json")
 INPUT_RATES = {"openai": ("input", "cached", "write_short", "write_long"),
                "anthropic": ("input", "cached", "write_short", "write_long"),
-               "gemini": ("input", "cached")}
+               "gemini": ("input", "cached"), "xai": ("input", "cached"),
+               "mistral": ("input", "cached"), "openrouter": ("input", "cached")}
 
 
 def money(value):
@@ -95,7 +96,10 @@ def load_catalog(path=None):
             rates = entry.get("usd_per_million", {})
             if not isinstance(rates, dict):
                 raise ValueError("expected token rates")
-            for value in (*rates.values(), entry.get("usd_per_search")):
+            long_rates = entry.get("long_context_usd_per_million", {})
+            if not isinstance(long_rates, dict):
+                raise ValueError("expected long-context token rates")
+            for value in (*rates.values(), *long_rates.values(), entry.get("usd_per_search")):
                 if value is not None:
                     rate = money(value)
                     if rate is None:
@@ -108,10 +112,12 @@ def load_catalog(path=None):
 def snapshot(catalog, request):
     provider = request["provider"]
     route = (request.get("endpoint"), request.get("api_version"))
-    if route == ENDPOINTS.get(provider) and not (request.get("route") or request.get("region")):
+    upstream = request.get("route") if provider == "openrouter" else "direct"
+    if (route == ENDPOINTS.get(provider) and not request.get("region")
+            and (provider == "openrouter" or not request.get("route"))):
         for entry in catalog["entries"]:
             if (entry["provider"] == provider and request["model"] in entry["models"]
-                    and (entry["tier"], entry["region"], entry["route"]) == ("standard", "global", "direct")):
+                    and (entry["tier"], entry["region"], entry["route"]) == ("standard", "global", upstream)):
                 return {"version": catalog["version"], "entry": entry}
     return {"version": catalog["version"], "entry": None}
 
@@ -119,6 +125,8 @@ def snapshot(catalog, request):
 def token_rate(entry, component, input_tokens):
     rate = money(entry.get("usd_per_million", {}).get(component))
     threshold = entry.get("long_input_threshold")
+    if threshold is not None and input_tokens >= threshold and "long_context_usd_per_million" in entry:
+        return money(entry["long_context_usd_per_million"].get(component))
     if rate is not None and threshold is not None and input_tokens > threshold:
         rate = priced_units(rate, Decimal("1.5") if component == "output" else 2)
     return rate
@@ -182,6 +190,10 @@ def quote(request, prices):
     if search:
         tools = (request.get("wire") or {}).get("tools", [])
         uses = tools[0].get("max_uses") if provider == "anthropic" and tools else None
+        if provider == "openrouter" and tools:
+            parameters = tools[0].get("parameters", {})
+            if entry.get("search_engine") == parameters.get("engine") and entry.get("enforced_search_unit") == "invocation":
+                uses = parameters.get("max_uses")
         if type(uses) is not int or uses < 1:
             limits.append("search has no enforced invocation limit")
         if search_rate is None:
@@ -189,5 +201,7 @@ def quote(request, prices):
         if not limits:
             # Each search can feed another full context into the same response.
             bound = total_usd((priced_units(bound, uses + 1), priced_units(search_rate, uses)))
+    if provider == "openrouter":
+        limits.append("the pinned endpoint can use an externally billed upstream key")
     return Quote(expected_in, expected_out, maximum_out, int(search), search_rate if search else Decimal(0), subtotal, missing,
                  None if limits else bound, limits)

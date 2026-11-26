@@ -5,6 +5,7 @@ import json
 import re
 from time import monotonic
 
+import httpx
 import httpx2
 
 
@@ -39,6 +40,8 @@ class Exchange(httpx2.BaseTransport):
         try:
             response = self.transport.handle_request(request)
             self.status = response.status_code
+            self.region = response.headers.get("x-served-region")
+            self.upstream = response.headers.get("x-openrouter-provider") if self.endpoint.startswith("https://openrouter.ai/") else None
             self.request_id = next((response.headers[h] for h in
                                     ("x-request-id", "request-id", "x-goog-request-id")
                                     if h in response.headers), None)
@@ -61,7 +64,8 @@ class Exchange(httpx2.BaseTransport):
                 response.close()
                 raise
             return response
-        except (httpx2.PoolTimeout, httpx2.ConnectTimeout, httpx2.ConnectError):
+        except (httpx2.PoolTimeout, httpx2.ConnectTimeout, httpx2.ConnectError,
+                httpx.PoolTimeout, httpx.ConnectTimeout, httpx.ConnectError):
             # A single direct transport failed before an HTTP request could be sent.
             if self.status is None:
                 self.dispatched = False

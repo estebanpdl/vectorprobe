@@ -8,7 +8,7 @@ from . import planner
 from .adapter import wire_request
 from .journal import check_directory, connect, encode
 from .planner import Admission, Cell, Comparison, Coordinate, Plan, campaign_id, compare_cells, job_identity, research_digest
-from .pricing import load_catalog
+from .pricing import load_catalog, snapshot
 from .providers.capabilities import LEGACY_OPENAI
 from .schema import StudyError, text
 from .spend import Balance, balance, proposed_budget
@@ -234,6 +234,11 @@ def _manifest(plan, campaign, view):
 
 
 def admit(db, plan, campaign, view, now, fault):
+    if view.transport == "direct" and view.budget.get("max_usd") is not None:
+        for cell in view.upgrades:
+            if snapshot(view.budget["catalog"], cell.request)["entry"] is None:
+                raise StudyError(f"Pinned catalog lacks {cell.request['provider']}/{cell.request['model']} "
+                                 "for this route. Select a dated budget.price_catalog before activating the capped job.")
     manifest = _manifest(plan, campaign, view)
     encoded = encode(manifest)
     if campaign.revision and encoded == encode(campaign.manifest):
