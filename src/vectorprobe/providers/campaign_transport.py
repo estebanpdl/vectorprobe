@@ -1,15 +1,14 @@
 """Adapt a direct SDK exchange to the durable campaign receipt boundary."""
 
 from ..adapter import TransportReceipt
-from ..auth.commands import resolve
-from ..auth.schema import AuthError
+from ..auth.commands import required_credentials
 from .direct import dispatch_once
 
 
-def direct_transport(request, timeout, dispatch=None):
-    credential = resolve(request["provider"])
-    if credential.value is None:
-        raise AuthError(f"Missing {request['provider']} credential. Configure it and resume the campaign.")
+def direct_transport(request, timeout, dispatch=None, *, credential=None):
+    if credential is None:
+        provider = request["provider"]
+        credential = required_credentials([provider])[provider]
     send = dispatch or dispatch_once
 
     def call(wire):

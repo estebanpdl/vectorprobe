@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from ..auth.schema import AuthError, Credential
+from ..auth.schema import Credential, require_key
 from ..schema import integer
 from .redaction import sanitize
 from .requests import prepare
@@ -25,12 +25,11 @@ def worker_environment():
 def dispatch_once(request: dict, credential: Credential, *, timeout: int = 120) -> dict:
     endpoint, _ = prepare(request)
     integer(timeout, "request_timeout_seconds")
-    if credential.value is None:
-        raise AuthError("Provider credential is missing")
+    key = require_key(request["provider"], credential.value if credential.source == "store" else None)
     root = str(Path(__file__).resolve().parents[2])
     command = [sys.executable, "-I", "-B", "-c", _BOOTSTRAP, root]
-    data = json.dumps([request, credential.value, timeout]).encode("ascii")
-    identity = sanitize({"requested_model": request["model"], "endpoint": endpoint}, [credential.value], receipt=True)
+    data = json.dumps([request, key, timeout]).encode("ascii")
+    identity = sanitize({"requested_model": request["model"], "endpoint": endpoint}, [key], receipt=True)
     unknown = {**identity, "provider": request["provider"], "api_version": request["api_version"],
                "status": "outcome_unknown", "receipt": "missing",
                "dispatched": None, "safe_to_retry": False, "cost_usd": None, "billing_evidence": None,
@@ -45,7 +44,7 @@ def dispatch_once(request: dict, credential: Credential, *, timeout: int = 120) 
         if child.returncode == 0:
             result = json.loads(child.stdout)
             if isinstance(result, dict) and result.get("status"):
-                return sanitize(result, [credential.value], receipt=True)
+                return sanitize(result, [key], receipt=True)
     except (ValueError, RecursionError):
         pass
     return unknown

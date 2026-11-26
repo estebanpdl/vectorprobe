@@ -10,9 +10,11 @@ from tests.network_guard import sitecustomize
 import httpx2
 from tools.smoke_probe import MODELS, OUTPUT_LIMIT, PROMPT, smoke
 from vectorprobe.auth import protection
-from vectorprobe.auth.schema import AuthError, ENVIRONMENT
+from vectorprobe.auth.schema import AuthError
+from vectorprobe.auth.store import CredentialStore
 from vectorprobe.providers.sdk import collect
 from .test_providers import BODIES
+from .support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
 
 
 class SmokeTests(TestCase):
@@ -21,9 +23,12 @@ class SmokeTests(TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.dest = self.root / "private-receipts"
-        self.env = self.enterContext(mock.patch.dict(os.environ, {
-            name: "offline-sentinel-" + provider for provider, name in ENVIRONMENT.items()
-        } | {"VECTORPROBE_HOME": str(self.root / "no-store")}))
+        self.env = self.enterContext(mock.patch.dict(os.environ, {"VECTORPROBE_HOME": str(self.root / "store")}))
+        for name in PROVIDER_KEY_VARIABLES:
+            self.env.pop(name, None)
+        self.store = CredentialStore()
+        for provider, _ in MODELS:
+            self.store.update(provider, "offline-sentinel-" + provider)
         self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
 
     def test_three_sdk_posts_and_private_sanitized_receipts(self):
@@ -32,10 +37,11 @@ class SmokeTests(TestCase):
         citation = {"token": "source-id", "text": "Basic income", "url": "https://example.org/?sig=ref"}
         def dispatch(req, key):
             provider = req["provider"]
+            self.assertEqual((key.source, key.value), ("store", "offline-sentinel-" + provider))
             requests.append(req)
             def reply(wire):
                 sends.append((provider, wire))
-                return httpx2.Response(200, json=BODIES[provider] | {"echo": self.env["GEMINI_API_KEY"],
+                return httpx2.Response(200, json=BODIES[provider] | {"echo": "offline-sentinel-gemini",
                                                                     "citation": citation})
             return collect(req, key.value, 12, httpx2.MockTransport(reply))
         self.assertEqual(smoke(self.dest, dispatch=dispatch), 0)
@@ -72,8 +78,9 @@ class SmokeTests(TestCase):
         for dest in (Path("relative"), Path(__file__).resolve().parents[1] / "invalid-probe-output", self.root):
             with self.assertRaises(ValueError):
                 smoke(dest, dispatch=dispatch)
-        del self.env["GEMINI_API_KEY"]
-        with self.assertRaises(AuthError):
+        self.store.update("gemini", None)
+        with (mock.patch.dict(os.environ, dict.fromkeys(PROVIDER_KEY_VARIABLES, "ignored-environment-value")),
+              forbid_provider_key_reads(), self.assertRaisesRegex(AuthError, "vectorprobe auth set gemini")):
             smoke(self.dest, dispatch=dispatch)
         self.assertFalse(self.dest.exists())
         dispatch.assert_not_called()

@@ -12,9 +12,11 @@ from unittest import TestCase, mock
 from tests.network_guard import sitecustomize
 from vectorprobe.auth import protection
 from vectorprobe.auth.commands import resolve
-from vectorprobe.auth.schema import AuthError, ENVIRONMENT
+from vectorprobe.auth.schema import AuthError
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
+from vectorprobe.settings import ENDPOINTS
+from .support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
 
 SECRET = "fixture-secret-for-credential-checks"
 
@@ -27,8 +29,8 @@ class AuthTests(TestCase):
         self.home = self.root / "isolated"
         self.target = self.home / "credentials.json"
         self.env = self.enterContext(mock.patch.dict(os.environ, {"VECTORPROBE_HOME": str(self.home)}))
-        for name in ENVIRONMENT.values():
-            self.env.pop(name, None)
+        for name in PROVIDER_KEY_VARIABLES:
+            self.env[name] = "unused-environment-value"
         self.store = CredentialStore()
 
     def cli(self, action, provider, *extra):
@@ -40,22 +42,19 @@ class AuthTests(TestCase):
                 result = exc.code
         return result, out.getvalue() + err.getvalue()
 
-    def test_precedence_per_provider_and_no_default_home_access(self):
-        with mock.patch.object(Path, "home", side_effect=AssertionError("real home access")):
-            for provider in ENVIRONMENT:
+    def test_store_only_status_for_every_provider_and_no_default_home_access(self):
+        with mock.patch.object(Path, "home", side_effect=AssertionError("real home access")), forbid_provider_key_reads():
+            for provider in ENDPOINTS:
                 self.assertEqual(self.cli("status", provider), (0, f"{provider}: missing\n"))
             self.assertFalse(self.home.exists())
             self.store.update("gemini", SECRET)
             self.store.update("openai", "stored-placeholder")
-            self.env["OPENAI_API_KEY"] = SECRET
-            with mock.patch.object(CredentialStore, "read", side_effect=AssertionError("shadowed store")):
-                self.assertEqual(resolve("openai").value, SECRET)
-                self.assertEqual(self.cli("status", "openai"), (0, "openai: environment\n"))
-                self.env["OPENAI_API_KEY"] = " "
-                self.assertEqual(self.cli("status", "openai")[0], 2)
+            self.assertEqual(resolve("openai").value, "stored-placeholder")
+            self.assertEqual(self.cli("status", "openai"), (0, "openai: store\n"))
             self.assertEqual(self.cli("status", "gemini"), (0, "gemini: store\n"))
             self.assertNotIn(SECRET, repr(resolve("gemini")))
             self.assertEqual(self.cli("remove", "gemini"), (0, "gemini: removed\n"))
+            self.assertEqual(self.cli("status", "gemini"), (0, "gemini: missing\n"))
             self.assertEqual(self.cli("remove", "gemini"), (0, "gemini: absent\n"))
             self.assertEqual(self.store.read(), {"version": 1, "openai": "stored-placeholder"})
 
@@ -143,8 +142,8 @@ class AuthTests(TestCase):
 
     def test_concurrent_updates_preserve_other_providers(self):
         with ThreadPoolExecutor(max_workers=3) as pool:
-            list(pool.map(lambda p: self.store.update(p, "fixture-" + p), ENVIRONMENT))
-        self.assertEqual(self.store.read(), {"version": 1, **{p: "fixture-" + p for p in ENVIRONMENT}})
+            list(pool.map(lambda p: self.store.update(p, "fixture-" + p), ENDPOINTS))
+        self.assertEqual(self.store.read(), {"version": 1, **{p: "fixture-" + p for p in ENDPOINTS}})
 
     def test_redirected_console_input_never_reads_key(self):
         result = subprocess.run([sys.executable, "-m", "vectorprobe", "auth", "set", "openai"],

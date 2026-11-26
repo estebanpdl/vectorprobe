@@ -9,7 +9,8 @@ import time
 import uuid
 
 from . import protection
-from .schema import AuthError, ENVIRONMENT, MAX_BYTES, unique_object, validate_store, validate_value
+from ..settings import ENDPOINTS
+from .schema import AuthError, MAX_BYTES, unique_object, validate_store, validate_value
 
 
 class CredentialStore:
@@ -117,7 +118,7 @@ class CredentialStore:
             raise AuthError("Credential change not applied; previous store preserved") from None
 
     def update(self, provider, value):
-        if provider not in ENVIRONMENT:
+        if provider not in ENDPOINTS:
             raise AuthError("Unknown credential provider")
         if value is not None:
             validate_value(value)

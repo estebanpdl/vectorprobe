@@ -9,6 +9,7 @@ import time
 
 from . import attempts
 from .adapter import capture
+from .auth.commands import required_credentials
 from .campaign import admit, compare, locate, pin_legacy_prices, read_campaign, verify_cell
 from .journal import connect, enable_wal, upgrade, writer_lock
 from .pricing import snapshot
@@ -53,7 +54,7 @@ def _record_call(directory, attempt_id, transport, wire, clock, fault, handoff):
 
 
 class Scheduler:
-    def __init__(self, db, directory, campaign, transport, clock, fault, dispatch, on_stop):
+    def __init__(self, db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials):
         self.db, self.campaign, self.transport = db, campaign, transport
         self.directory = directory
         self.clock, self.fault = clock, fault
@@ -61,6 +62,7 @@ class Scheduler:
         self.budget = self.policy["budget"]
         self.mode = campaign.manifest["transport_mode"]
         self.dispatch, self.on_stop = dispatch, on_stop
+        self.credentials = credentials
         self.maximum = self.policy["operations"]["max_in_flight"]
         self.deadline = clock.monotonic() + self.policy["operations"]["retry_window_seconds"]
         self.active = Counter()
@@ -97,7 +99,7 @@ class Scheduler:
         if self.mode == "direct":
             from .providers.campaign_transport import direct_transport
             transport = direct_transport(job.cell.request, self.policy["operations"]["request_timeout_seconds"],
-                                         self.dispatch)
+                                         self.dispatch, credential=self.credentials[job.provider])
         now = self.clock.now()
         attempts.mark_dispatched(self.db, attempt_id, now, max(0, self.clock.monotonic() - queued))
         self.fault("after_dispatch_marker")
@@ -173,13 +175,17 @@ def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=
         campaign = read_campaign(db, plan.run_id)
         view = compare(plan, campaign, db)
         preflight(plan, view)
+        credentials = {}
+        if view.transport == "direct":
+            credentials = required_credentials(c.request["provider"] for c in view.additions
+                                               if c.admission.capability == "supported")
         enable_wal(db)
         upgrade(db, view.transport)
         admit(db, plan, campaign, view, clock.now(), fault)
         campaign = read_campaign(db, plan.run_id)
         attempts.recover(db, campaign, clock.now(), clock.jitter)
         work = _work(db, campaign, (c.admission.job_id for c in view.additions))
-        Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop).run(work)
+        Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials).run(work)
         if on_balance:
             on_balance(campaign.manifest["transport_mode"], balance(db))
         return project(db, directory, campaign, fault)
@@ -201,7 +207,10 @@ def resume(locator, transport, preflight, *, resend=False, clock=None, fault=no_
         uncertain = Counter(w.reason for w in candidates if w.resend_of is not None)
         preflight(campaign, uncertain, resend, outstanding(db))
         work = [w for w in candidates if w.resend_of is None or resend]
-        scheduler = Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop)
+        credentials = {}
+        if campaign.manifest["transport_mode"] == "direct":
+            credentials = required_credentials(campaign.jobs[item.job_id].provider for item in work)
+        scheduler = Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials)
         if on_cost:
             items = []
             for item in work:

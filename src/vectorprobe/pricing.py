@@ -76,6 +76,13 @@ def load_catalog(path=None):
             date.fromisoformat(entry["retrieved"])
             if entry.get("effective") is not None:
                 date.fromisoformat(entry["effective"])
+            if "search_input_adjustment" in entry:
+                adjustment = entry["search_input_adjustment"]
+                if (not isinstance(adjustment, dict) or type(adjustment.get("tokens")) is not int
+                        or adjustment["tokens"] < 0 or not isinstance(adjustment.get("source"), str)
+                        or not adjustment["source"].strip()):
+                    raise ValueError("invalid search input adjustment")
+                date.fromisoformat(adjustment["date"])
             for model in entry["models"]:
                 identity = (entry["provider"], model, entry["tier"], entry["region"], entry["route"])
                 if identity in identities:
@@ -139,6 +146,8 @@ def quote(request, prices):
     expected_in = (prompt_bytes + 3) // 4 + 16
     if search and provider == "anthropic":
         expected_in += 496  # Published auto-tool prompt overhead for Haiku 4.5.
+    if search:
+        expected_in += entry.get("search_input_adjustment", {}).get("tokens", 0)
     maximum_in = entry.get("input_limit")
     maximum_out = request["generation"].get("max_output_tokens", entry.get("output_limit"))
     if maximum_out is not None and entry.get("output_limit") is not None:

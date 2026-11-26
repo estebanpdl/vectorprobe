@@ -3,6 +3,7 @@
 from decimal import Decimal
 
 from .pricing import money, priced_units, token_rate, total_usd, usd
+from .providers.search_evidence import complete_openai_output
 
 
 def _count(data, key, default=None):
@@ -74,7 +75,7 @@ def search_usage(provider, requested, body, usage, evidence):
     signals = (evidence or {}).get("signals", [])
     if provider == "anthropic":
         count = _count(_object(usage.get("server_tool_use")), "web_search_requests")
-        if count is None and (requested or signals):
+        if count is None and (requested or signals) and (evidence or {}).get("observed") != "not_used":
             return 0, "missing billed web_search_requests"
         return count or 0, None
     if provider == "gemini":
@@ -100,10 +101,8 @@ def search_usage(provider, requested, body, usage, evidence):
                 continue
             seen.add(call_id)
         count += 1
-    complete = (body.get("status") == "completed" and isinstance(body.get("output"), list)
-                and bool(body["output"]) and all(isinstance(item, dict) and isinstance(item.get("type"), str)
-                                                 for item in body["output"]))
-    if uncertain or (requested and not complete):
+    citation_without_call = not calls and any(s["state"] == "attributed" for s in signals)
+    if uncertain or citation_without_call or (requested and not complete_openai_output(body)):
         return count, "incomplete search action evidence"
     return count, None
 

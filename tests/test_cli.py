@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from tests.network_guard import sitecustomize  # Activate the same guard in-process.
 from vectorprobe.adapter import fake_transport
-from .support import BASE, EXAMPLE, ROW, SECOND, StudyCase
+from .support import BASE, EXAMPLE, PROVIDER_KEY_VARIABLES, ROW, SECOND, StudyCase
 
 
 class CliTests(StudyCase):
@@ -68,7 +68,6 @@ class CliTests(StudyCase):
                 self.assertEqual(row["search"]["observed"], "unknown")
 
     def test_console_with_keys_still_uses_only_the_offline_transport(self):
-        from vectorprobe.auth.schema import ENVIRONMENT
         self.write(EXAMPLE.read_text("utf-8") + '\n[providers.anthropic]\nmodels=["claude-haiku-4-5"]\n')
         # A real adapter worker would start another Python process even while its
         # own network was denied. Fail on the process boundary as well.
@@ -82,7 +81,7 @@ class CliTests(StudyCase):
             "'vectorprobe.providers.worker', 'vectorprobe.providers.sdk', 'vectorprobe.providers.transport'))):\n"
             "        raise AssertionError('unexpected provider dispatch')\n"
             "sys.addaudithook(deny)\n", encoding="utf-8")
-        env = {name: "never-in-results" for name in ENVIRONMENT.values()}
+        env = dict.fromkeys(PROVIDER_KEY_VARIABLES, "never-in-results")
         with patch.dict(os.environ, env | {"VECTORPROBE_HOME": "invalid-relative-home"}):
             result = self.child([shutil.which("vectorprobe"), "run", str(self.path)], startup=startup)
             from vectorprobe.planner import compile_plan
@@ -137,13 +136,13 @@ class CliTests(StudyCase):
         self.assertEqual(on["response_id"], "fixture-id")
         self.assertIsNone(on["returned_model_version"])
 
-    def test_automatic_selection_can_have_unknown_use(self):
+    def test_complete_message_only_response_confirms_automatic_search_was_unused(self):
         self.write(BASE + ROW + "[run]\nweb_search=[true]")
         code, _, err = self.cli("run")
         self.assertEqual(code, 0, err)
         row, = self.rows()
         self.assertNotIn("instructions", row["raw_request"])
-        self.assertEqual((row["search"]["sent"], row["search"]["observed"]), (True, "unknown"))
+        self.assertEqual((row["search"]["sent"], row["search"]["observed"]), (True, "not_used"))
         self.assertIsNone(row["usage"])
         self.assertEqual((row["cost_usd"], row["cost_kind"]), ("0", "fixture"))
 

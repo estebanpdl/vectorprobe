@@ -161,7 +161,7 @@ class SearchEvidenceTests(TestCase):
         for provider, body in bodies.items():
             with self.subTest(provider=provider):
                 search = search_evidence(provider, body, True)
-                self.assertEqual(search["observed"], "unknown")
+                self.assertEqual(search["observed"], "not_used" if provider == "openai" else "unknown")
                 self.assertEqual(search["occurrences"][0]["kind"], "text_url")
         self.assertEqual(search_evidence("gemini", BODIES["gemini"], False)["observed"], "unknown")
         partial = {"status": "completed", "output": [{"type": "message", "content": "missing parts"}]}

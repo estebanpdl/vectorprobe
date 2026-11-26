@@ -14,18 +14,19 @@ class Balance:
     settled: Decimal = Decimal(0)
     reserved: Decimal = Decimal(0)
     unknown: int = 0
+    known_unsettled: Decimal = Decimal(0)
+
+    @property
+    def known_subtotal(self):
+        return total_usd((self.settled, self.known_unsettled))
 
 
-def held_bound(row):
-    amount = money(row["reservation_usd"]) if "reservation_usd" in row.keys() else None
-    if amount is not None and "accounting" in row.keys() and row["accounting"]:
-        details = json.loads(row["accounting"])
-        if details.get("unbounded_exposure"):
-            return None
-        subtotal = money(details.get("known_subtotal_usd"))
-        if subtotal is not None:
-            amount = max(subtotal, amount)
-    return amount
+def _open_amounts(row):
+    reservation = money(row["reservation_usd"]) if "reservation_usd" in row.keys() else None
+    details = json.loads(row["accounting"]) if "accounting" in row.keys() and row["accounting"] else {}
+    known = money(details.get("known_subtotal_usd")) or Decimal(0)
+    upper = None if reservation is None or details.get("unbounded_exposure") else max(known, reservation)
+    return upper, known
 
 
 def outstanding(db, job_id=None):
@@ -37,7 +38,8 @@ def outstanding(db, job_id=None):
         params = (job_id,)
     records = []
     for row in db.execute(query + " ORDER BY rowid", params):
-        records.append({k: row[k] for k in row.keys() if k != "accounting"} | {"upper_usd": usd(held_bound(row))})
+        upper, _ = _open_amounts(row)
+        records.append({k: row[k] for k in row.keys() if k != "accounting"} | {"upper_usd": usd(upper)})
     return records
 
 
@@ -67,7 +69,8 @@ def balance(db, excluding=None):
             else:
                 result.settled = total_usd((result.settled, amount))
         else:
-            amount = held_bound(row)
+            amount, known = _open_amounts(row)
+            result.known_unsettled = total_usd((result.known_unsettled, known))
             if amount is None:
                 result.unknown += 1
             else:

@@ -4,7 +4,7 @@ from unittest import TestCase
 from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.search_evidence import search_evidence
 from vectorprobe.usage import account
-from .test_providers import request
+from .test_providers import BODIES, request
 
 
 MODELS = {"openai": "gpt-6-luna", "anthropic": "claude-haiku-4-5-20251001", "gemini": "gemini-3.5-flash-lite"}
@@ -97,3 +97,59 @@ class PricingTests(TestCase):
             self.assertIsNone(quote(req, prices).bound)
         req, prices = priced("anthropic", True, wire={"tools": [{"max_uses": 1}]})
         self.assertEqual(quote(req, prices).bound, Decimal("0.81043"))
+
+    def test_receipt_calibration_is_model_specific_and_old_snapshots_retain_their_estimates(self):
+        prompt = "What color is a clear daytime sky? Answer in one word."
+        for provider, previous, measured in (("openai", 30, 4455), ("anthropic", 526, 2227), ("gemini", 30, 30)):
+            with self.subTest(provider=provider):
+                req, prices = priced(provider, True, prompt=prompt, system_prompt=None, wire={"tools": [{"max_uses": 1}]})
+                current = quote(req, prices)
+                self.assertEqual(current.expected_input, measured)
+                self.assertEqual(quote(req | {"web_search": False}, prices).expected_input, 30)
+                adjustment = prices["entry"].pop("search_input_adjustment", None)
+                if measured != previous:
+                    self.assertEqual(adjustment["date"], "2026-11-26")
+                    self.assertIn("receipt", adjustment["source"])
+                legacy = quote(req, prices)
+                self.assertEqual((legacy.expected_input, legacy.bound), (previous, current.bound))
+        req, _ = priced("openai", True, prompt=prompt, system_prompt=None)
+        req["model"] = "gpt-6.2-astra"
+        self.assertEqual(quote(req, snapshot(load_catalog(), req)).expected_input, 30)
+
+    def test_absent_anthropic_counter_requires_a_complete_message_without_tool_evidence(self):
+        body = BODIES["anthropic"] | {"usage": {"input_tokens": 2227, "output_tokens": 5}}
+        state, cost, detail = observed("anthropic", body, search=True)
+        self.assertEqual((state, Decimal(cost), detail["counts"]["search"]), ("settled", Decimal("0.002252"), 0))
+        self.assertEqual(search_evidence("anthropic", body, True)["observed"], "not_used")
+        cases = (
+            {"stop_reason": "pause_turn"}, {"stop_reason": "max_tokens"}, {"content": []}, {"content": [None]},
+            {"content": [{"type": "server_tool_use", "name": "web_search"}]},
+            {"content": [{"type": "text"}]}, {"content": [{"type": "future_block"}]}, {"usage": {}},
+            {"usage": body["usage"] | {"server_tool_use": None}},
+            {"usage": body["usage"] | {"server_tool_use": {}}},
+            {"usage": body["usage"] | {"server_tool_use": {"web_search_requests": False}}},
+        )
+        for delta in cases:
+            with self.subTest(delta=delta):
+                partial = body | delta
+                state, cost, detail = observed("anthropic", partial, search=True)
+                self.assertIsNone(cost)
+                self.assertIn("missing billed web_search_requests", detail["missing"])
+                self.assertNotEqual(search_evidence("anthropic", partial, True)["observed"], "not_used")
+
+    def test_openai_complete_zero_and_gemini_missing_metadata_have_different_billing_evidence(self):
+        body = BODIES["openai"]
+        self.assertEqual(observed("openai", body, search=True)[0], "settled")
+        self.assertEqual(search_evidence("openai", body, True)["observed"], "not_used")
+        for delta in ({"status": "incomplete"}, {"output": []}, {"output": [{"type": "message", "content": []}]},
+                      {"output": [{"type": "message", "content": [{"type": "output_text"}]}]}):
+            partial = body | delta
+            self.assertIsNone(observed("openai", partial, search=True)[1])
+            self.assertEqual(search_evidence("openai", partial, True)["observed"], "unknown")
+        for meta in ({}, {"groundingMetadata": {"webSearchQueries": []}}):
+            body = BODIES["gemini"] | {"candidates": [BODIES["gemini"]["candidates"][0] | meta],
+                                      "usageMetadata": {"promptTokenCount": 14, "candidatesTokenCount": 1}}
+            state, cost, detail = observed("gemini", body, search=True)
+            self.assertEqual((state, cost, detail["counts"]["search"]), ("unpriced", None, 0))
+            self.assertEqual(Decimal(detail["known_subtotal_usd"]), Decimal("0.0000067"))
+            self.assertEqual(search_evidence("gemini", body, True)["observed"], "unknown")
