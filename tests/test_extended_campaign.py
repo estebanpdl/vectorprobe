@@ -164,6 +164,16 @@ class ExtendedCampaignTests(StudyCase):
         self.assertEqual((row["returned_upstream"], row["route_evidence"], Decimal(row["cost_usd"])),
                          ("alternate", "mismatch", Decimal("0.007")))
         self.assertEqual(row["raw_response"], error)
+        with connect(directory) as db, db:
+            db.execute("""UPDATE exposures SET accounting=json_set(accounting,
+                          '$.known_subtotal_usd','0','$.unbounded_exposure',json('true'))""")
+        self.assertEqual(reconcile(directory)[1], 1)
+        rebuilt, = records(directory)
+        self.assertEqual(rebuilt["status"], "received_error")
+        self.assertEqual(rebuilt["accounting"]["known_subtotal_usd"], rebuilt["cost_usd"])
+        self.assertIs(rebuilt["accounting"]["unbounded_exposure"], False)
+        self.assertEqual(rebuilt["gateway_route"]["reported_provider"], "alternate")
+        self.assertEqual(reconcile(directory)[1], 0)
 
     def test_rebuild_and_reconcile_grpc_receipt_without_resend(self):
         study = self.study(MATRIX)

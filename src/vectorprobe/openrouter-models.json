@@ -210,7 +210,8 @@
             "completion": "0.0000012",
             "input_cache_read": "0.00000004",
             "discount": 0
-          }
+          },
+          "model_alias": "reflection/beam-1.0-501b-a23b-20261016"
         },
         {
           "tag": "coreweave/nvfp4",
@@ -260,7 +261,8 @@
             "completion": "0.000001",
             "input_cache_read": "0.00000004",
             "discount": 0
-          }
+          },
+          "model_alias": "reflection/beam-1.0-501b-a23b-20261016"
         },
         {
           "tag": "digitalocean",
@@ -306,7 +308,8 @@
             "completion": "0.0000012",
             "input_cache_read": "0.00000004",
             "discount": 0
-          }
+          },
+          "model_alias": "reflection/beam-1.0-501b-a23b-20261016"
         },
         {
           "tag": "nebius/fp4",
@@ -359,7 +362,8 @@
             "completion": "0.000001",
             "input_cache_read": "0.00000005",
             "discount": 0
-          }
+          },
+          "model_alias": "reflection/beam-1.0-501b-a23b-20261016"
         },
         {
           "tag": "together",
@@ -412,7 +416,8 @@
             "completion": "0.0000012",
             "input_cache_read": "0.00000004",
             "discount": 0
-          }
+          },
+          "model_alias": "reflection/beam-1.0-501b-a23b-20261016"
         }
       ]
     },

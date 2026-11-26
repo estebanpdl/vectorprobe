@@ -69,10 +69,10 @@ def _policy(raw: dict, directory: Path) -> tuple[Operations, Budget]:
     return policy, Budget(cap, catalog)
 
 
-def read_toml(path: Path) -> tuple[dict, str]:
+def read_toml(path: Path, *, parse_float=float) -> tuple[dict, str]:
     try:
         data = path.read_bytes()
-        return tomllib.loads(data.decode("utf-8-sig")), hashlib.sha256(data).hexdigest()
+        return tomllib.loads(data.decode("utf-8-sig"), parse_float=parse_float), hashlib.sha256(data).hexdigest()
     except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
         raise StudyError(f"{path}: {exc}") from exc
 

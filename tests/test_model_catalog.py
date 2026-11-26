@@ -67,6 +67,17 @@ class GatewayCatalogTests(StudyCase):
         self.assertEqual(path.read_bytes(), first)
         self.assertEqual(json.loads(first)["format"], 1)
 
+    def test_refresh_pins_only_a_literal_model_alias_from_the_endpoint_listing(self):
+        rows = self.data[f"{gateway.ROOT}/models/{MODEL}/endpoints"]["endpoints"]
+        rows[0]["name"] = "Example Cloud | example/model-20261016"
+        rows[1]["name"] = "Example Cloud"
+        rows[2]["name"] = "Other | Human-readable model name"
+        _, data = self.refresh()
+        endpoints = {r["tag"]: r for r in data["models"][MODEL]["endpoints"]}
+        self.assertEqual(endpoints["example/fp8"]["model_alias"], "example/model-20261016")
+        self.assertIsNone(endpoints["example/fp4"]["model_alias"])
+        self.assertIsNone(endpoints["other/fast"]["model_alias"])
+
     def test_gateway_preflight_refuses_entire_direct_matrix_before_credentials_or_dispatch(self):
         for label in ("absent", "temperature", "tool_choice", "auto", "zdr", "output", "effort"):
             with self.subTest(label=label):

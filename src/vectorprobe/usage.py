@@ -2,7 +2,9 @@
 
 from decimal import Decimal
 
+from .mistral_billing import cache_usage
 from .pricing import money, priced_units, token_rate, total_usd, usd
+from .providers.capabilities import sent_tool
 from .providers.search_evidence import complete_openai_output
 from .providers.route_evidence import gateway_credits, gateway_usage
 
@@ -112,7 +114,7 @@ def _openrouter(usage):
                     "write_short": written, "output": outputs}, reasoning
 
 
-def search_usage(provider, requested, body, usage, evidence):
+def search_usage(provider, requested, body, usage, evidence, *, tool_sent):
     signals = (evidence or {}).get("signals", [])
     counters = {"xai": "server_side_web_search", "mistral": "web_search_connector",
                 "openrouter": "gateway_web_search_requests"}
@@ -123,6 +125,9 @@ def search_usage(provider, requested, body, usage, evidence):
                 if number == 0 and (evidence or {}).get("observed") in ("used", "failed"):
                     return None, "search counter conflicts with execution evidence"
                 return number, None
+        if provider in ("xai", "mistral") and not tool_sent:
+            issue = "unexpected search evidence without a billed counter" if (evidence or {}).get("off_condition_evidence") else None
+            return None, issue
         return None, "missing billed search counter"
     if provider == "anthropic":
         count = _count(_object(usage.get("server_tool_use")), "web_search_requests")
@@ -158,12 +163,14 @@ def search_usage(provider, requested, body, usage, evidence):
     return count, None
 
 
-def account(request, prices, observation, outcome, *, fixture=False):
+def account(request, prices, observation, outcome, *, fixture=False, mistral_billing=None):
     body = _object(observation.get("body"))
     provider = request["provider"]
     usage = _object(body.get("usageMetadata" if provider == "gemini" else "usage"))
     if provider == "openrouter":
         usage = gateway_usage(body)
+    if mistral_billing:
+        usage = cache_usage(usage, mistral_billing)
     inputs, units, reasoning = {"openai": _openai, "anthropic": _anthropic, "gemini": _gemini,
                                "xai": _xai, "mistral": _mistral, "openrouter": _openrouter}[provider](usage)
     reported_total = _count(usage, "totalTokenCount" if provider == "gemini" else "total_tokens")
@@ -205,13 +212,22 @@ def account(request, prices, observation, outcome, *, fixture=False):
             missing.append(name)
         else:
             costs[name] = usd(Decimal(0) if count == 0 else priced_units(rate, count, per_million=True))
-    tool_count, issue = search_usage(provider, request["web_search"], body, usage, outcome.get("search_evidence"))
+    tool_sent = False
+    if provider in ("xai", "mistral") and observation.get("delivery", "received") == "received":
+        wire = _object(observation.get("sdk_receipt")).get("raw_request", request.get("wire"))
+        tool_sent = sent_tool(request | {"wire": _object(wire)})[0] is not None
+    tool_count, issue = search_usage(provider, request["web_search"], body, usage, outcome.get("search_evidence"),
+                                     tool_sent=tool_sent)
     counts["search"] = tool_count
     # The gateway bills its server tool even when an external key funds inference.
     tool_entry = (prices.get("entry") or {}) if external and not route_mismatch else entry
     rate = money(tool_entry.get("usd_per_search"))
     tool_charge = money(_object(usage.get("cost_details")).get("server_tool_cost")) if provider == "openrouter" else None
-    if tool_charge is not None:
+    connector = (mistral_billing or {}).get("connector_charge_usd")
+    if connector is not None:
+        costs["connector"] = connector["value"]
+        issue = None
+    elif tool_charge is not None:
         costs["server_tools"] = usd(tool_charge)
         issue = None
     elif tool_count and rate is None:
@@ -224,7 +240,7 @@ def account(request, prices, observation, outcome, *, fixture=False):
         missing.append("missing catalog entry")
     if route_mismatch:
         missing.append("reported route differs from the price snapshot")
-    if provider == "mistral" and _count(usage, "connector_tokens", 0) not in (0,):
+    if provider == "mistral" and connector is None and _count(usage, "connector_tokens", 0) not in (0,):
         missing.append("connector token billing requires separate evidence")
     if provider == "mistral" and inputs is not None and units["cached"] is None:
         floor = token_rate(entry, "cached", inputs)
@@ -235,6 +251,8 @@ def account(request, prices, observation, outcome, *, fixture=False):
         missing.append("gateway funding or external upstream charges are unverified")
     search_evidence = outcome.get("search_evidence") or {}
     outside_request = not request["web_search"] and bool(search_evidence.get("off_condition_evidence"))
+    if connector and not tool_sent and money(connector["value"]):
+        outside_request = True
     if provider == "anthropic" and request["web_search"]:
         for tool in (request.get("wire") or {}).get("tools", []):
             if tool.get("name") == "web_search" and "max_uses" in tool and tool_count > tool["max_uses"]:
@@ -248,10 +266,14 @@ def account(request, prices, observation, outcome, *, fixture=False):
     if failed_gateway:
         details["token_billing_evidence"] = {"kind": "failed_gateway_model_tokens", "date": "2026-11-26",
                                              "source": "https://openrouter.ai/pricing"}
+    if mistral_billing:
+        details["mistral_billing_evidence"] = mistral_billing
 
     charge = _object(details["reported_charge"])
     reported = money(charge.get("amount"))
     if reported is not None and charge.get("currency") == "USD" and charge.get("source"):
+        if provider == "openrouter":
+            details.update(known_subtotal_usd=usd(reported), unbounded_exposure=False)
         return "settled", usd(reported), details | {"kind": "reported"}
     unbilled = _object(outcome.get("billing_evidence")).get("kind")
     if unbilled in ("proven_unsent", "documented_unbilled", "measured_unbilled"):

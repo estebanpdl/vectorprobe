@@ -65,6 +65,22 @@ def load_catalog(path=None):
                 or not isinstance(catalog.get("version"), str) or not catalog["version"]
                 or not isinstance(catalog.get("entries"), list)):
             raise ValueError("expected version, USD currency and entries")
+        calibrated = set()
+        allowances = catalog.get("input_allowances", [])
+        if not isinstance(allowances, list):
+            raise ValueError("expected an array of input allowances")
+        for row in allowances:
+            if (not isinstance(row, dict) or row.get("provider") not in INPUT_RATES
+                    or not all(isinstance(row.get(k), str) and row[k] for k in ("model", "route"))
+                    or not isinstance(row.get("receipts"), dict)
+                    or not all(type(row.get(k)) is int and row[k] >= 0 and isinstance(row["receipts"].get(k), str)
+                               and row["receipts"][k] for k in ("off", "on"))):
+                raise ValueError("invalid receipt-calibrated input allowance")
+            date.fromisoformat(row["date"])
+            key = (row["provider"], row["model"], row["route"])
+            if key in calibrated:
+                raise ValueError("duplicate receipt-calibrated input allowance")
+            calibrated.add(key)
         identities = set()
         for entry in catalog["entries"]:
             if (not isinstance(entry, dict) or entry.get("provider") not in INPUT_RATES
@@ -126,20 +142,25 @@ def snapshot(catalog, request, *, as_of=None):
     provider = request["provider"]
     route = (request.get("endpoint"), request.get("api_version"))
     upstream = request.get("route") if provider == "openrouter" else "direct"
+    result = {"version": catalog["version"], "entry": None}
     if (route == ENDPOINTS.get(provider) and not request.get("region")
             and (provider == "openrouter" or not request.get("route"))):
+        for row in catalog.get("input_allowances", []):
+            if (row["provider"], row["model"], row["route"]) == (provider, request["model"], upstream):
+                result["input_allowance"] = row
+                break
         facts = request.get("gateway_endpoint")
         if (provider == "openrouter" and catalog.get("openrouter_endpoint_prices") is True and facts
                 and facts["model"] == request["model"] and facts["tag"] == upstream):
-            return {"version": catalog["version"], "entry": price_entry(facts)}
+            return result | {"entry": price_entry(facts)}
         for entry in catalog["entries"]:
             if (entry["provider"] == provider and request["model"] in entry["models"]
                     and (entry["tier"], entry["region"], entry["route"]) == ("standard", "global", upstream)):
                 scheduled = entry.get("scheduled_rates")
                 if scheduled and (as_of or datetime.now(timezone.utc).date().isoformat()) >= scheduled["effective"]:
                     entry = entry | scheduled
-                return {"version": catalog["version"], "entry": entry}
-    return {"version": catalog["version"], "entry": None}
+                return result | {"entry": entry}
+    return result
 
 
 def token_rate(entry, component, input_tokens):
@@ -174,11 +195,16 @@ def quote(request, prices):
     search = request["web_search"]
     prompt_bytes = sum(len((request.get(k) or "").encode("utf-8")) for k in ("prompt", "system_prompt"))
     # An estimation heuristic only. Admission uses the published model windows.
-    expected_in = (prompt_bytes + 3) // 4 + 16
-    if search and provider == "anthropic" and request["model"].startswith("claude-haiku-4-5"):
-        expected_in += 496  # Published auto-tool prompt overhead for Haiku 4.5.
-    if search:
-        expected_in += entry.get("search_input_adjustment", {}).get("tokens", 0)
+    allowance = prices.get("input_allowance")
+    if allowance is not None:
+        overhead = allowance["on" if search else "off"]
+    else:
+        overhead = 16
+        if search:
+            overhead += entry.get("search_input_adjustment", {}).get("tokens", 0)
+            if provider == "anthropic" and request["model"].startswith("claude-haiku-4-5"):
+                overhead += 496  # Published auto-tool prompt overhead for Haiku 4.5.
+    expected_in = (prompt_bytes + 3) // 4 + overhead
     maximum_in = entry.get("input_limit")
     maximum_out = request["generation"].get("max_output_tokens", entry.get("output_limit"))
     if maximum_out is not None and entry.get("output_limit") is not None:

@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from functools import cache
 import json
 from pathlib import Path
 import re
@@ -54,6 +55,36 @@ def _rate(value, *, per_million=False):
     return amount.rstrip("0").rstrip(".") if "." in amount else amount
 
 
+def _listed_alias(row, model):
+    name = row.get("name")
+    if isinstance(name, str):
+        _, separator, alias = name.partition(" | ")
+        if separator and alias != model and LITERAL.fullmatch(alias):
+            return alias
+    return None
+
+
+@cache
+def _archived_aliases():
+    path = Path(__file__).with_name("openrouter-model-aliases.json")
+    return json.loads(path.read_text("utf-8"))
+
+
+def endpoint_alias(model, facts):
+    if not facts or facts.get("model") != model:
+        return None
+    if "model_alias" in facts:
+        return facts["model_alias"]
+    # Older campaign snapshots omitted endpoint display names. Bind the
+    # supplement to the original listing independently of subsequent refreshes.
+    for listing in _archived_aliases():
+        if (listing["model"] == model and facts.get("retrieved_at") == listing["snapshot_at"]
+                and facts.get("source") == listing["source"]
+                and (facts.get("tag"), facts.get("provider")) in listing["endpoints"].items()):
+            return listing["model_alias"]
+    return None
+
+
 def refresh(study_path, models, *, fetch=public_json):
     if not models or any(not isinstance(m, str) or not LITERAL.fullmatch(m) for m in models):
         raise StudyError("Select literal OpenRouter model IDs in the study before refreshing")
@@ -81,6 +112,7 @@ def refresh(study_path, models, *, fetch=public_json):
                 prices = row.get("pricing") or {}
                 endpoints.append({
                     "tag": row["tag"], "provider": row["provider_name"], "context": row.get("context_length"),
+                    "model_alias": _listed_alias(row, model),
                     "max_output": row.get("max_completion_tokens"), "parameters": sorted(set(params)),
                     "auto_tools": (row.get("supports_tool_choice") or {}).get("auto") is True,
                     "reasoning": listed[model].get("reasoning") or {},
@@ -115,6 +147,9 @@ def refresh(study_path, models, *, fetch=public_json):
 def validate_endpoint(facts, generation, search, zdr):
     if not isinstance(facts["tag"], str) or not facts["tag"] or not isinstance(facts["provider"], str):
         raise StudyError("invalid endpoint identity")
+    alias = facts.get("model_alias")
+    if alias is not None and (not isinstance(alias, str) or not LITERAL.fullmatch(alias)):
+        raise StudyError("invalid endpoint model alias")
     if (type(facts["zdr"]) is not bool or type(facts["auto_tools"]) is not bool
             or not isinstance(facts["parameters"], list) or not all(isinstance(p, str) for p in facts["parameters"])):
         raise StudyError("invalid endpoint capabilities")
@@ -180,7 +215,10 @@ def select_endpoint(catalog, model, route, zdr, generation, search):
             prices = row["prices"]
             return (Decimal(prices["prompt"] or "Infinity"), Decimal(prices["completion"] or "Infinity"), row["tag"])
         chosen = min(eligible, key=sort_key)
-        return dict(chosen, model=model, retrieved_at=catalog["retrieved_at"], source=listing["source"])
+        facts = dict(chosen, model=model, retrieved_at=catalog["retrieved_at"], source=listing["source"])
+        if "model_alias" not in facts and (alias := endpoint_alias(model, facts)):
+            facts["model_alias"] = alias
+        return facts
     except (KeyError, TypeError, AttributeError, InvalidOperation) as exc:
         raise StudyError(f"Invalid OpenRouter endpoint facts for {model}: {exc}") from exc
 

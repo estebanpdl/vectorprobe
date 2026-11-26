@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from ..adapter import Outcome
 from ..pricing import money, usd
-from ..gateway_catalog import SEARCH_ENGINE
+from ..gateway_catalog import SEARCH_ENGINE, endpoint_alias
 from .capabilities import sent_tool
 
 
@@ -58,6 +58,23 @@ def gateway_endpoints(body):
     return [e for e in endpoints if e.get("selected") is True]
 
 
+def gateway_route(request, body, upstream=None):
+    policy = obj(obj(request.get("wire")).get("provider"))
+    metadata = obj(body.get("openrouter_metadata"))
+    selected = next(iter(gateway_endpoints(body)), {})
+    error_provider = obj(obj(body.get("error")).get("metadata")).get("provider_name")
+    providers = [selected.get("provider"), body.get("provider"), upstream, error_provider]
+    tag = selected.get("tag") or selected.get("endpoint_tag")
+    if not isinstance(tag, str):
+        tag = next((p for p in providers if isinstance(p, str) and "/" in p), None)
+    provider = next((p for p in providers if isinstance(p, str) and "/" not in p), None)
+    zdr = selected.get("zdr", metadata.get("zdr"))
+    return {"requested_endpoint": request.get("route"), "reported_provider": provider,
+            "reported_endpoint": tag, "endpoint_model": selected.get("model"),
+            "allow_fallbacks": policy.get("allow_fallbacks"), "zdr_required": policy.get("zdr") is True,
+            "zdr_reported": zdr if type(zdr) is bool else None}
+
+
 def gateway_mismatches(request, body, header_upstream=None):
     metadata = obj(body.get("openrouter_metadata"))
     error_upstream = obj(obj(body.get("error")).get("metadata")).get("provider_name")
@@ -69,11 +86,20 @@ def gateway_mismatches(request, body, header_upstream=None):
     vendor = (request.get("gateway_endpoint") or {}).get("provider", "").casefold()
     for information in reported:
         model, provider = information.get("model"), information.get("provider")
-        if isinstance(model, str) and model != request["model"]:
+        if (isinstance(model, str) and model != request["model"]
+                and model != endpoint_alias(request["model"], request.get("gateway_endpoint"))):
             mismatches.append("returned model " + model)
         if isinstance(provider, str) and provider.casefold() not in (route, route.split("/", 1)[0], vendor):
             mismatches.append("returned upstream " + provider)
-    if len(objects(metadata.get("attempts"))) > 1 or metadata.get("strategy") == "fallback":
+    evidence = gateway_route(request, body, header_upstream)
+    tag = evidence["reported_endpoint"]
+    if isinstance(tag, str) and tag.casefold() != route:
+        mismatches.append("returned endpoint " + tag)
+    if evidence["zdr_required"] and evidence["zdr_reported"] is False:
+        mismatches.append("reported endpoint does not satisfy ZDR")
+    attempt = metadata.get("attempt")
+    if (len(objects(metadata.get("attempts"))) > 1 or (type(attempt) is int and attempt > 1)
+            or metadata.get("strategy") == "fallback"):
         mismatches.append("gateway reported fallback or multiple attempts")
     _, sent_engine = sent_tool(request)
     expected_engine = sent_engine or SEARCH_ENGINE
