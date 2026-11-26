@@ -42,6 +42,8 @@ class PackagingTests(TestCase):
                 self.assertIn("vectorprobe = vectorprobe.cli:main", console)
                 self.assertIn("vectorprobe/providers/worker.py", archive.namelist())
                 self.assertEqual(archive.read("vectorprobe/prices.json"), (ROOT / "src/vectorprobe/prices.json").read_bytes())
+                gateway = "vectorprobe/openrouter-models.json"
+                self.assertEqual(archive.read(gateway), (ROOT / "src" / gateway).read_bytes())
                 previous_catalog = "vectorprobe/prices-2026-11-26.2.json"
                 self.assertEqual(archive.read(previous_catalog), (ROOT / "src" / previous_catalog).read_bytes())
 

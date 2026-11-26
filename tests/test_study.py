@@ -31,6 +31,7 @@ temperature=1
 temperature=0.5
 [providers.openai.model_settings.gpt-6-luna.generation]
 temperature=0
+reasoning_effort="none"
 [providers.openai.limits]
 requests_per_minute=12
 [budget]
@@ -38,7 +39,7 @@ max_usd="2.75"
 price_catalog="prices.json"
 """
         study = self.study(spec)
-        self.assertEqual(study.targets[0].generation, {"temperature": 0.0, "max_output_tokens": 55})
+        self.assertEqual(study.targets[0].generation, {"temperature": 0.0, "max_output_tokens": 55, "reasoning_effort": "none"})
         self.assertEqual((study.targets[0].requests_per_minute, study.targets[0].max_in_flight), (12, 1))
         self.assertEqual(asdict(study.operations), {"max_in_flight": 4, "max_attempts": 3,
                                                    "request_timeout_seconds": 120, "retry_window_seconds": 180})

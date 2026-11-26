@@ -7,6 +7,8 @@ from itertools import product
 from typing import Iterable
 
 from .adapter import wire_request
+from . import gateway_catalog
+from .providers import capabilities
 from .providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess
 from .providers.requests import OPERATIONS, fixture_wire
 from .schema import StudyError
@@ -35,7 +37,7 @@ def job_identity(run_id: str, coordinate: Coordinate, request_digest: str) -> st
 def research_digest(request: dict) -> str:
     if not isinstance(request, dict):
         raise ValueError("expected a saved request object")
-    provenance = {"adapter", "sdk", "sdk_version", "capability_matrix", "capability_reason"}
+    provenance = {"adapter", "sdk", "sdk_version", "capability_matrix", "capability_reason", "gateway_endpoint", "gateway_zdr"}
     return digest("research-request", {key: value for key, value in request.items() if key not in provenance})
 
 
@@ -92,8 +94,44 @@ def offline_mapping(request: dict) -> dict:
             "wire": fixture_wire(request), **provenance}
 
 
+def _gateway_targets(study, run_id):
+    targets = [t for t in study.targets if t.provider == "openrouter"]
+    if not targets:
+        return {}
+    saved = {}
+    legacy_zdr = set()
+    directory = study.output / run_id
+    if (directory / "journal.sqlite").is_file():
+        from .campaign import read_campaign
+        from .journal import connect
+        with connect(directory, readonly=True) as db:
+            for job in read_campaign(db, run_id).jobs.values():
+                request = job.cell.request
+                facts = request.get("gateway_endpoint")
+                if facts:
+                    saved[facts["model"]] = facts
+                elif request["provider"] == "openrouter" and (request.get("wire") or {}).get("provider", {}).get("zdr"):
+                    legacy_zdr.add(request["model"])
+    path = gateway_catalog.sidecar(study.source_path) if study.source_path else None
+    catalog = None
+    selected = {}
+    for target in targets:
+        prior = saved.get(target.model)
+        zdr = target.zdr if target.zdr is not None else target.model in legacy_zdr
+        if prior and (target.route is None or target.route == prior["tag"]):
+            gateway_catalog.validate_endpoint(prior, target.generation, any(study.search), zdr)
+            selected[target.model] = prior, zdr
+            continue
+        if catalog is None:
+            catalog = gateway_catalog.read_snapshot(path if path and path.exists() else gateway_catalog.BUNDLED)
+        facts = gateway_catalog.select_endpoint(catalog, target.model, target.route, zdr, target.generation, any(study.search))
+        selected[target.model] = facts, zdr
+    return selected
+
+
 def compile_plan(study: Study) -> Plan:
     run_id = campaign_id(study.id, study.key)
+    gateways = _gateway_targets(study, run_id)
     cells = []
     for query, target in product(study.queries, study.targets):
         requests = {}
@@ -105,6 +143,15 @@ def compile_plan(study: Study) -> Plan:
                 "system_prompt": study.system_prompt, "prompt": query.text,
                 "web_search": search, "search_options": target.search if search else {},
             }
+            if target.provider == "openrouter":
+                facts, zdr = gateways[target.model]
+                request.update(route=facts["tag"], gateway_endpoint=facts)
+                if zdr:
+                    request["gateway_zdr"] = True
+            if target.provider == "openrouter" or study.transport == "direct":
+                status, reason = capabilities.assess(request)
+                if status != "supported":
+                    raise StudyError(f"{target.provider} {target.model}: {reason}")
             request.update(offline_mapping(request))
             capability = "supported"
             if request["wire"] is None:

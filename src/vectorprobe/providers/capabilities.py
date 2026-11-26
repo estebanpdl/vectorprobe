@@ -1,10 +1,11 @@
 """Versioned qualification of direct request shapes against offline fixtures."""
 
-from dataclasses import dataclass
-
+from .. import gateway_catalog
+from ..family_rules import check_generation
+from ..schema import StudyError
 from ..settings import ENDPOINTS
 
-MATRIX_VERSION = "2026-11-26.3"
+MATRIX_VERSION = "2026-11-26.4"
 ANTHROPIC_SEARCH = "web_search_20250305"
 LEGACY_OPENAI = "openai-responses-fixture/1"
 ADAPTERS = {
@@ -17,66 +18,41 @@ ADAPTERS = {
 }
 
 
-@dataclass(frozen=True)
-class GatewayQualification:
-    route: str
-    engine: str
-    controls: frozenset[str]
-    send_zdr_flag: bool
-    output_limit: int | None = None
-
-
 SAMPLING_CONTROLS = frozenset({"max_output_tokens", "temperature", "top_p"})
-GATEWAY_MODELS = {
-    # The original Mistral wire pins its dedicated ZDR slug without a separate flag.
-    "mistralai/mistral-small-2603": GatewayQualification("mistral/zdr", "exa", SAMPLING_CONTROLS, send_zdr_flag=False),
-    "reflection/beam-1.0-501b-a23b": GatewayQualification(
-        "nebius/fp4", "exa", SAMPLING_CONTROLS, send_zdr_flag=True, output_limit=131072),
-}
-
-# Both conditions use the same endpoint, API version and generation controls.
-MODELS = {
-    "openai": {"gpt-6-luna", "gpt-6.2-astra"},
-    "anthropic": {"claude-haiku-4-5", "claude-haiku-4-5-20251001"},
-    "gemini": {"gemini-3.5-flash-lite"},
-    "xai": {"grok-4.3"},
-    "mistral": {"mistral-small-2603"},
-    "openrouter": GATEWAY_MODELS.keys(),
-}
 CONTROLS = {
-    "openai": {"max_output_tokens", "reasoning_effort"},
+    "openai": SAMPLING_CONTROLS | {"reasoning_effort"},
     "anthropic": SAMPLING_CONTROLS,
-    "gemini": SAMPLING_CONTROLS,
-    "xai": SAMPLING_CONTROLS,
+    "gemini": SAMPLING_CONTROLS | {"thinking_level", "thinking_budget"},
+    "xai": SAMPLING_CONTROLS | {"reasoning_effort"},
     "mistral": SAMPLING_CONTROLS,
+    "openrouter": SAMPLING_CONTROLS | {"reasoning_effort"},
 }
 
 
 def assess(request):
     provider = request["provider"]
-    if provider not in MODELS:
+    if provider not in CONTROLS:
         return "unverified", "No offline mapping for this provider"
     if ((request["endpoint"], request["api_version"]) != ENDPOINTS[provider]
             or request.get("region") is not None or (provider != "openrouter" and request.get("route") is not None)):
         return "unsupported", "The direct mapping requires its default endpoint, API version and route"
-    if request["model"] not in MODELS[provider]:
-        return "unverified", "Model is outside the fixture-qualified matrix"
-    gateway = GATEWAY_MODELS[request["model"]] if provider == "openrouter" else None
-    if gateway and request.get("route") != gateway.route:
-        return "unsupported", f"Pin the qualified upstream with route = '{gateway.route}'"
-    controls = gateway.controls if gateway else CONTROLS[provider]
-    unverified = sorted(request["generation"].keys() - controls)
+    unverified = sorted(request["generation"].keys() - CONTROLS[provider])
     if unverified:
         return "unverified", "Generation settings outside the fixture matrix: " + ", ".join(unverified)
-    output_tokens = request["generation"].get("max_output_tokens")
-    if (gateway and gateway.output_limit is not None and type(output_tokens) is int
-            and output_tokens > gateway.output_limit):
-        return "unsupported", f"The {gateway.route} endpoint allows at most {gateway.output_limit} output tokens"
+    try:
+        check_generation(provider, request["model"], request["generation"])
+    except StudyError as exc:
+        return "unsupported", str(exc)
+    if provider == "openrouter":
+        try:
+            gateway_catalog.request_endpoint(request)
+        except StudyError as exc:
+            return "unsupported", str(exc)
     options = request.get("search_options", {})
     if request["web_search"] and provider == "mistral" and options.get("tool_version", "web_search") != "web_search":
         return "unsupported", "Only standard Conversations web_search is qualified"
-    if request["web_search"] and gateway and options.get("engine", gateway.engine) != gateway.engine:
-        return "unsupported", f"Only the pinned {gateway.engine} search engine is qualified"
+    if request["web_search"] and provider == "openrouter" and options.get("engine", gateway_catalog.SEARCH_ENGINE) != gateway_catalog.SEARCH_ENGINE:
+        return "unsupported", f"Only the pinned {gateway_catalog.SEARCH_ENGINE} search engine is qualified"
     if (request["web_search"] and provider == "anthropic"
             and options.get("tool_version", ANTHROPIC_SEARCH) != ANTHROPIC_SEARCH):
         return "unsupported", "The configured search tool version has no direct mapping"

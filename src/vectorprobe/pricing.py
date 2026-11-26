@@ -1,13 +1,14 @@
 """Dated local text prices, per-request estimates and billable upper bounds."""
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, localcontext
 import json
 from pathlib import Path
 
 from .schema import StudyError
 from .settings import ENDPOINTS
+from .gateway_catalog import price_entry
 
 
 BUILTIN = Path(__file__).with_name("prices.json")
@@ -69,7 +70,7 @@ def load_catalog(path=None):
             if (not isinstance(entry, dict) or entry.get("provider") not in INPUT_RATES
                     or not isinstance(entry.get("models"), list) or not entry["models"]
                     or not all(isinstance(m, str) and m for m in entry["models"])
-                    or not isinstance(entry.get("sources"), list) or not entry["sources"]
+                    or not isinstance(entry.get("sources"), list) or (not entry["sources"] and not entry.get("operator_supplied"))
                     or not all(isinstance(s, str) and s.startswith("https://") for s in entry["sources"])
                     or not all(isinstance(entry.get(key), str) and entry[key]
                                for key in ("tier", "region", "route", "search_unit", "token_rules"))):
@@ -99,7 +100,19 @@ def load_catalog(path=None):
             long_rates = entry.get("long_context_usd_per_million", {})
             if not isinstance(long_rates, dict):
                 raise ValueError("expected long-context token rates")
-            for value in (*rates.values(), *long_rates.values(), entry.get("usd_per_search")):
+            next_rates = entry.get("scheduled_rates", {})
+            if not isinstance(next_rates, dict):
+                raise ValueError("invalid scheduled tariff")
+            if next_rates:
+                date.fromisoformat(next_rates["effective"])
+                if set(next_rates["usd_per_million"]) != set(rates):
+                    raise ValueError("scheduled tariff must specify the same billing components")
+            flat = entry.get("flat_usd_per_million", {})
+            if not isinstance(flat, dict):
+                raise ValueError("invalid optional token tariff")
+            for value in (*rates.values(), *long_rates.values(), *next_rates.get("usd_per_million", {}).values(),
+                          *flat.values(),
+                          entry.get("usd_per_search"), entry.get("usd_per_request")):
                 if value is not None:
                     rate = money(value)
                     if rate is None:
@@ -109,20 +122,30 @@ def load_catalog(path=None):
         raise StudyError(f"Invalid price catalog {path}: {err}") from err
 
 
-def snapshot(catalog, request):
+def snapshot(catalog, request, *, as_of=None):
     provider = request["provider"]
     route = (request.get("endpoint"), request.get("api_version"))
     upstream = request.get("route") if provider == "openrouter" else "direct"
     if (route == ENDPOINTS.get(provider) and not request.get("region")
             and (provider == "openrouter" or not request.get("route"))):
+        facts = request.get("gateway_endpoint")
+        if (provider == "openrouter" and catalog.get("openrouter_endpoint_prices") is True and facts
+                and facts["model"] == request["model"] and facts["tag"] == upstream):
+            return {"version": catalog["version"], "entry": price_entry(facts)}
         for entry in catalog["entries"]:
             if (entry["provider"] == provider and request["model"] in entry["models"]
                     and (entry["tier"], entry["region"], entry["route"]) == ("standard", "global", upstream)):
+                scheduled = entry.get("scheduled_rates")
+                if scheduled and (as_of or datetime.now(timezone.utc).date().isoformat()) >= scheduled["effective"]:
+                    entry = entry | scheduled
                 return {"version": catalog["version"], "entry": entry}
     return {"version": catalog["version"], "entry": None}
 
 
 def token_rate(entry, component, input_tokens):
+    entry = entry.get("supplemental_token_tariffs", {}).get(component, entry)
+    if component in entry.get("flat_usd_per_million", {}):
+        return money(entry["flat_usd_per_million"][component])
     rate = money(entry.get("usd_per_million", {}).get(component))
     threshold = entry.get("long_input_threshold")
     if threshold is not None and input_tokens >= threshold and "long_context_usd_per_million" in entry:
@@ -152,7 +175,7 @@ def quote(request, prices):
     prompt_bytes = sum(len((request.get(k) or "").encode("utf-8")) for k in ("prompt", "system_prompt"))
     # An estimation heuristic only. Admission uses the published model windows.
     expected_in = (prompt_bytes + 3) // 4 + 16
-    if search and provider == "anthropic":
+    if search and provider == "anthropic" and request["model"].startswith("claude-haiku-4-5"):
         expected_in += 496  # Published auto-tool prompt overhead for Haiku 4.5.
     if search:
         expected_in += entry.get("search_input_adjustment", {}).get("tokens", 0)
@@ -162,7 +185,7 @@ def quote(request, prices):
         maximum_out = min(maximum_out, entry["output_limit"])
     expected_out = min(64, maximum_out) if maximum_out is not None else 64
     missing, limits = [], []
-    subtotal = Decimal(0)
+    subtotal = money(entry.get("usd_per_request")) or Decimal(0)
     for name, count in (("input", expected_in), ("output", expected_out)):
         rate = token_rate(entry, name, expected_in)
         if rate is None:
@@ -178,6 +201,10 @@ def quote(request, prices):
     if entry and maximum_in is not None and maximum_out is not None:
         rates = [token_rate(entry, k, maximum_in) for k in INPUT_RATES[provider]]
         out = token_rate(entry, "output", maximum_in)
+        scheduled = entry.get("scheduled_rates", {}).get("usd_per_million", {})
+        if scheduled:
+            rates.extend(money(scheduled[k]) for k in INPUT_RATES[provider])
+            out = max(out, money(scheduled["output"]))
         if None in rates or out is None:
             limits.append("missing token or cache price for reservation")
             if None in rates and not missing:
@@ -203,5 +230,7 @@ def quote(request, prices):
             bound = total_usd((priced_units(bound, uses + 1), priced_units(search_rate, uses)))
     if provider == "openrouter":
         limits.append("the pinned endpoint can use an externally billed upstream key")
+    if provider == "xai" and (request.get("wire") or {}).get("reasoning_effort") != "EFFORT_NONE":
+        limits.append("visible output limit does not bound reasoning tokens")
     return Quote(expected_in, expected_out, maximum_out, int(search), search_rate if search else Decimal(0), subtotal, missing,
                  None if limits else bound, limits)

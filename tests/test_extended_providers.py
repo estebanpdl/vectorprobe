@@ -139,7 +139,8 @@ class ExtendedProviderTests(TestCase):
         calls.assert_called_once()
 
     def test_unsupported_routes_tools_models_and_saved_wire(self):
-        for provider, changes in (("openrouter", {"route": None}), ("openrouter", {"route": "other"}),
+        self.assertEqual(assess(target("openrouter", True, route=None))[0], "supported")
+        for provider, changes in (("openrouter", {"route": "other"}),
                                   ("openrouter", {"model": "openrouter/auto"}), ("openrouter", {"search_options": {"engine": "auto"}}),
                                   ("mistral", {"search_options": {"tool_version": "web_search_premium"}})):
             req = target(provider, True) | changes

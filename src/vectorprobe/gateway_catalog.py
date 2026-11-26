@@ -1,0 +1,210 @@
+"""Public OpenRouter endpoint facts for offline planning and journal replay."""
+
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+import json
+from pathlib import Path
+import re
+from tempfile import NamedTemporaryFile
+from urllib.error import URLError
+from urllib.request import Request, urlopen
+
+from .schema import StudyError
+
+
+ROOT = "https://openrouter.ai/api/v1"
+BUNDLED = Path(__file__).with_name("openrouter-models.json")
+LITERAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*(?::[a-z0-9_-]+)?")
+SEARCH_ENGINE = "exa"
+SEARCH_PRICE = "0.007"
+SEARCH_SOURCE = "https://openrouter.ai/docs/guides/features/server-tools/web-search"
+
+
+def sidecar(study_path):
+    return Path(study_path).with_suffix(".openrouter.json")
+
+
+def public_json(url):
+    req = Request(url, headers={"Accept": "application/json", "User-Agent": "vectorprobe-model-catalog"})
+    with urlopen(req, timeout=30) as response:
+        return json.load(response, parse_float=str)["data"]
+
+
+def read_snapshot(path):
+    try:
+        data = json.loads(Path(path).read_text("utf-8-sig"))
+        stamp = datetime.fromisoformat(data["retrieved_at"].replace("Z", "+00:00"))
+        if stamp.tzinfo is None or data["format"] != 1 or not isinstance(data["models"], dict):
+            raise ValueError("invalid timestamp, format or model table")
+        return data
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise StudyError(f"Invalid OpenRouter snapshot {path}: {exc}") from exc
+
+
+def _rate(value, *, per_million=False):
+    if value is None:
+        return None
+    try:
+        rate = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    if not rate.is_finite() or rate < 0:
+        return None
+    amount = format(rate * (1_000_000 if per_million else 1), "f")
+    return amount.rstrip("0").rstrip(".") if "." in amount else amount
+
+
+def refresh(study_path, models, *, fetch=public_json):
+    if not models or any(not isinstance(m, str) or not LITERAL.fullmatch(m) for m in models):
+        raise StudyError("Select literal OpenRouter model IDs in the study before refreshing")
+    try:
+        listed = {r["id"]: r for r in fetch(f"{ROOT}/models")}
+        zdr = {(r["model_id"], r["tag"]) for r in fetch(f"{ROOT}/endpoints/zdr")
+               if r.get("safety_retention") is False}
+        models_data = {}
+        for model in dict.fromkeys(models):
+            if model not in listed:
+                raise StudyError(f"OpenRouter has no public listing for {model}")
+            url = f"{ROOT}/models/{model}/endpoints"
+            details = fetch(url)
+            if details["id"] != model:
+                raise StudyError(f"Endpoint listing returned another model for {model}")
+            architecture = listed[model]["architecture"]
+            for key in ("input_modalities", "output_modalities"):
+                if not isinstance(architecture.get(key), list) or not all(isinstance(v, str) for v in architecture[key]):
+                    raise StudyError(f"Invalid public {key} for {model}")
+            endpoints = []
+            for row in details["endpoints"]:
+                if row.get("model_id") != model or not row.get("tag"):
+                    continue
+                params = row.get("supported_parameters") or []
+                prices = row.get("pricing") or {}
+                endpoints.append({
+                    "tag": row["tag"], "provider": row["provider_name"], "context": row.get("context_length"),
+                    "max_output": row.get("max_completion_tokens"), "parameters": sorted(set(params)),
+                    "auto_tools": (row.get("supports_tool_choice") or {}).get("auto") is True,
+                    "reasoning": listed[model].get("reasoning") or {},
+                    "zdr": (model, row["tag"]) in zdr, "prices": {
+                        k: _rate(prices.get(k), per_million=True)
+                        for k in ("prompt", "completion", "input_cache_read", "input_cache_write")},
+                    "per_request": _rate(prices.get("request", "0")),
+                    "published_prices": prices,
+                })
+                validate_endpoint(endpoints[-1], {}, False, False)
+            if not endpoints:
+                raise StudyError(f"No public OpenRouter endpoints for {model}")
+            models_data[model] = {"input": architecture.get("input_modalities"), "output": architecture.get("output_modalities"),
+                                  "source": url, "endpoints": sorted(endpoints, key=lambda r: r["tag"])}
+        data = {"format": 1, "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "sources": [f"{ROOT}/models", f"{ROOT}/endpoints/zdr"], "models": models_data}
+        path = sidecar(study_path)
+        output = NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False)
+        temp = Path(output.name)
+        try:
+            with output:
+                json.dump(data, output, ensure_ascii=False, indent=2, allow_nan=False)
+                output.write("\n")
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+        return path, data
+    except (OSError, URLError, ValueError, TypeError, KeyError) as exc:
+        raise StudyError(f"OpenRouter snapshot refresh failed: {exc}") from exc
+
+
+def validate_endpoint(facts, generation, search, zdr):
+    if not isinstance(facts["tag"], str) or not facts["tag"] or not isinstance(facts["provider"], str):
+        raise StudyError("invalid endpoint identity")
+    if (type(facts["zdr"]) is not bool or type(facts["auto_tools"]) is not bool
+            or not isinstance(facts["parameters"], list) or not all(isinstance(p, str) for p in facts["parameters"])):
+        raise StudyError("invalid endpoint capabilities")
+    if any(n is not None and (type(n) is not int or n < 1) for n in (facts["context"], facts["max_output"])):
+        raise StudyError("invalid endpoint token limits")
+    if any(v is not None and _rate(v) is None for v in (*facts["prices"].values(), facts["per_request"])):
+        raise StudyError("invalid endpoint price")
+    if zdr and facts["zdr"] is not True:
+        raise StudyError("endpoint is outside the strict ZDR listing")
+    params = set(facts["parameters"])
+    for control in generation:
+        if control == "max_output_tokens":
+            allowed = "max_tokens" in params or "max_completion_tokens" in params
+        elif control == "reasoning_effort":
+            allowed = bool(params & {"reasoning", "reasoning_effort"})
+        else:
+            allowed = control in params
+        if not allowed:
+            raise StudyError(f"endpoint does not advertise {control}")
+    if "reasoning_effort" in generation:
+        reasoning = facts.get("reasoning") or {}
+        effort = generation["reasoning_effort"]
+        efforts = reasoning.get("supported_efforts", [])
+        if (effort not in {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+                or (efforts is not None and (not isinstance(efforts, list) or effort not in efforts))
+                or (effort == "none" and reasoning.get("mandatory"))):
+            raise StudyError(f"model does not advertise reasoning effort {effort}")
+    limit = facts["max_output"]
+    output = generation.get("max_output_tokens")
+    if limit is not None and type(output) is int and output > limit:
+        raise StudyError(f"endpoint allows at most {limit} output tokens")
+    if search and ("tools" not in params or "tool_choice" not in params or not facts["auto_tools"]):
+        raise StudyError("endpoint cannot use automatic OpenRouter web search")
+
+
+def select_endpoint(catalog, model, route, zdr, generation, search):
+    if model not in catalog["models"]:
+        raise StudyError(f"OpenRouter model {model} is absent from the snapshot. Use refresh-models STUDY.toml")
+    try:
+        listing = catalog["models"][model]
+        if "text" not in listing["input"] or "text" not in listing["output"]:
+            raise StudyError(f"{model} does not support text input and output")
+        rows = listing["endpoints"]
+        eligible = []
+        issues = []
+        for row in rows:
+            tag = row["tag"]
+            if route and tag != route:
+                continue
+            if any(other is not row and (other["tag"] == tag or other["tag"].startswith(tag + "/")) for other in rows):
+                issues.append(f"{tag} also selects other endpoint variants")
+                continue
+            try:
+                validate_endpoint(row, generation, search, zdr)
+            except StudyError as exc:
+                issues.append(f"{tag}: {exc}")
+                continue
+            eligible.append(row)
+        if not eligible:
+            reason = "; ".join(issues) or f"route {route} is absent"
+            raise StudyError(f"No eligible endpoint for {model}: {reason}")
+        def sort_key(row):
+            prices = row["prices"]
+            return (Decimal(prices["prompt"] or "Infinity"), Decimal(prices["completion"] or "Infinity"), row["tag"])
+        chosen = min(eligible, key=sort_key)
+        return dict(chosen, model=model, retrieved_at=catalog["retrieved_at"], source=listing["source"])
+    except (KeyError, TypeError, AttributeError, InvalidOperation) as exc:
+        raise StudyError(f"Invalid OpenRouter endpoint facts for {model}: {exc}") from exc
+
+
+def price_entry(facts):
+    rates = facts["prices"]
+    return {"provider": "openrouter", "models": [facts["model"]], "tier": "standard", "region": "global",
+            "route": facts["tag"], "retrieved": facts["retrieved_at"][:10], "effective": None,
+            "snapshot_at": facts["retrieved_at"], "sources": [facts["source"], SEARCH_SOURCE],
+            "usd_per_million": {"input": rates["prompt"], "output": rates["completion"],
+                                "cached": rates["input_cache_read"], "write_short": rates["input_cache_write"]},
+            "usd_per_request": facts["per_request"], "usd_per_search": SEARCH_PRICE,
+            "search_unit": "Exa fast search invocation", "search_engine": SEARCH_ENGINE, "enforced_search_unit": "invocation",
+            "input_limit": facts["context"], "output_limit": facts["max_output"],
+            "token_rules": "Rates apply to the selected upstream. A separate upstream account can fund inference."}
+
+
+def request_endpoint(request):
+    facts = request.get("gateway_endpoint")
+    zdr = request.get("gateway_zdr", False) or (request.get("wire") or {}).get("provider", {}).get("zdr", False)
+    if facts is None:
+        return select_endpoint(read_snapshot(BUNDLED), request["model"], request.get("route"), zdr,
+                               request["generation"], request["web_search"])
+    if facts["model"] != request["model"] or facts["tag"] != request.get("route"):
+        raise StudyError("Saved OpenRouter endpoint differs from the requested model or route")
+    validate_endpoint(facts, request["generation"], request["web_search"], zdr)
+    return facts

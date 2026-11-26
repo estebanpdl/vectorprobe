@@ -53,7 +53,7 @@ class PlannerTests(StudyCase):
         old = admissions(compile_plan(self.study()))
         for config in (BASE + ROW + 'narrative="new"\n', BASE + ROW + 'variant="changed"\n',
                        BASE + ROW + 'tags=["new"]\n', BASE + ROW.replace('= "en"', '= "es"'),
-                       BASE + ROW.replace("leaves", "buds"), BASE + ROW + "[defaults.generation]\ntop_p=0.5",
+                       BASE + ROW.replace("leaves", "buds"), BASE + ROW + "[defaults.generation]\nmax_output_tokens=45",
                        BASE.replace("languages =", 'system_prompt="Guide"\nlanguages =') + ROW):
             new = admissions(compile_plan(self.study(config + SECOND)))
             with self.subTest(config=config), self.assertRaisesRegex(StudyError, "overlapping"):
@@ -64,9 +64,9 @@ class PlannerTests(StudyCase):
         self.assertEqual(len(old), 1)
 
     def test_non_executable_cells_also_compare(self):
-        config = BASE.replace("providers.openai", "providers.gemini") + ROW
+        config = BASE.replace("providers.openai", "providers.gemini") + 'region="other"\n' + ROW
         old = admissions(compile_plan(self.study(config)))
-        self.assertEqual(old[0].capability, "unverified")
+        self.assertEqual(old[0].capability, "unsupported")
         with self.assertRaisesRegex(StudyError, "overlapping"):
             compare_cells(old, admissions(compile_plan(self.study(config.replace("leaves", "buds")))))
 

@@ -189,6 +189,8 @@ def account(request, prices, observation, outcome, *, fixture=False):
     failed_gateway = (provider == "openrouter" and outcome["status"] == "received_error"
                       and type(observation.get("http_status")) is int
                       and _object(body.get("error")).get("code") == observation.get("http_status"))
+    if provider == "openrouter" and not failed_gateway and money(entry.get("usd_per_request")):
+        costs["request"] = usd(money(entry["usd_per_request"]))
     rate_input = inputs or 0
     if provider == "xai" and request["web_search"] and entry.get("long_input_threshold") and rate_input >= entry["long_input_threshold"]:
         # Aggregated server-side turns may cross a threshold only in aggregate.

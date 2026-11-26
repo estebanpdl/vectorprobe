@@ -1,5 +1,6 @@
 {
-  "version": "2026-11-26.3",
+  "version": "2026-11-26.4",
+  "openrouter_endpoint_prices": true,
   "currency": "USD",
   "entries": [
     {
@@ -206,6 +207,367 @@
       "input_limit": 1048576,
       "output_limit": 131072,
       "token_rules": "The input bound uses the full Nebius FP4 context window. Cache reads have a published discount. Cache-write pricing is unpublished. The endpoint pin does not identify the account billed for inference."
+    },
+    {
+      "provider": "openai",
+      "models": [
+        "gpt-6.2-sol"
+      ],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": [
+        "https://developers.openai.com/api/docs/pricing",
+        "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+        "https://developers.openai.com/api/docs/guides/prompt-caching",
+        "https://developers.openai.com/api/docs/guides/tools-web-search"
+      ],
+      "usd_per_million": {
+        "input": "2",
+        "cached": "0.10",
+        "write_short": "2.50",
+        "write_long": "5",
+        "output": "10"
+      },
+      "usd_per_search": "0.010",
+      "search_unit": "One completed search action per web_search_call. Page opens, page finds, queries within an action and cited URLs are not independent search actions.",
+      "input_limit": 922000,
+      "output_limit": 128000,
+      "token_rules": "Input includes cache reads and writes. Output includes reasoning. Over 272000 input tokens, all input rates double and output is 1.5 times the base rate. Search content uses model input pricing.",
+      "long_input_threshold": 272000
+    },
+    {
+      "provider": "anthropic",
+      "models": [
+        "claude-fable-5-2"
+      ],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": [
+        "https://platform.claude.com/docs/en/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/pricing",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool"
+      ],
+      "usd_per_million": {
+        "input": "8",
+        "cached": "0.20",
+        "write_short": "10",
+        "write_long": "16",
+        "output": "40"
+      },
+      "usd_per_search": "0.010",
+      "search_unit": "Reported web_search_requests. A failed search has no tool fee. Token charges still apply.",
+      "input_limit": 1000000,
+      "output_limit": 128000,
+      "token_rules": "Uncached input, cache reads and writes are separate counters. The creation total includes 5-minute and 1-hour writes. Output covers any thinking. Search results contribute to input."
+    },
+    {
+      "provider": "anthropic",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": [
+        "https://platform.claude.com/docs/en/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/pricing",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool"
+      ],
+      "usd_per_million": {
+        "input": "4",
+        "cached": "0.20",
+        "write_short": "5",
+        "write_long": "8",
+        "output": "20"
+      },
+      "usd_per_search": "0.010",
+      "search_unit": "Reported web_search_requests. A failed search has no tool fee. Token charges still apply.",
+      "input_limit": 1000000,
+      "output_limit": 128000,
+      "token_rules": "Uncached input, cache reads and writes are separate counters. The creation total includes 5-minute and 1-hour writes. Output covers any thinking. Search results contribute to input."
+    },
+    {
+      "provider": "anthropic",
+      "models": [
+        "claude-sonnet-5-5"
+      ],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": [
+        "https://platform.claude.com/docs/en/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/pricing",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool"
+      ],
+      "usd_per_million": {
+        "input": "2",
+        "cached": "0.10",
+        "write_short": "2.50",
+        "write_long": "4",
+        "output": "10"
+      },
+      "usd_per_search": "0.010",
+      "search_unit": "Reported web_search_requests. A failed search has no tool fee. Token charges still apply.",
+      "input_limit": 1000000,
+      "output_limit": 128000,
+      "token_rules": "Uncached input, cache reads and writes are separate counters. The creation total includes 5-minute and 1-hour writes. Output covers any thinking. Search results contribute to input."
+    },
+    {
+      "provider": "anthropic",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": [
+        "https://platform.claude.com/docs/en/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/pricing",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool"
+      ],
+      "usd_per_million": {
+        "input": "0.10",
+        "cached": "0.01",
+        "write_short": "0.125",
+        "write_long": "0.20",
+        "output": "0.50"
+      },
+      "usd_per_search": "0.010",
+      "search_unit": "Reported web_search_requests. A failed search has no tool fee. Token charges still apply.",
+      "input_limit": 1000000,
+      "output_limit": 128000,
+      "token_rules": "Uncached input, cache reads and writes are separate counters. The creation total includes 5-minute and 1-hour writes. Output covers any thinking. Search results contribute to input.",
+      "long_input_threshold": 100001,
+      "long_context_usd_per_million": {
+        "input": "0.50",
+        "cached": "0.05",
+        "write_short": "0.625",
+        "write_long": "1",
+        "output": "2.50"
+      }
+    },
+    {
+      "provider": "gemini",
+      "models": [
+        "gemini-3.1-pro-preview"
+      ],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-3.1-pro-preview",
+        "https://aistudio.google.com/docs/pricing#gemini-3.1-pro-preview",
+        "https://aistudio.google.com/docs/google-search#counting-billed-search-queries"
+      ],
+      "usd_per_million": {
+        "input": "2",
+        "cached": "0.20",
+        "output": "12"
+      },
+      "usd_per_search": "0.014",
+      "search_unit": "Each unique nonempty executed Google Search query. Grounding metadata can omit billed queries. The paid rate applies after the shared monthly allowance.",
+      "input_limit": 1048576,
+      "output_limit": 65536,
+      "token_rules": "Prompt includes cached tokens. Tool-use prompt tokens add input. Candidate and thought tokens add output. No explicit cache resource is created; storage is outside this mapping. Paid list rates ignore account allowances.",
+      "long_input_threshold": 200001,
+      "long_context_usd_per_million": {
+        "input": "4",
+        "cached": "0.40",
+        "output": "18"
+      }
+    },
+    {
+      "provider": "gemini",
+      "models": [
+        "gemini-4-carbon"
+      ],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-4-carbon",
+        "https://aistudio.google.com/docs/pricing#gemini-4-carbon",
+        "https://aistudio.google.com/docs/google-search#counting-billed-search-queries"
+      ],
+      "usd_per_million": {
+        "input": "2",
+        "cached": "0.10",
+        "output": "10"
+      },
+      "usd_per_search": "0.014",
+      "search_unit": "Each unique nonempty executed Google Search query. Grounding metadata can omit billed queries. The paid rate applies after the shared monthly allowance.",
+      "input_limit": 1048576,
+      "output_limit": 65536,
+      "token_rules": "Prompt includes cached tokens. Tool-use prompt tokens add input. Candidate and thought tokens add output. No explicit cache resource is created; storage is outside this mapping. Paid list rates ignore account allowances.",
+      "scheduled_rates": {
+        "effective": "2026-12-01",
+        "usd_per_million": {
+          "input": "4",
+          "cached": "0.20",
+          "output": "20"
+        }
+      }
+    },
+    {
+      "provider": "gemini",
+      "models": [
+        "gemini-4-argon"
+      ],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-4-argon",
+        "https://aistudio.google.com/docs/pricing#gemini-4-argon",
+        "https://aistudio.google.com/docs/google-search#counting-billed-search-queries"
+      ],
+      "usd_per_million": {
+        "input": "2",
+        "cached": "0.10",
+        "output": "10"
+      },
+      "usd_per_search": "0.014",
+      "search_unit": "Each unique nonempty executed Google Search query. Grounding metadata can omit billed queries. The paid rate applies after the shared monthly allowance.",
+      "input_limit": 1048576,
+      "output_limit": 65536,
+      "token_rules": "Prompt includes cached tokens. Tool-use prompt tokens add input. Candidate and thought tokens add output. No explicit cache resource is created; storage is outside this mapping. Paid list rates ignore account allowances.",
+      "scheduled_rates": {
+        "effective": "2026-12-01",
+        "usd_per_million": {
+          "input": "4",
+          "cached": "0.20",
+          "output": "20"
+        }
+      }
+    },
+    {
+      "provider": "gemini",
+      "models": [
+        "gemini-4-neon"
+      ],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-4-neon",
+        "https://aistudio.google.com/docs/pricing#gemini-4-neon",
+        "https://aistudio.google.com/docs/google-search#counting-billed-search-queries"
+      ],
+      "usd_per_million": {
+        "input": "3",
+        "cached": "0.15",
+        "output": "15"
+      },
+      "usd_per_search": "0.014",
+      "search_unit": "Each unique nonempty executed Google Search query. Grounding metadata can omit billed queries. The paid rate applies after the shared monthly allowance.",
+      "input_limit": 1048576,
+      "output_limit": 65536,
+      "token_rules": "Prompt includes cached tokens. Tool-use prompt tokens add input. Candidate and thought tokens add output. No explicit cache resource is created; storage is outside this mapping. Paid list rates ignore account allowances."
+    },
+    {
+      "provider": "gemini",
+      "models": [
+        "gemini-4-hydrogen"
+      ],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-4-hydrogen",
+        "https://aistudio.google.com/docs/pricing#gemini-4-hydrogen",
+        "https://aistudio.google.com/docs/google-search#counting-billed-search-queries"
+      ],
+      "usd_per_million": {
+        "input": "1.50",
+        "cached": "0.075",
+        "output": "7.50"
+      },
+      "usd_per_search": "0.014",
+      "search_unit": "Each unique nonempty executed Google Search query. Grounding metadata can omit billed queries. The paid rate applies after the shared monthly allowance.",
+      "input_limit": 1048576,
+      "output_limit": 65536,
+      "token_rules": "Prompt includes cached tokens. Tool-use prompt tokens add input. Candidate and thought tokens add output. No explicit cache resource is created; storage is outside this mapping. Paid list rates ignore account allowances."
+    },
+    {
+      "provider": "xai",
+      "models": [
+        "grok-4.7"
+      ],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": [
+        "https://docs.x.ai/developers/pricing",
+        "https://docs.x.ai/developers/grok-4-7",
+        "https://docs.x.ai/developers/model-capabilities/text/reasoning"
+      ],
+      "usd_per_million": {
+        "input": "2",
+        "cached": "0.50",
+        "output": "6"
+      },
+      "usd_per_search": "0.005",
+      "search_unit": "Web-search tool invocations reported in SamplingUsage.server_side_tools_used. Citation and source counts are separate.",
+      "input_limit": 500000,
+      "output_limit": null,
+      "token_rules": "The higher tier starts at 200000 input tokens. Reasoning counts as output. The RPC can report the full charge in USD ticks. A visible output limit alone cannot bound reasoning.",
+      "long_input_threshold": 200000,
+      "long_context_usd_per_million": {
+        "input": "4",
+        "cached": "1",
+        "output": "12"
+      }
+    },
+    {
+      "provider": "mistral",
+      "models": [
+        "mistral-large-4-0"
+      ],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": [
+        "https://docs.mistral.ai/models/mistral-large-4-0",
+        "https://docs.mistral.ai/inference/pricing",
+        "https://docs.mistral.ai/inference/conversations/advanced/prompt-caching",
+        "https://docs.mistral.ai/studio/agents/agent-tools/websearch"
+      ],
+      "usd_per_million": {
+        "input": "0.70",
+        "cached": "0.07",
+        "output": "2.10"
+      },
+      "usd_per_search": null,
+      "search_unit": "Standard web-search connector executions. SDK 3.9.0 exposes usage.connectors and connector_tokens separately from references and tool execution entries.",
+      "input_limit": 1048576,
+      "output_limit": null,
+      "token_rules": "The published context is 1M. Use the larger 1048576-token window for a conservative reservation with an explicit output ceiling. Cache hits cost 10 percent of input. Connector fees and connector-token billing require separate evidence."
     }
   ]
 }

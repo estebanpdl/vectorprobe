@@ -28,4 +28,4 @@ vectorprobe = "vectorprobe.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-vectorprobe = ["prices.json", "prices-*.json"]
+vectorprobe = ["prices.json", "prices-*.json", "openrouter-models.json"]

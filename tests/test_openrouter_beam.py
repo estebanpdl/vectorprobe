@@ -30,7 +30,8 @@ class BeamTests(StudyCase):
         controls = {"max_output_tokens": 48, "temperature": 0.2, "top_p": 0.9}
         for search in (False, True):
             with self.subTest(search=search):
-                req = target("openrouter", search, model=BEAM, route=NEBIUS, generation=controls,
+                req = target("openrouter", search, model=BEAM, route=NEBIUS,
+                             generation=controls | {"reasoning_effort": "max"}, gateway_zdr=True,
                              search_options={"engine": "exa"} if search else {})
                 body = http_body("openrouter", search, model=BEAM, upstream=NEBIUS)
                 send = Mock(return_value=httpx.Response(200, json=body))
@@ -41,6 +42,7 @@ class BeamTests(StudyCase):
                 wire = json.loads(posted.content)
                 self.assertEqual(wire, req["wire"])
                 self.assertEqual({k: wire[k] for k in controls}, controls)
+                self.assertEqual(wire["reasoning"], {"effort": "max"})
                 self.assertEqual(wire["model"], BEAM)
                 self.assertEqual(wire["provider"], {"only": [NEBIUS], "require_parameters": True,
                                                     "allow_fallbacks": False, "zdr": True})
@@ -59,11 +61,11 @@ class BeamTests(StudyCase):
     def test_unqualified_model_route_engine_and_controls_refuse_dispatch(self):
         req = target("openrouter", True, model=BEAM, route=NEBIUS)
         for changes, outcome in (
-            ({"route": None}, "unsupported"), ({"route": "nebius"}, "unsupported"),
+            ({"route": "nebius"}, "unsupported"),
             ({"route": "mistral/zdr"}, "unsupported"), ({"model": MODELS["openrouter"]}, "unsupported"),
-            ({"model": "reflection/unlisted"}, "unverified"),
+            ({"model": "reflection/unlisted"}, "unsupported"),
             ({"search_options": {"engine": "auto"}}, "unsupported"),
-            ({"generation": {"reasoning_effort": "high"}}, "unverified"),
+            ({"generation": {"unknown_control": "high"}}, "unverified"),
         ):
             with self.subTest(changes=changes):
                 self.assertEqual(assess(req | changes)[0], outcome)
@@ -119,7 +121,7 @@ class BeamTests(StudyCase):
     def test_beam_prices_only_the_qualified_endpoint(self):
         current = load_catalog()
         previous = load_catalog(PREVIOUS_CATALOG)
-        self.assertEqual((previous["version"], current["version"]), ("2026-11-26.2", "2026-11-26.3"))
+        self.assertEqual((previous["version"], current["version"]), ("2026-11-26.2", "2026-11-26.4"))
         for search, expected in ((False, "0.00005550"), (True, "0.00705550")):
             req = target("openrouter", search, model=BEAM, route=NEBIUS, prompt=SKY, system_prompt=None,
                          generation={"max_output_tokens": 48})
@@ -131,7 +133,25 @@ class BeamTests(StudyCase):
             self.assertIsNone(quote(req, prices).bound)
             self.assertIsNone(snapshot(previous, req)["entry"])
             self.assertIsNone(snapshot(current, req | {"route": "coreweave/nvfp4"})["entry"])
-        self.assertEqual([entry for entry in current["entries"] if BEAM not in entry["models"]], previous["entries"])
+        for entry in previous["entries"]:
+            self.assertIn(entry, current["entries"])
+
+    def test_earlier_implicit_beam_zdr_retains_the_original_requests(self):
+        config = MATRIX.replace(MODELS["openrouter"], BEAM).replace("mistral/zdr", NEBIUS).replace('transport="direct"', 'transport="fake"')
+        original = self.study(config.replace("[providers.openrouter]", "[providers.openrouter]\nzdr=true"))
+        first = compile_plan(replace(original, targets=(original.targets[-1],)))
+        legacy = []
+        for cell in first.cells:
+            request = {k: v for k, v in cell.request.items() if k not in {"gateway_endpoint", "gateway_zdr"}}
+            legacy.append(replace(cell, request=request))
+        old = replace(first, cells=tuple(legacy))
+        publish(old, Mock(side_effect=lambda wire: http_body("openrouter", "tools" in wire, model=BEAM, upstream=NEBIUS)), silent)
+        current = self.study(config)
+        proposed = compile_plan(replace(current, targets=(current.targets[-1],)))
+        self.assertEqual(preview(proposed).comparison.matched, 2)
+        for prior, next_cell in zip(old.cells, proposed.cells, strict=True):
+            self.assertEqual(prior.admission, next_cell.admission)
+            self.assertEqual(prior.request["wire"], next_cell.request["wire"])
 
     def test_existing_mistral_pair_keeps_its_identities_and_saved_catalog(self):
         config = MATRIX.replace('transport="direct"', 'transport="fake"')

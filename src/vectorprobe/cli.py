@@ -18,6 +18,7 @@ from .runner import publish, resume
 from .schema import StudyError
 from .settings import ENDPOINTS
 from .study import load_study
+from .gateway_catalog import refresh
 
 
 class _AuthParser(argparse.ArgumentParser):
@@ -42,8 +43,10 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     recovery.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     recovery.add_argument("--resend-unknown", action="store_true",
                           help="Allow one linked replacement for each eligible uncertain attempt")
-    receipts = commands.add_parser("reconcile", help="Recalculate saved search receipts offline", allow_abbrev=False)
+    receipts = commands.add_parser("reconcile", help="Recalculate search evidence and price saved receipts offline", allow_abbrev=False)
     receipts.add_argument("campaign", type=Path, metavar="CAMPAIGN")
+    refresh_cmd = commands.add_parser("refresh-models", help="Save public OpenRouter endpoint facts beside the study")
+    refresh_cmd.add_argument("study", type=Path, metavar="STUDY.toml")
     keys = commands.add_parser("auth", help="Manage local provider keys", allow_abbrev=False)
     keys.add_argument("action", choices=("set", "status", "remove"))
     keys.add_argument("provider", choices=sorted(ENDPOINTS))
@@ -103,6 +106,12 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
     def report_balance(mode, current):
         print(f"{mode} campaign | {format_balance(current)}")
     try:
+        if args.command == "refresh-models":
+            study = load_study(args.study)
+            models = [target.model for target in study.targets if target.provider == "openrouter"]
+            path, data = refresh(args.study, models)
+            print(f"Saved {len(data['models'])} public OpenRouter model(s) at {data['retrieved_at']} to {path}")
+            return 0
         if args.command == "auth":
             manage(args.action, args.provider)
             return 0
