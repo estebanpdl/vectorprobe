@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-25.1",
+  "version": "2026-11-26.1",
   "currency": "USD",
   "entries": [
     {
@@ -7,6 +7,11 @@
       "models": [
         "gpt-6-luna"
       ],
+      "search_input_adjustment": {
+        "tokens": 4425,
+        "date": "2026-11-26",
+        "source": "Paired search-on receipt 6b4d4b347275219997ee207d9ceee686474b9596750fb1233788ac9e7fb2869b. Low search context, 4455 input tokens against 30 estimated."
+      },
       "tier": "standard",
       "region": "global",
       "route": "direct",
@@ -68,6 +73,11 @@
         "claude-haiku-4-5-20251001",
         "claude-haiku-4-5"
       ],
+      "search_input_adjustment": {
+        "tokens": 1701,
+        "date": "2026-11-26",
+        "source": "Paired search-on receipt 176d4c2830111a639521f531c47f7394b247a7c692e2a36e3a2612350a44fe3e. Haiku 4.5 with max_uses=1, 2227 input tokens against 526 estimated including the 496-token tool prompt."
+      },
       "tier": "standard",
       "region": "global",
       "route": "direct",

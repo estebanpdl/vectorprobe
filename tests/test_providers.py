@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from importlib.metadata import version
@@ -7,7 +8,7 @@ from unittest import TestCase, mock
 
 from tests.network_guard import sitecustomize
 import httpx2
-from vectorprobe.auth.schema import Credential
+from vectorprobe.auth.schema import AuthError, Credential
 from vectorprobe.providers import direct
 from vectorprobe.providers.redaction import MASK, sanitize
 from vectorprobe.providers.requests import PACKAGES
@@ -15,6 +16,7 @@ from vectorprobe.providers.sdk import collect
 from vectorprobe.providers.transport import Exchange
 from vectorprobe.schema import StudyError
 from vectorprobe.settings import ENDPOINTS
+from .support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
 
 KEY = "synthetic-provider-key+%42"
 PROMPT = "  ¿Dónde?\n🌳  "
@@ -119,12 +121,32 @@ class ProviderTests(TestCase):
                 receipt, calls = exchange(provider, lambda _: httpx2.Response(503, json={"error": {}}))
             self.assertEqual((len(calls), receipt["status"]), (1, "received_error"))
             options = client.call_args.kwargs
+            self.assertEqual(options["api_key"], KEY)
             if provider == "gemini":
                 self.assertEqual(options["http_options"].retry_options.attempts, 1)
                 self.assertFalse(options["vertexai"])
                 self.assertFalse(options["enterprise"])
             else:
                 self.assertEqual(options["max_retries"], 0)
+
+    def test_adapter_paths_never_look_up_provider_keys_or_construct_a_keyless_client(self):
+        clients = {"openai": "openai.OpenAI", "anthropic": "anthropic.Anthropic", "gemini": "google.genai.Client"}
+        with mock.patch.dict(os.environ, dict.fromkeys(PROVIDER_KEY_VARIABLES, "unused-ambient-key")):
+            for provider, target in clients.items():
+                req = request(provider)
+                with self.subTest(provider=provider), mock.patch(target) as client, forbid_provider_key_reads():
+                    for key in (None, ""):
+                        with self.assertRaisesRegex(AuthError, f"vectorprobe auth set {provider}"):
+                            collect(req, key, 10, httpx2.MockTransport(mock.Mock()))
+                    with mock.patch.object(subprocess, "run") as child:
+                        for credential in (Credential("missing"), Credential("environment", "unused-ambient-key")):
+                            with self.assertRaisesRegex(AuthError, f"vectorprobe auth set {provider}"):
+                                direct.dispatch_once(req, credential)
+                        child.assert_not_called()
+                    self.assertTrue(set(direct.worker_environment()).isdisjoint(PROVIDER_KEY_VARIABLES))
+                    client.assert_not_called()
+                    collect(req, KEY, 10, httpx2.MockTransport(mock.Mock()))
+                    self.assertEqual(client.call_args.kwargs["api_key"], KEY)
 
     def test_unsupported_route_model_search_and_anthropic_bound_never_dispatch(self):
         from vectorprobe.providers.requests import prepare
@@ -314,7 +336,7 @@ class ProviderTests(TestCase):
 
     def test_lost_worker_receipt_retains_uncertain_exposure(self):
         with mock.patch.object(subprocess, "run", side_effect=BrokenPipeError(KEY)):
-            result = direct.dispatch_once(request("openai"), Credential("environment", KEY))
+            result = direct.dispatch_once(request("openai"), Credential("store", KEY))
         self.assertEqual(result["status"], "outcome_unknown")
         self.assertIsNone(result["cost_usd"])
         self.assertIsNone(result["dispatched"])
@@ -325,27 +347,33 @@ class ProviderTests(TestCase):
         # All other arguments, JSON IPC and the environment are the production path.
         original_run = subprocess.run
         guard = Path(sitecustomize.__file__)
+        expected_header = hashlib.sha256(KEY.encode()).hexdigest()
         def guarded(command, **kwargs):
             self.assertNotIn(KEY, str(command))
             self.assertNotIn(KEY, str(kwargs["env"]))
             provider = json.loads(kwargs["input"])[0]["provider"]
             index = command.index("-c") + 1
             command[index] = (f"import runpy; runpy.run_path({str(guard)!r}); "
-                              "import httpx2; "
+                              "import hashlib, httpx2; "
                               f"body={BODIES[provider]!r}; "
                               "httpx2.HTTPTransport=lambda **kw: httpx2.MockTransport(lambda req: "
                               "httpx2.Response(200,json=body) if 'OpenAI-Project' not in req.headers "
                               "and 'OpenAI-Organization' not in req.headers and 'x-ambient' not in req.headers "
+                              "and hashlib.sha256((req.headers.get('x-api-key') or req.headers.get('x-goog-api-key') "
+                              f"or req.headers.get('authorization','').removeprefix('Bearer ')).encode()).hexdigest()=={expected_header!r} "
                               "else httpx2.Response(403,json={})); "
                               + command[index])
+            self.assertNotIn(KEY, str(command))
             return original_run(command, **kwargs)
         ambient = {k: KEY for k in ("OPENAI_BASE_URL", "OPENAI_PROJECT_ID", "OPENAI_ORG_ID", "OPENAI_LOG",
                                      "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_AUTH_TOKEN", "GEMINI_API_KEY",
                                      "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GEMINI_BASE_URL",
                                      "HTTPS_PROXY", "SSLKEYLOGFILE", "OTEL_EXPORTER_OTLP_ENDPOINT", "PYTHONPATH")}
-        with mock.patch.dict(os.environ, ambient), mock.patch.object(subprocess, "run", side_effect=guarded):
+        ambient.update(dict.fromkeys(PROVIDER_KEY_VARIABLES, "unused-ambient-key"))
+        with (mock.patch.dict(os.environ, ambient), mock.patch.object(subprocess, "run", side_effect=guarded),
+              forbid_provider_key_reads()):
             for provider in PACKAGES:
                 with self.subTest(provider=provider):
-                    result = direct.dispatch_once(request(provider), Credential("environment", KEY))
+                    result = direct.dispatch_once(request(provider), Credential("store", KEY))
                     self.assertEqual(result["status"], "answered")
                     self.assertNotIn(KEY, json.dumps(result))

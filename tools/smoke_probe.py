@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 from vectorprobe.auth import protection
-from vectorprobe.auth.commands import resolve
+from vectorprobe.auth.commands import required_credentials
 from vectorprobe.auth.schema import AuthError
 from vectorprobe.providers.direct import dispatch_once
 from vectorprobe.providers.redaction import sanitize
@@ -30,9 +30,7 @@ def receipt_directory(destination):
 
 def smoke(destination, *, dispatch=dispatch_once):
     directory = receipt_directory(destination)
-    keys = {provider: resolve(provider) for provider, _ in MODELS}
-    if any(key.value is None for key in keys.values()):
-        raise AuthError("All three provider keys are required")
+    keys = required_credentials(provider for provider, _ in MODELS)
     protected = [key.value for key in keys.values()]
     protection.create_private_directory(directory)
     protection.check_private(directory, directory=True)

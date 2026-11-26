@@ -10,7 +10,7 @@ import httpx2
 
 from vectorprobe import attempts
 from vectorprobe.adapter import TransportReceipt, fake_transport
-from vectorprobe.auth.schema import Credential
+from vectorprobe.auth.store import CredentialStore
 from vectorprobe.campaign import read_campaign
 from vectorprobe.cli import main
 from vectorprobe.journal import connect
@@ -64,8 +64,8 @@ class SpendTests(StudyCase):
     def setUp(self):
         super().setUp()
         self.clock = TestClock()
-        self.enterContext(patch("vectorprobe.providers.campaign_transport.resolve",
-                                return_value=Credential("environment", "test-only-key")))
+        self.enterContext(patch.object(CredentialStore, "read", return_value={
+            p: "test-only-key" for p in ("openai", "anthropic", "gemini")}))
         self.enterContext(patch("vectorprobe.providers.campaign_transport.dispatch_once", side_effect=AssertionError))
         self.plan = compile_plan(self.study(CONFIG))
         req = self.plan.cells[0].request
@@ -121,7 +121,7 @@ class SpendTests(StudyCase):
         before = image(self.directory)
         self.write(CONFIG + budget(self.bound))
         out = io.StringIO()
-        with redirect_stdout(out), patch("vectorprobe.auth.commands.resolve", side_effect=AssertionError):
+        with redirect_stdout(out), patch.object(CredentialStore, "read", side_effect=AssertionError):
             self.assertEqual(main(["estimate", str(self.path)], transport=calls), 0)
         self.assertIn("New work: 0 calls", out.getvalue())
         self.assertIn("Cap change USD 0.0001 -> ", out.getvalue())
@@ -356,7 +356,7 @@ class SpendTests(StudyCase):
             legacy = compile_plan(replace(study, targets=(target,), search=(False,)))
             publish(legacy, Mock(side_effect=AssertionError), silent)
         out = io.StringIO()
-        with redirect_stdout(out), patch("vectorprobe.auth.commands.resolve", side_effect=AssertionError):
+        with redirect_stdout(out), patch.object(CredentialStore, "read", side_effect=AssertionError):
             self.assertEqual(main(["estimate", str(self.path)]), 0)
         self.assertIn("New work: 5 calls", out.getvalue())
         self.assertIn("Later resume: 1 call", out.getvalue())

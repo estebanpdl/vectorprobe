@@ -1,18 +1,20 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from unittest.mock import Mock, patch
 
 import httpx2
 
 from vectorprobe.adapter import fake_transport
 from vectorprobe.auth.schema import Credential
+from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.journal import connect
 from vectorprobe.providers.sdk import collect
 from vectorprobe.runner import publish
 from vectorprobe.planner import compile_plan
-from .support import StudyCase
+from .support import PROVIDER_KEY_VARIABLES, StudyCase, forbid_provider_key_reads
 from .test_campaign import Interrupted, interrupt, records, silent
 from .test_providers import BODIES
 from .test_search_campaign import PAIRED
@@ -25,9 +27,9 @@ class LiveCampaignTests(StudyCase):
     def setUp(self):
         super().setUp()
         self.output = io.StringIO()
-        self.key = Credential("environment", "fixture-only-secret")
-        self.resolver = self.enterContext(patch("vectorprobe.providers.campaign_transport.resolve",
-                                               return_value=self.key))
+        self.key = Credential("store", "fixture-only-secret")
+        self.resolver = self.enterContext(patch.object(CredentialStore, "read", return_value={
+            p: self.key.value for p in BODIES}))
         self.worker = self.enterContext(patch("vectorprobe.providers.direct.subprocess.run",
                                               side_effect=AssertionError("unmocked adapter dispatch")))
 
@@ -49,7 +51,7 @@ class LiveCampaignTests(StudyCase):
                                         USING(attempt_id) JOIN jobs j USING(job_id) WHERE j.job_id=?""",
                                      (next(c.admission.job_id for c in plan.cells if c.request == req),)).fetchone()
                     self.assertEqual((row["state"], json.loads(row["price_snapshot"])["version"]),
-                                     ("dispatched", "2026-11-25.1"))
+                                     ("dispatched", "2026-11-26.1"))
                 self.assertEqual(raw, req["wire"])
                 sent.append(req["provider"])
                 return httpx2.Response(200, json=BODIES[req["provider"]], headers={"x-request-id": "exchange-1"})
@@ -90,7 +92,7 @@ class LiveCampaignTests(StudyCase):
         self.assertEqual(self.cli("run", dispatch), 1)
         self.assertCountEqual(calls, [("openai", False), ("anthropic", False), ("anthropic", True), ("gemini", False)])
         self.assertEqual(self.output.getvalue().count("Cap stop"), 2)
-        self.assertEqual(self.resolver.call_count, 4)
+        self.resolver.assert_called_once()
         self.write(cfg.replace('"4"', '"unlimited"'))
         self.assertEqual(self.cli("run", dispatch), 1)
         self.assertEqual(len(calls), 4)
@@ -129,3 +131,63 @@ class LiveCampaignTests(StudyCase):
         self.assertEqual((report["receipt"], report["dispatched"], report["cost_usd"]), ("unsent", False, "0"))
         self.assertIn("saved wire", report["raw_issue"])
         sent.assert_not_called()
+
+
+class StorePreflightTests(StudyCase):
+    def test_direct_run_and_resume_require_all_selected_keys_before_dispatch(self):
+        plan = compile_plan(self.study(LIVE))
+        directory = plan.study.output / plan.run_id
+        ambient = dict.fromkeys(PROVIDER_KEY_VARIABLES, "ignored")
+        self.enterContext(patch.dict(os.environ, ambient | {"VECTORPROBE_HOME": str(self.root / "private-store")}))
+        child = self.enterContext(patch("vectorprobe.providers.direct.subprocess.run", side_effect=AssertionError))
+        store = CredentialStore()
+        never = Mock(side_effect=AssertionError)
+
+        def refused(command, provider):
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err), forbid_provider_key_reads():
+                self.assertEqual(main([command, str(self.path)], dispatch=never), 2)
+            self.assertIn(f"vectorprobe auth set {provider}", err.getvalue())
+            with connect(directory, readonly=True) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 0)
+                self.assertEqual(db.execute("SELECT count(*) FROM exposures").fetchone()[0], 0)
+
+        refused("run", "openai")
+        for provider in ("openai", "anthropic"):
+            store.update(provider, "stored-" + provider)
+        refused("run", "gemini")
+        store.update("gemini", "stored-gemini")
+        with self.assertRaises(Interrupted):
+            publish(plan, fake_transport, silent, fault=interrupt("after_admission"), dispatch=never)
+        store.update("gemini", None)
+        refused("resume", "gemini")
+        never.assert_not_called()
+        store.update("gemini", "stored-gemini")
+
+        sent = []
+        def dispatch(req, credential, *, timeout):
+            provider = req["provider"]
+            self.assertEqual((credential.source, credential.value), ("store", "stored-" + provider))
+            sent.append(provider)
+            return {"receipt": "received", "http_status": 200, "raw_response": BODIES[provider],
+                    "transport_mode": "fake"}
+
+        with redirect_stdout(io.StringIO()), forbid_provider_key_reads():
+            self.assertEqual(main(["resume", str(self.path)], dispatch=dispatch), 0)
+        self.assertCountEqual(sent, ["openai", "anthropic", "gemini"] * 2)
+        child.assert_not_called()
+
+    def test_standalone_campaign_transport_uses_its_store_before_constructing_a_client(self):
+        from vectorprobe.providers.campaign_transport import direct_transport
+        req = compile_plan(self.study(LIVE)).cells[0].request
+        store = CredentialStore()
+        ambient = dict.fromkeys(PROVIDER_KEY_VARIABLES, "unused-ambient-key")
+        with (patch.dict(os.environ, ambient | {"VECTORPROBE_HOME": str(self.root / "store")}),
+              forbid_provider_key_reads()):
+            send = Mock(return_value={"receipt": "received", "http_status": 200})
+            with self.assertRaisesRegex(ValueError, "vectorprobe auth set openai"):
+                direct_transport(req, 10, send)
+            send.assert_not_called()
+            store.update("openai", "store-fixture")
+            direct_transport(req, 10, send)(req["wire"])
+            self.assertEqual(send.call_args.args[1], Credential("store", "store-fixture"))

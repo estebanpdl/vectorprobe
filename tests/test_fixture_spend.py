@@ -16,7 +16,7 @@ from .test_campaign import Interrupted, image, records, silent
 class FixtureSpendTests(StudyCase):
     def setUp(self):
         super().setUp()
-        self.resolve = self.enterContext(patch("vectorprobe.providers.campaign_transport.resolve",
+        self.resolve = self.enterContext(patch("vectorprobe.auth.store.CredentialStore.read",
                                                side_effect=AssertionError("offline credential lookup")))
 
     def cli(self, verb, transport, *args):
@@ -98,7 +98,7 @@ class FixtureSpendTests(StudyCase):
                 before = image(directory)
                 send = Mock(side_effect=fake_transport)
                 output = self.cli("estimate", send)
-                self.assertIn("settled USD 0 | outstanding bounded USD 0 | outstanding unbounded 0", output)
+                self.assertIn("settled USD 0 | known subtotal USD 0 | outstanding bounded USD 0 | outstanding unbounded 0", output)
                 self.assertEqual(image(directory), before)
                 with connect(directory, readonly=True) as db:
                     self.assertEqual(balance(db), Balance())

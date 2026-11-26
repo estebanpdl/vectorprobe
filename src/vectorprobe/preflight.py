@@ -10,11 +10,15 @@ def _display(amount):
     return "unbounded" if amount is None else usd(amount)
 
 
+def format_balance(balance):
+    return (f"settled USD {usd(balance.settled)} | known subtotal USD {usd(balance.known_subtotal)}"
+            f" | outstanding bounded USD {usd(balance.reserved)} | outstanding unbounded {balance.unknown}")
+
+
 def show_budget(budget, balance):
     cap = budget.get("max_usd")
     print(f"Catalog {budget['catalog']['version']} | cap USD {cap if cap is not None else 'unlimited'}"
-          f" | settled USD {usd(balance.settled)} | outstanding bounded USD {usd(balance.reserved)}"
-          f" | outstanding unbounded {balance.unknown}")
+          f" | {format_balance(balance)}")
 
 
 def show_fixture_spend(mode):
@@ -42,7 +46,8 @@ def show_costs(items, *, label):
     total = Decimal(0)
     bounded = Decimal(0)
     incomplete = unbounded = 0
-    print("Input estimate: UTF-8 bytes / 4 rounded up + 16 framing tokens; Haiku search adds 496."
+    print("Input estimate: UTF-8 bytes / 4 rounded up + 16 framing tokens, with search-tool overhead"
+          " from the model's pricing snapshot and 496 automatic-tool tokens for Haiku search."
           " Output estimate: up to 64 tokens. Each search-on estimate assumes one search."
           " Direct reservations use published model limits. Retrieved text and actual output can change costs.")
     for (reason, provider, model, search), quotes in groups.items():

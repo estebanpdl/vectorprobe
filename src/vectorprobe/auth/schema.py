@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 
 from ..settings import ENDPOINTS
 
-ENVIRONMENT = {provider: f"{provider.upper()}_API_KEY" for provider in ENDPOINTS}
 MAX_BYTES = 64 * 1024
 
 
@@ -26,6 +25,12 @@ def validate_value(value):
     return value
 
 
+def require_key(provider, value):
+    if not value:
+        raise AuthError(f"Missing store key for {provider}. Run `vectorprobe auth set {provider}`.")
+    return validate_value(value)
+
+
 def unique_object(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -34,10 +39,10 @@ def unique_object(pairs):
 
 
 def validate_store(data):
-    if not isinstance(data, dict) or set(data) - {"version", *ENVIRONMENT}:
+    if not isinstance(data, dict) or set(data) - {"version", *ENDPOINTS}:
         raise AuthError("Invalid credential store schema")
     if type(data.get("version")) is not int or data["version"] != 1:
         raise AuthError("Unsupported credential store version")
-    for provider in ENVIRONMENT.keys() & data.keys():
+    for provider in ENDPOINTS.keys() & data.keys():
         validate_value(data[provider])
     return data

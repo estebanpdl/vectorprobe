@@ -183,17 +183,40 @@ def _gemini(body, found):
                                      span=_span(cite, "startIndex", "endIndex"))
 
 
-def _complete_openai_output(body):
+def complete_openai_output(body):
     output = body.get("output")
-    if body.get("status") != "completed" or not isinstance(output, list) or not output:
+    if body.get("status") != "completed" or body.get("error") or not isinstance(output, list) or not output:
         return False
     for item in output:
-        if not isinstance(item, dict) or not isinstance(item.get("type"), str):
+        if not isinstance(item, dict) or not isinstance(item.get("type"), str) or not item["type"]:
             return False
         if item["type"] == "message":
             parts = item.get("content")
-            if not isinstance(parts, list) or not all(isinstance(part, dict) for part in parts):
+            if item.get("status", "completed") != "completed" or not isinstance(parts, list) or not parts:
                 return False
+            for part in parts:
+                if not isinstance(part, dict) or part.get("type") not in ("output_text", "refusal"):
+                    return False
+                field = "text" if part["type"] == "output_text" else "refusal"
+                if not isinstance(part.get(field), str):
+                    return False
+    return True
+
+
+def _complete_anthropic_message_without_tools(body):
+    usage, blocks = body.get("usage"), body.get("content")
+    if (body.get("type") != "message" or body.get("stop_reason") not in ("end_turn", "stop_sequence")
+            or not isinstance(usage, dict) or "server_tool_use" in usage
+            or not isinstance(blocks, list) or not blocks or body.get("error")):
+        return False
+    if any(type(usage.get(name)) is not int or usage[name] < 0 for name in ("input_tokens", "output_tokens")):
+        return False
+    for block in blocks:
+        if not isinstance(block, dict) or block.get("type") not in ("text", "thinking", "redacted_thinking"):
+            return False
+        field = "data" if block["type"] == "redacted_thinking" else block["type"]
+        if not isinstance(block.get(field), str) or not block[field] or block.get("citations"):
+            return False
     return True
 
 
@@ -208,7 +231,8 @@ def search_evidence(provider, body, requested):
     elif "used" in states:
         observed = "used"
     elif not states.intersection(("attempted", "attributed")):
-        if "not_used" in states or (provider == "openai" and not requested and _complete_openai_output(body)):
+        if ("not_used" in states or (provider == "openai" and complete_openai_output(body))
+                or (provider == "anthropic" and requested and _complete_anthropic_message_without_tools(body))):
             observed = "not_used"
     return {"observed": observed, "signals": found.signals, "occurrences": found.occurrences,
             "off_condition_evidence": not requested and bool(states & {"failed", "used", "attempted", "attributed"})}

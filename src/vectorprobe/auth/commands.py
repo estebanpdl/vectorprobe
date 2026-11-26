@@ -5,16 +5,22 @@ import os
 import sys
 import warnings
 
-from .schema import AuthError, Credential, ENVIRONMENT, validate_value
+from .schema import AuthError, Credential, require_key, validate_value
 from .store import CredentialStore
 
 
 def resolve(provider: str) -> Credential:
-    name = ENVIRONMENT[provider]
-    if name in os.environ:
-        return Credential("environment", validate_value(os.environ[name]))
     value = CredentialStore().read().get(provider)
     return Credential("store", value) if value is not None else Credential("missing")
+
+
+def required_credentials(providers):
+    """Read one store snapshot for all providers selected for this invocation."""
+    providers = tuple(dict.fromkeys(providers))
+    if not providers:
+        return {}
+    stored = CredentialStore().read()
+    return {provider: Credential("store", require_key(provider, stored.get(provider))) for provider in providers}
 
 
 def _terminal():

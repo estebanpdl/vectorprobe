@@ -20,6 +20,18 @@ New campaigns default to the offline fixture transport. Every attempt in an offl
 
 Set `[budget].max_usd = "2.10"` to reserve a ceiling across attempts. An unpriced or unbounded component blocks capped dispatch. The current OpenAI and Gemini search mappings have no per-request search limit. Anthropic supports `[providers.anthropic.search].max_uses`. Change the cap with a compatible `run`, then `resume` pending work. Omitting the cap retains it. Setting `max_usd = "unlimited"` removes it.
 
+## Configure direct-provider credentials
+
+Vectorprobe reads provider keys exclusively from the per-user store at `~/.vectorprobe/credentials.json`. Use the masked prompt for each provider selected for a direct run. Before the next live check, migrate any OpenAI and Gemini keys previously supplied through environment variables.
+
+```sh
+vectorprobe auth set openai
+vectorprobe auth set gemini
+vectorprobe auth status openai
+```
+
+`auth status` reports `store` or `missing`. Direct preflight checks the selected providers together before sending a request. Validation, estimates, fixture campaigns and offline receipt reconciliation work without keys.
+
 ## Supply prompts
 
 List query tables in `queries.inline`, then optionally add `[[queries.files]]` entries with unique `id` and `path` values. Paths are relative to the study file. Inline, CSV and JSONL rows require `id`, `text` and a declared `language`. Optional fields are `narrative`, `variant` and a string array of `tags`. CSV stores tags as JSON in a single field. TXT files require a file-level language. Each nonblank line becomes one prompt with an ID of the form `file-id:physical-line-number`. Append new TXT prompts at the end when reusing a run key. Inserting or deleting lines changes subsequent IDs. All inputs use UTF-8 and accept an initial BOM.
@@ -33,6 +45,10 @@ An ad-hoc query replaces the inputs for this invocation. Its ID uses the SHA-256
 ## Read the output
 
 Each campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. Offline attempts carry `cost_kind = "fixture"`.
+
+`run`, `resume` and `estimate` show settled spend, the known subtotal and outstanding exposure. The known subtotal includes the priced portions of open receipts. A Gemini search-on receipt can leave an unbounded charge even when it contains usage and zero visible queries.
+
+To update an existing campaign from saved receipts, run `vectorprobe reconcile CAMPAIGN_DIRECTORY` or `vectorprobe reconcile STUDY.toml`. The command recalculates search evidence and costs for finished direct search-on receipts using each attempt’s saved prices, then rebuilds the local projections. It sends zero requests and can be repeated after an interrupted projection rebuild. When rehearsing on a copy, pass the copied campaign directory. A copied TOML with an absolute output path still points to its original campaign.
 
 Reusing the study ID and run key preserves existing rows. Validation reports matching cells, previously admitted cells omitted from this invocation, and additions. A changed request, label or capability on an existing coordinate requires a new run key. Publication stages a complete local file. An interrupted writer may leave `results.jsonl.tmp`. Preserve the published results and remove the temporary file only after confirming the writer has stopped.
 

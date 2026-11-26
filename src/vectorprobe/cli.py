@@ -8,13 +8,15 @@ from pathlib import Path
 
 from .adapter import Transport, fake_transport
 from .auth.commands import manage
-from .auth.schema import AuthError, ENVIRONMENT
+from .auth.schema import AuthError
 from .campaign import Preview, preview
 from .planner import Plan, compile_plan
-from .preflight import proposal_costs, resume_costs, show_fixture_spend
+from .preflight import format_balance, proposal_costs, resume_costs, show_fixture_spend
+from .reconcile import reconcile
 from .results import results_path
 from .runner import publish, resume
 from .schema import StudyError
+from .settings import ENDPOINTS
 from .study import load_study
 
 
@@ -40,9 +42,11 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     recovery.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     recovery.add_argument("--resend-unknown", action="store_true",
                           help="Allow one linked replacement for each eligible uncertain attempt")
+    receipts = commands.add_parser("reconcile", help="Recalculate saved search receipts offline", allow_abbrev=False)
+    receipts.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     keys = commands.add_parser("auth", help="Manage local provider keys", allow_abbrev=False)
     keys.add_argument("action", choices=("set", "status", "remove"))
-    keys.add_argument("provider", choices=sorted(ENVIRONMENT))
+    keys.add_argument("provider", choices=sorted(ENDPOINTS))
     return parser
 
 
@@ -97,11 +101,15 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
     def cap_stop(job_id, reason):
         print(f"Cap stop | job {job_id} | {reason}", flush=True)
     def report_balance(mode, current):
-        print(f"{mode} campaign | settled USD {current.settled:f} | outstanding bounded USD {current.reserved:f}"
-              f" | outstanding unbounded {current.unknown}")
+        print(f"{mode} campaign | {format_balance(current)}")
     try:
         if args.command == "auth":
             manage(args.action, args.provider)
+            return 0
+        if args.command == "reconcile":
+            directory, changed, current = reconcile(args.campaign)
+            print(f"Reconciled {changed} changed attempt(s) from saved receipts | {format_balance(current)}")
+            print(directory / "results.jsonl")
             return 0
         if args.command == "resume":
             path, counts = resume(args.campaign, transport, _resume_preflight, resend=args.resend_unknown,

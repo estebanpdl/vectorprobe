@@ -4,6 +4,7 @@ from importlib.metadata import version
 
 import httpx2
 
+from ..auth.schema import require_key
 from ..settings import ENDPOINTS
 from .evidence import is_error_response, received_error, response_metadata, successful
 from .redaction import sanitize
@@ -38,6 +39,7 @@ def _send(provider, arguments, key, http, timeout):
 
 def collect(request, key, timeout, transport=None):
     provider = request["provider"]
+    key = require_key(provider, key)
     endpoint, arguments = prepare(request)
     boundary = transport if transport is not None else httpx2.HTTPTransport(retries=0, trust_env=False)
     fixture = isinstance(boundary, httpx2.MockTransport)

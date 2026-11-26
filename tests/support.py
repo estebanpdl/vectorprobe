@@ -1,10 +1,35 @@
+from contextlib import contextmanager
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from vectorprobe.study import load_study
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "study.toml"
+PROVIDER_KEY_VARIABLES = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+                          "XAI_API_KEY", "MISTRAL_API_KEY", "OPENROUTER_API_KEY")
+
+
+@contextmanager
+def forbid_provider_key_reads():
+    env_type = type(os.environ)
+    original = env_type.__getitem__
+    reads = []
+
+    def guarded(env, name):
+        if name.upper() in PROVIDER_KEY_VARIABLES:
+            reads.append(name)
+            raise AssertionError(f"Attempted to read {name}")
+        return original(env, name)
+
+    with patch.object(env_type, "__getitem__", guarded):
+        yield
+    if reads:
+        raise AssertionError(f"Provider environment lookups: {reads}")
+
+
 BASE = """schema_version = 1
 [study]
 id = "canopy"
