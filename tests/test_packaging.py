@@ -41,6 +41,7 @@ class PackagingTests(TestCase):
                 console = archive.read(name.replace("METADATA", "entry_points.txt")).decode()
                 self.assertIn("vectorprobe = vectorprobe.cli:main", console)
                 self.assertIn("vectorprobe/providers/worker.py", archive.namelist())
+                self.assertEqual(archive.read("vectorprobe/prices.json"), (ROOT / "src/vectorprobe/prices.json").read_bytes())
 
     @skipUnless(sys.platform == "win32" and sys.version_info[:2] == (3, 14) and platform.machine() == "AMD64",
                 "lock qualifies Windows x64 on CPython 3.14")

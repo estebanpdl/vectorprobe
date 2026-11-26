@@ -12,7 +12,9 @@ from .auth import protection
 from .schema import StudyError
 
 
-FORMAT = 1
+FORMAT = 3
+FINISHED_SDK_FIXTURE = """EXISTS (SELECT 1 FROM attempts a WHERE a.attempt_id=exposures.attempt_id
+                          AND a.state='finished' AND json_extract(a.observation,'$.sdk_receipt.transport_mode')='fake')"""
 PROJECTIONS = ("results.jsonl", "study.snapshot.json", "attempts.jsonl")
 SCHEMA = """
 CREATE TABLE revisions (
@@ -35,7 +37,8 @@ CREATE TABLE attempts (
 );
 CREATE TABLE exposures (
     job_id TEXT NOT NULL REFERENCES jobs(job_id), attempt_id TEXT UNIQUE REFERENCES attempts,
-    state TEXT NOT NULL, cost_usd TEXT, evidence TEXT
+    state TEXT NOT NULL, cost_usd TEXT, evidence TEXT, reservation_usd TEXT, price_snapshot TEXT,
+    pricing_revision INTEGER REFERENCES revisions, accounting TEXT
 );
 CREATE INDEX job_exposures ON exposures(job_id);
 CREATE TABLE cooldowns (provider TEXT PRIMARY KEY, until_time REAL NOT NULL);
@@ -100,6 +103,27 @@ def enable_wal(db):
         raise StudyError("Campaign journal requires SQLite write-ahead logging")
 
 
+def upgrade(db, mode):
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version == FORMAT:
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if version == 1:
+            for column in ("reservation_usd TEXT", "price_snapshot TEXT",
+                           "pricing_revision INTEGER REFERENCES revisions", "accounting TEXT"):
+                db.execute(f"ALTER TABLE exposures ADD COLUMN {column}")
+        # Direct attempts reserve before their transport is known. A captured SDK
+        # fixture releases that hold while retaining the amount originally admitted.
+        correction = """UPDATE exposures SET state='uncharged', cost_usd='0',
+                        accounting=json_object('kind','fixture','token_counts',json_extract(accounting,'$.token_counts'))"""
+        if mode == "fake":
+            db.execute(correction + ", reservation_usd='0'")
+        else:
+            db.execute(correction + f" WHERE {FINISHED_SDK_FIXTURE}")
+        db.execute(f"PRAGMA user_version={FORMAT}")
+
+
 @contextmanager
 def connect(directory: Path, *, readonly=False, create=False):
     path = (directory / "journal.sqlite").absolute()
@@ -118,7 +142,7 @@ def connect(directory: Path, *, readonly=False, create=False):
                 raise StudyError("Existing projections have no usable journal. Use a new output directory or run key.")
             enable_wal(db)
             db.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA}\nPRAGMA user_version={FORMAT};\nCOMMIT;")
-        elif version != FORMAT:
+        elif version not in (1, 2, FORMAT):
             raise StudyError("Unsupported campaign journal format")
         yield db
     finally:

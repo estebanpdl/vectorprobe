@@ -136,7 +136,7 @@ max_in_flight=1
         self.assertEqual(publish(plan, call, silent, clock=self.clock), {"answered": 8})
         self.assertEqual((max(observed), dict(peaks)), (2, {"openai": 1, "gemini": 1}))
 
-    def test_two_resend_classes_link_once_per_invocation_and_retain_every_exposure(self):
+    def test_two_fixture_resend_classes_link_once_per_invocation_without_exposure(self):
         extra = ROW.replace("q1", "q3").replace("Where do leaves emerge?", "Authentication?")
         plan = compile_plan(self.study(BASE + ROW + SECOND + extra + "[operations]\nmax_attempts=1\n"))
         directory = plan.study.output / plan.run_id
@@ -155,13 +155,13 @@ max_in_flight=1
         expected = {"resend_outcome_unknown": 1, "resend_received_error": 1}
         resume(self.path, transport, preflight, clock=self.clock)
         self.assertEqual(transport.call_count, 3)
-        self.assertEqual(summaries[-1], (expected, False, 3))
+        self.assertEqual(summaries[-1], (expected, False, 0))
         resume(directory, transport, preflight, resend=True, clock=self.clock)
         self.assertEqual(transport.call_count, 5)
-        self.assertEqual(summaries[-1], (expected, True, 3))
+        self.assertEqual(summaries[-1], (expected, True, 0))
         resume(directory, transport, preflight, clock=self.clock)
         self.assertEqual(transport.call_count, 5)
-        answers = Mock(side_effect=fake_transport)
+        answers = Mock(side_effect=lambda wire: fake_transport(wire) | {"usage": {"input_tokens": 20, "output_tokens": 3}})
         counts = resume(self.path, answers, preflight, resend=True, clock=self.clock)[1]
         self.assertEqual((counts, answers.call_count), ({"answered": 2, "received_error": 1}, 2))
         resume(directory, answers, preflight, resend=True, clock=self.clock)
@@ -175,8 +175,9 @@ max_in_flight=1
             self.assertEqual([a["ordinal"] for a in (prior, second, final)], [1, 2, 3])
             self.assertEqual(prior["raw_request"], final["raw_request"])
             self.assertEqual(row["attempt_id"], final["attempt_id"])
-            self.assertEqual([e["attempt_id"] for e in row["outstanding_exposure"]], [prior["attempt_id"], second["attempt_id"]])
-            self.assertEqual([a["exposure"] for a in (prior, second)], ["unresolved"] * 2)
+            self.assertEqual(row["outstanding_exposure"], [])
+            self.assertEqual([(a["exposure"], a["cost_kind"]) for a in (prior, second, final)],
+                             [("uncharged", "fixture")] * 3)
             self.assertEqual(row["normal_attempts_remaining"], 0)
         self.assertEqual((rows[2]["attempt_count"], rows[2]["error_class"]), (1, "terminal"))
 

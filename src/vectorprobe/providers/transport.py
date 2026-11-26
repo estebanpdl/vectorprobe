@@ -9,9 +9,10 @@ import httpx2
 
 
 class Exchange(httpx2.BaseTransport):
-    def __init__(self, endpoint, transport):
+    def __init__(self, endpoint, transport, expected_wire=None):
         self.endpoint = endpoint
         self.transport = transport
+        self.expected_wire = expected_wire
         self.dispatched = False
         self.request = None
         self.status = None
@@ -29,6 +30,9 @@ class Exchange(httpx2.BaseTransport):
         if self.request is not None or request.method != "POST" or str(request.url) != self.endpoint:
             raise ValueError("Unexpected SDK operation")
         self.request = json.loads(request.read())
+        if self.expected_wire is not None and self.request != self.expected_wire:
+            self.raw_issue = "SDK serialization differs from the saved wire"
+            raise ValueError(self.raw_issue)
         started = monotonic()
         self.started_at = datetime.now(timezone.utc).isoformat()
         self.dispatched = True

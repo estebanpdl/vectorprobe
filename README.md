@@ -1,6 +1,6 @@
 # Vectorprobe
 
-Vectorprobe expands multilingual studies into individual model requests. Its offline transport produces synthetic Responses, Messages and Gemini Developer API receipts for fixture-qualified model and endpoint combinations. Validation reports each unsupported or unverified combination and its reason. Each result identifies its transport.
+Vectorprobe expands multilingual studies into individual model requests. It can send direct requests to the OpenAI Responses, Anthropic Messages and Gemini Developer APIs or generate local fixtures. Validation reports capability coverage. Each campaign saves its transport, pricing policy, attempts and receipts.
 
 ## Run the example
 
@@ -9,11 +9,16 @@ Use Python 3.11 or later and run these commands from the repository root.
 ```sh
 python -m pip install -e .
 vectorprobe validate examples/study.toml
+vectorprobe estimate examples/study.toml
 vectorprobe validate examples/study.toml --runs 3
 vectorprobe run examples/study.toml
 ```
 
 The paired example has 16 cells across two prompts, two models, two search conditions and two repetitions. Three repetitions produce 24 cells. Omit `run.web_search` for search-off only. Set `web_search = [false, true]` for both conditions. Search-on makes the tool available for automatic selection. The result records observed tool use separately.
+
+New campaigns default to the offline fixture transport. Every attempt in an offline campaign reserves and costs USD 0, including after an interruption. To send provider requests, choose a fresh campaign key or output location and set `transport = "direct"` in `[run]`. Both `run` and `resume` use the saved transport. `estimate` runs locally without credentials and previews newly enrolled work at dated USD list prices. The preflight names configured zero rates for each model.
+
+Set `[budget].max_usd = "2.10"` to reserve a ceiling across attempts. An unpriced or unbounded component blocks capped dispatch. The current OpenAI and Gemini search mappings have no per-request search limit. Anthropic supports `[providers.anthropic.search].max_uses`. Change the cap with a compatible `run`, then `resume` pending work. Omitting the cap retains it. Setting `max_usd = "unlimited"` removes it.
 
 ## Supply prompts
 
@@ -27,8 +32,8 @@ An ad-hoc query replaces the inputs for this invocation. Its ID uses the SHA-256
 
 ## Read the output
 
-Each campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. The default fixtures carry no measured usage, model revision or price.
+Each campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. Offline attempts carry `cost_kind = "fixture"`.
 
 Reusing the study ID and run key preserves existing rows. Validation reports matching cells, previously admitted cells omitted from this invocation, and additions. A changed request, label or capability on an existing coordinate requires a new run key. Publication stages a complete local file. An interrupted writer may leave `results.jsonl.tmp`. Preserve the published results and remove the temporary file only after confirming the writer has stopped.
 
-Exit code 0 means validation succeeded or all cells have a recorded terminal outcome, including planned unverified cells. Exit code 1 means the result includes an error, unknown outcome, incomplete response or truncation. Exit code 2 indicates invalid arguments, an invalid study, a campaign conflict or a local file error.
+Exit code 0 means the local preview succeeded or execution finished, including planned unverified cells. Exit code 1 indicates an error, unknown outcome, incomplete response, truncation or pending work such as a cap stop. Exit code 2 indicates invalid arguments, an invalid study, a campaign conflict or a local configuration or storage error.

@@ -41,7 +41,7 @@ def collect(request, key, timeout, transport=None):
     endpoint, arguments = prepare(request)
     boundary = transport if transport is not None else httpx2.HTTPTransport(retries=0, trust_env=False)
     fixture = isinstance(boundary, httpx2.MockTransport)
-    wire = Exchange(endpoint, boundary)
+    wire = Exchange(endpoint, boundary, request.get("wire"))
     with httpx2.Client(transport=wire, trust_env=False, follow_redirects=False, timeout=timeout) as http:
         try:
             _send(provider, arguments, key, http, timeout)
@@ -70,7 +70,7 @@ def collect(request, key, timeout, transport=None):
         else:
             receipt.update(status="unsent", receipt="unsent", error_class="transient" if wire.unsent_reason else "local",
                            safe_to_retry=bool(wire.unsent_reason),
-                           raw_issue=wire.unsent_reason or "request did not reach the HTTP transport",
+                           raw_issue=wire.unsent_reason or wire.raw_issue or "request did not reach the HTTP transport",
                            billing_evidence={"kind": "proven_unsent", "source": "transport boundary"}, cost_usd="0")
     elif is_error_response(wire.status, body):
         receipt.update(received_error(provider, wire.status, body, search_requested=request["web_search"]),

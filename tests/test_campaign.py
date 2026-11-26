@@ -133,7 +133,8 @@ class CampaignTests(StudyCase):
                 self.assertEqual(record["status"], expected)
                 if expected == "outcome_unknown":
                     self.assertIsNone(record["received_at"])
-                    self.assertEqual(record["exposure"], "unresolved")
+                    self.assertEqual((record["exposure"], record["cost_kind"], record["cost_usd"]),
+                                     ("uncharged", "fixture", "0"))
                 projection = {p: (directory / p).read_bytes() for p in ("study.snapshot.json","attempts.jsonl","results.jsonl")}
                 (directory / "study.snapshot.json").unlink()
                 (directory / "results.jsonl").write_bytes(b"interrupted")

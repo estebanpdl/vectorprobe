@@ -51,6 +51,8 @@ class JournalContentionTests(StudyCase):
         self.assertEqual((attempt["ordinal"], attempt["state"], attempt["status"]), (1, "finished", "answered"))
         self.assertEqual(attempt["raw_response"], fake_transport(attempt["raw_request"]))
         self.assertEqual((result["attempt_id"], result["outstanding_exposure"]), (attempt["attempt_id"], []))
+        self.assertEqual((attempt["exposure"], attempt["reservation_usd"], attempt["cost_kind"]),
+                         ("uncharged", "0", "fixture"))
         self.assertEqual((result["status"], result["answer"]), ("answered", "Offline fixture response."))
 
     def test_open_read_snapshot_spans_transport_and_receipt_commit(self):

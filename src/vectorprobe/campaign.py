@@ -8,8 +8,10 @@ from . import planner
 from .adapter import wire_request
 from .journal import check_directory, connect, encode
 from .planner import Admission, Cell, Comparison, Coordinate, Plan, campaign_id, compare_cells, job_identity, research_digest
+from .pricing import load_catalog
 from .providers.capabilities import LEGACY_OPENAI
 from .schema import StudyError, text
+from .spend import Balance, balance, proposed_budget
 from .study import read_toml
 
 
@@ -83,6 +85,8 @@ def read_campaign(db, expected_run: str | None = None) -> Campaign:
         manifest = json.loads(latest["manifest"])
         if planner.digest("manifest", manifest) != latest["manifest_digest"]:
             raise StudyError("Saved manifest fingerprint mismatch")
+        if manifest.get("transport_mode") not in ("fake", "direct"):
+            raise StudyError("Unknown saved transport mode")
         run_id = campaign_id(manifest["study_id"], manifest["key"])
         if run_id != manifest["run_id"] or (expected_run is not None and run_id != expected_run):
             raise StudyError("Campaign identity does not match its locator")
@@ -110,12 +114,31 @@ def read_campaign(db, expected_run: str | None = None) -> Campaign:
         raise StudyError(f"Invalid saved campaign plan: {exc}") from exc
 
 
+def pin_legacy_prices(db, campaign):
+    """Freeze the first usable catalog without changing a historical manifest."""
+    policy = campaign.manifest["policy"]
+    budget = policy.get("budget", {})
+    if "catalog" in budget:
+        return campaign
+    budget = budget | {"catalog": load_catalog(budget.get("price_catalog"))}
+    manifest = campaign.manifest | {"policy": policy | {"budget": budget}}
+    revision = campaign.revision + 1
+    with db:
+        db.execute("""INSERT INTO revisions SELECT ?, spec_digest, ?, ? FROM revisions WHERE revision=?""",
+                   (revision, planner.digest("manifest", manifest), encode(manifest), campaign.revision))
+    return Campaign(campaign.jobs, revision, manifest)
+
+
 @dataclass
 class Preview:
     comparison: Comparison
     additions: list[Cell]
     upgrades: list[Cell]
     cells: list[Cell]
+    transport: str
+    previous_cap: str | None
+    budget: dict
+    balance: Balance
 
 
 def _upgrade_allowed(db, job: Job, proposed: Cell) -> bool:
@@ -161,6 +184,9 @@ def _legacy_openai_cell(cell, existing):
 
 
 def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
+    mode = campaign.manifest.get("transport_mode", plan.study.transport or "fake")
+    if mode not in ("fake", "direct") or (plan.study.transport is not None and plan.study.transport != mode):
+        raise StudyError("A change of transport requires a new run key or output directory")
     known = {job.cell.admission.coordinate: job for job in campaign.jobs.values()}
     active = {coordinate: job.cell for coordinate, job in known.items()}
     upgrades = []
@@ -181,7 +207,9 @@ def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
     comparison = compare_cells((c.admission for c in active.values()), (c.admission for c in candidates))
     comparison = replace(comparison, matched=comparison.matched - len(upgrades))
     additions = [c for c in candidates if c.admission.coordinate not in known]
-    return Preview(comparison, additions, upgrades, [*active.values(), *additions])
+    previous = campaign.manifest.get("policy", {}).get("budget", {})
+    return Preview(comparison, additions, upgrades, [*active.values(), *additions], mode,
+                   previous.get("max_usd"), proposed_budget(plan, previous), balance(db))
 
 
 def preview(plan: Plan) -> Preview:
@@ -199,14 +227,9 @@ def _manifest(plan, campaign, view):
     for target in plan.study.targets:
         providers[target.provider] = {"max_in_flight": target.max_in_flight,
                                       "requests_per_minute": target.requests_per_minute}
-    budget = dict(previous.get("budget", {}))
-    if plan.study.budget.max_usd is not None:
-        budget["max_usd"] = None if plan.study.budget.max_usd == "unlimited" else plan.study.budget.max_usd
-    if plan.study.budget.price_catalog is not None:
-        budget["price_catalog"] = str(plan.study.budget.price_catalog)
-    return {"schema_version": 1, "transport_mode": "fake", "study_id": plan.study.id, "key": plan.study.key,
+    return {"schema_version": 1, "transport_mode": view.transport, "study_id": plan.study.id, "key": plan.study.key,
             "run_id": plan.run_id, "repetitions": plan.study.repetitions,
-            "policy": {"operations": asdict(plan.study.operations), "providers": providers, "budget": budget},
+            "policy": {"operations": asdict(plan.study.operations), "providers": providers, "budget": view.budget},
             "input_hashes": plan.study.input_hashes, "cells": [asdict(c) for c in view.cells]}
 
 

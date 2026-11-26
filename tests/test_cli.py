@@ -145,7 +145,7 @@ class CliTests(StudyCase):
         self.assertNotIn("instructions", row["raw_request"])
         self.assertEqual((row["search"]["sent"], row["search"]["observed"]), (True, "unknown"))
         self.assertIsNone(row["usage"])
-        self.assertIsNone(row["cost_usd"])
+        self.assertEqual((row["cost_usd"], row["cost_kind"]), ("0", "fixture"))
 
     def test_received_error_through_entry_point(self):
         body = {"status": "failed", "error": {"code": "invalid_request", "message": "fixture failure"}, "extra": 17}
@@ -316,7 +316,8 @@ class CliTests(StudyCase):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
                 self.entry(["validate", *args])
             self.assertEqual(caught.exception.code, 2)
-        for cmd in ("estimate", "export", "auth"):
+        self.assertEqual(self.cli("estimate")[0], 0)
+        for cmd in ("export", "auth"):
             with self.subTest(cmd=cmd), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 self.entry([cmd, str(self.path)])
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

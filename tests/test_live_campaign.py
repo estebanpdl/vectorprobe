@@ -1,0 +1,131 @@
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+from unittest.mock import Mock, patch
+
+import httpx2
+
+from vectorprobe.adapter import fake_transport
+from vectorprobe.auth.schema import Credential
+from vectorprobe.cli import main
+from vectorprobe.journal import connect
+from vectorprobe.providers.sdk import collect
+from vectorprobe.runner import publish
+from vectorprobe.planner import compile_plan
+from .support import StudyCase
+from .test_campaign import Interrupted, interrupt, records, silent
+from .test_providers import BODIES
+from .test_search_campaign import PAIRED
+
+
+LIVE = PAIRED.replace("[run]", '[run]\ntransport="direct"') + "[operations]\nmax_attempts=1\n"
+
+
+class LiveCampaignTests(StudyCase):
+    def setUp(self):
+        super().setUp()
+        self.output = io.StringIO()
+        self.key = Credential("environment", "fixture-only-secret")
+        self.resolver = self.enterContext(patch("vectorprobe.providers.campaign_transport.resolve",
+                                               return_value=self.key))
+        self.worker = self.enterContext(patch("vectorprobe.providers.direct.subprocess.run",
+                                              side_effect=AssertionError("unmocked adapter dispatch")))
+
+    def cli(self, command, dispatch, *args):
+        with redirect_stdout(self.output), redirect_stderr(io.StringIO()):
+            return main([command, str(self.path), *args], dispatch=dispatch)
+
+    def test_six_sdk_exchanges_preflight_and_provenance_on_rebuild(self):
+        plan = compile_plan(self.study(LIVE))
+        directory = plan.study.output / plan.run_id
+        sent = []
+        def dispatch(req, credential, *, timeout):
+            self.assertIn("New work: 6 calls", self.output.getvalue())
+            self.assertIn("unbounded calls 2", self.output.getvalue())
+            def http(request):
+                raw = json.loads(request.read())
+                with connect(directory, readonly=True) as db:
+                    row = db.execute("""SELECT a.state,e.price_snapshot FROM attempts a JOIN exposures e
+                                        USING(attempt_id) JOIN jobs j USING(job_id) WHERE j.job_id=?""",
+                                     (next(c.admission.job_id for c in plan.cells if c.request == req),)).fetchone()
+                    self.assertEqual((row["state"], json.loads(row["price_snapshot"])["version"]),
+                                     ("dispatched", "2026-11-25.1"))
+                self.assertEqual(raw, req["wire"])
+                sent.append(req["provider"])
+                return httpx2.Response(200, json=BODIES[req["provider"]], headers={"x-request-id": "exchange-1"})
+            # Exercise the production HTTP transport branch with its network operation replaced.
+            class InterceptedHTTP(httpx2.BaseTransport):
+                def handle_request(self, request):
+                    return http(request)
+            return collect(req, credential.value, timeout, InterceptedHTTP())
+        self.assertEqual(self.cli("run", dispatch), 0)
+        self.assertCountEqual(sent, ["openai", "anthropic", "gemini"] * 2)
+        before = records(directory)
+        snapshot = json.loads((directory / "study.snapshot.json").read_text("utf-8"))
+        self.assertEqual(snapshot["transport_mode"], "direct")
+        for row in before:
+            self.assertEqual((row["transport_mode"], row["search"]["scope"], row["raw_format"]),
+                             ("direct", "direct", "http_json"))
+            self.assertEqual(row["raw_request"], row["effective_request"]["wire"])
+            self.assertEqual(row["request_id"], "exchange-1")
+            self.assertEqual(row["token_counts"]["total"], 13)
+            self.assertTrue(row["sdk_version"])
+        (directory / "results.jsonl").unlink()
+        self.resolver.reset_mock()
+        self.assertEqual(self.cli("resume", Mock(side_effect=AssertionError)), 0)
+        self.resolver.assert_not_called()
+        self.assertEqual(records(directory), before)
+        self.assertNotIn(self.key.value, (directory / "attempts.jsonl").read_text("utf-8"))
+
+    def test_capped_matrix_sends_four_new_cells_and_cap_removal_sends_zero_until_resume(self):
+        cfg = LIVE + '[budget]\nmax_usd="4"\n'
+        self.write(cfg)
+        calls = []
+        def dispatch(req, credential, *, timeout):
+            calls.append((req["provider"], req["web_search"]))
+            body = BODIES[req["provider"]]
+            if req["provider"] == "anthropic":
+                body = body | {"usage": body["usage"] | {"server_tool_use": {"web_search_requests": 0}}}
+            return collect(req, credential.value, timeout, httpx2.MockTransport(lambda _: httpx2.Response(200, json=body)))
+        self.assertEqual(self.cli("run", dispatch), 1)
+        self.assertCountEqual(calls, [("openai", False), ("anthropic", False), ("anthropic", True), ("gemini", False)])
+        self.assertEqual(self.output.getvalue().count("Cap stop"), 2)
+        self.assertEqual(self.resolver.call_count, 4)
+        self.write(cfg.replace('"4"', '"unlimited"'))
+        self.assertEqual(self.cli("run", dispatch), 1)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(self.cli("resume", dispatch), 0)
+        self.assertCountEqual(calls[4:], [("gemini", True), ("openai", True)])
+        directory = next(self.root.rglob("results.jsonl")).parent
+        for row in records(directory):
+            self.assertEqual((row["transport_mode"], row["search"]["scope"]), ("fake", "offline"))
+            self.assertEqual((row["cost_kind"], row["cost_usd"], row["outstanding_exposure"]), ("fixture", "0", []))
+        self.assertEqual(self.cli("resume", Mock(side_effect=AssertionError)), 0)
+        self.assertEqual(len(calls), 6)
+
+    def test_saved_fixture_cannot_be_promoted_and_never_resolves_credentials(self):
+        fixture = compile_plan(self.study(PAIRED))
+        with self.assertRaises(Interrupted):
+            publish(fixture, fake_transport, silent, fault=interrupt("after_prepared"))
+        directory = fixture.study.output / fixture.run_id
+        self.write(LIVE)
+        never = Mock(side_effect=AssertionError)
+        self.assertEqual(self.cli("run", never), 2)
+        self.assertEqual(self.cli("resume", never), 0)
+        self.resolver.assert_not_called()
+        never.assert_not_called()
+        rows = records(directory)
+        (directory / "attempts.jsonl").unlink()
+        self.assertEqual(self.cli("resume", never), 0)
+        self.assertEqual(rows, records(directory))
+        for row in rows + records(directory, "attempts.jsonl"):
+            self.assertEqual((row["transport_mode"], row["search"]["scope"]), ("fake", "offline"))
+
+    def test_mismatch_at_sdk_boundary_is_proven_unsent(self):
+        req = compile_plan(self.study(LIVE)).cells[0].request
+        raw = req | {"wire": req["wire"] | {"input": "different"}}
+        sent = Mock(side_effect=AssertionError)
+        report = collect(raw, self.key.value, 10, httpx2.MockTransport(sent))
+        self.assertEqual((report["receipt"], report["dispatched"], report["cost_usd"]), ("unsent", False, "0"))
+        self.assertIn("saved wire", report["raw_issue"])
+        sent.assert_not_called()

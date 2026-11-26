@@ -9,6 +9,7 @@ from .auth.protection import sync_directory
 from .journal import encode, timestamp
 from .providers.evidence import response_metadata
 from .providers.search_evidence import search_evidence, search_record
+from .spend import outstanding
 
 
 def results_path(plan):
@@ -32,10 +33,18 @@ def _projection(directory, name, fault):
         stage.unlink(missing_ok=True)
 
 
-def _attempt_record(row, job):
+def _attempt_record(row, job, mode):
     observation = json.loads(row["observation"]) if row["observation"] else {}
     outcome = json.loads(row["outcome"]) if row["outcome"] else {}
     request = job.cell.request
+    sdk = observation.get("sdk_receipt") or {}
+    if mode == "direct":
+        mode = sdk.get("transport_mode", mode)
+    scope = "offline" if mode == "fake" else "direct"
+    raw_request = sdk.get("raw_request") if sdk or mode == "direct" else json.loads(row["wire"])
+    accounting = json.loads(row["accounting"]) if row["accounting"] else None
+    billing = json.loads(row["evidence"]) if row["evidence"] else None
+    cost_kind = (accounting or billing or {}).get("kind", "unknown")
     evidence = outcome.pop("search_evidence", None)
     body = observation.get("body")
     if evidence is None and observation.get("delivery") == "received" and isinstance(body, dict):
@@ -45,19 +54,25 @@ def _attempt_record(row, job):
     return {
         "attempt_id": row["attempt_id"], "job_id": row["job_id"], "ordinal": row["ordinal"],
         "admission_reason": row["reason"], "resend_of_attempt_id": row["resend_of_attempt_id"],
-        "active_revision": row["active_revision"], "adapter": row["adapter"], "sdk_version": None,
-        "transport_mode": "fake", "state": row["state"], "status": outcome.get("status", row["state"]),
+        "active_revision": row["active_revision"], "adapter": sdk.get("adapter", row["adapter"]),
+        "sdk_version": sdk.get("sdk_version"), "request_id": sdk.get("request_id"),
+        "transport_mode": mode, "state": row["state"], "status": outcome.get("status", row["state"]),
         "prepared_at": timestamp(row["prepared_at"]), "dispatched_at": timestamp(row["dispatched_at"]),
         "transport_started_at": timestamp(row["transport_started_at"]), "received_at": timestamp(row["received_at"]),
         "ended_at": timestamp(row["observed_at"]),
         "wait_seconds": row["wait_seconds"], "latency_seconds": row["latency_seconds"],
-        "raw_request": json.loads(row["wire"]), "raw_response": observation.get("body"),
+        "raw_request": raw_request, "raw_response": observation.get("body"),
+        "raw_format": sdk.get("raw_format", "fixture_json" if mode == "fake" and observation.get("delivery") == "received" else None),
+        "raw_issue": sdk.get("raw_issue", observation.get("issue")), "raw_text_excerpt": sdk.get("raw_text_excerpt"),
         "receipt": observation.get("delivery"), "http_status": observation.get("http_status"),
         "retry_after": observation.get("retry_after"), "retry_at": timestamp(row["retry_at"]),
         "retry_not_before_epoch": row["retry_at"],
         "outcome": outcome, "exposure": row["exposure"], "cost_usd": row["cost_usd"],
-        "search": search_record(request, observation.get("delivery"), evidence, "offline"),
-        "billing_evidence": json.loads(row["evidence"]) if row["evidence"] else None,
+        "pricing_revision": row["pricing_revision"], "reservation_usd": row["reservation_usd"],
+        "price_snapshot": json.loads(row["price_snapshot"]) if row["price_snapshot"] else None,
+        "accounting": accounting, "cost_kind": cost_kind,
+        "search": search_record(request, observation.get("delivery"), evidence, scope),
+        "billing_evidence": billing,
     }
 
 
@@ -73,8 +88,9 @@ def _result(campaign, job, attempts, revisions, exposures):
     request = job.cell.request
     metadata = response_metadata(job.provider, body) if selected else {}
     reason = request.get("capability_reason") or ("Saved offline fixture" if supported else "No offline mapping")
+    mode = selected.get("transport_mode", campaign.manifest["transport_mode"])
     return {
-        "schema_version": 1, "transport_mode": "fake", "study_id": campaign.manifest["study_id"],
+        "schema_version": 1, "transport_mode": mode, "study_id": campaign.manifest["study_id"],
         **first.identity_fields(), "plan_revision": job.admitted_revision, "spec_digest": revisions[job.admitted_revision],
         "active_revision": job.active_revision, "active_spec_digest": revisions[job.active_revision],
         "active_request_digest": active.request_digest, "admission_capability": first.capability,
@@ -83,10 +99,12 @@ def _result(campaign, job, attempts, revisions, exposures):
         "attempt_id": selected.get("attempt_id"), "attempt_count": len(attempts),
         "normal_attempts_remaining": job.normal_limit - sum(a["resend_of_attempt_id"] is None for a in attempts),
         "outstanding_exposure": exposures, "billing_evidence": selected.get("billing_evidence"),
-        "sdk_version": None, "returned_model": metadata.get("returned_model"),
+        "sdk_version": selected.get("sdk_version"), "request_id": selected.get("request_id"),
+        "returned_model": metadata.get("returned_model"),
         "returned_model_version": metadata.get("returned_model_version"),
         "returned_upstream": None, "served_region": None, "response_id": metadata.get("response_id"),
-        "search": selected["search"] if selected else search_record(request, None, None, "offline"),
+        "search": selected["search"] if selected else search_record(request, None, None,
+                                                                    "offline" if mode == "fake" else "direct"),
         "scheduled_at": timestamp(job.scheduled_at), "started_at": selected.get("transport_started_at"),
         "ended_at": selected.get("ended_at"), "latency_seconds": selected.get("latency_seconds"),
         "provider_created_at": metadata.get("provider_created_at"), "provider_status": metadata.get("finish_reason"),
@@ -96,7 +114,10 @@ def _result(campaign, job, attempts, revisions, exposures):
         "error_code": outcome.get("error_code"), "error_message": outcome.get("error_message"),
         "error_class": outcome.get("error_class"), "retry_at": selected.get("retry_at"),
         "usage": metadata.get("usage"), "cost_usd": selected.get("cost_usd"),
-        "raw_format": "fixture_json" if selected.get("receipt") == "received" else None,
+        "token_counts": (selected.get("accounting") or {}).get("token_counts"),
+        "cost_kind": selected.get("cost_kind", "unknown"), "accounting": selected.get("accounting"),
+        "raw_format": selected.get("raw_format"), "raw_issue": selected.get("raw_issue"),
+        "raw_text_excerpt": selected.get("raw_text_excerpt"),
         "raw_request": selected.get("raw_request"), "raw_response": raw,
     }
 
@@ -110,14 +131,14 @@ def project(db, directory, campaign, fault):
         stream.write(encode(snapshot) + "\n")
     with _projection(directory, "results.jsonl", fault) as results, _projection(directory, "attempts.jsonl", fault) as ledger:
         for job in campaign.jobs.values():
-            rows = db.execute("""SELECT a.*, e.state AS exposure, e.cost_usd, e.evidence
+            rows = db.execute("""SELECT a.*, e.state AS exposure, e.cost_usd, e.evidence, e.reservation_usd,
+                                        e.price_snapshot, e.pricing_revision, e.accounting
                                  FROM attempts a JOIN exposures e USING(attempt_id)
                                  WHERE a.job_id=? ORDER BY ordinal""", (job.id,))
-            attempts = [_attempt_record(row, job) for row in rows]
+            attempts = [_attempt_record(row, job, campaign.manifest["transport_mode"]) for row in rows]
             for record in attempts:
                 ledger.write(encode(record) + "\n")
-            exposures = [dict(row) for row in db.execute("""SELECT attempt_id, state, cost_usd FROM exposures
-                         WHERE job_id=? AND state IN ('reserved','unresolved') ORDER BY rowid""", (job.id,))]
+            exposures = outstanding(db, job.id)
             result = _result(campaign, job, attempts, revisions, exposures)
             results.write(encode(result) + "\n")
             counts[result["status"]] += 1

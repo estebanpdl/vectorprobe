@@ -10,10 +10,13 @@ from .campaign import verify_cell
 from .journal import encode
 from . import planner
 from .planner import digest
+from .pricing import money
 from .providers.evidence import is_error_response, received_error, successful
 from .providers.search_evidence import search_evidence
 from .schema import StudyError
 from .settings import ENDPOINTS
+from .spend import reserve
+from .usage import account
 
 
 def _seconds(value, now):
@@ -59,8 +62,16 @@ def normalize(job, observed):
                 (req["endpoint"], req["api_version"]) != ENDPOINTS[job.provider]):
             result.update(billing_evidence=None, safe_to_retry=False)
         evidence = observed.get("billing_evidence")
-        if isinstance(evidence, dict) and evidence.get("kind") in {"documented_unbilled", "measured_unbilled"}:
+        if (isinstance(evidence, dict) and evidence.get("kind") in {"documented_unbilled", "measured_unbilled"}
+                and (not req["web_search"] or evidence.get("scope") == "entire attempt")):
             result.update(billing_evidence=evidence, safe_to_retry=result["error_class"] == "transient")
+        charge = observed.get("reported_charge")
+        if isinstance(charge, dict) and charge.get("source") and charge.get("currency"):
+            amount = money(charge.get("amount"))
+            if amount is not None:
+                kind = "measured_unbilled" if amount == 0 else "reported_charge"
+                result.update(billing_evidence={"kind": kind, "source": charge["source"], "scope": "entire attempt"},
+                              safe_to_retry=amount == 0 and result["error_class"] == "transient")
         search = search_evidence(job.provider, body, req["web_search"]) if isinstance(body, dict) else None
         return result | {"observed": search["observed"] if search else "unknown", "search_evidence": search}
     return successful(job.provider, body, req["web_search"]) | {"safe_to_retry": False}
@@ -105,18 +116,21 @@ def eligible(db, job, *, resend=False):
     return None
 
 
-def prepare(db, job, work, now):
-    if work.prepared_id is not None:
-        return work.prepared_id
-    previous = latest(db, job.id)
-    ordinal = previous["ordinal"] + 1 if previous else 1
-    attempt_id = digest("attempt", {"job_id": job.id, "ordinal": ordinal})
+def prepare(db, job, work, now, budget, revision, mode):
     with db:
+        db.execute("BEGIN IMMEDIATE")
+        if work.prepared_id is not None:
+            reserve(db, job, work, work.prepared_id, budget, revision, mode)
+            return work.prepared_id
+        previous = latest(db, job.id)
+        ordinal = previous["ordinal"] + 1 if previous else 1
+        attempt_id = digest("attempt", {"job_id": job.id, "ordinal": ordinal})
+        adapter = f"{job.provider}-direct/1" if mode == "direct" else planner.offline_mapping(job.cell.request)["adapter"]
         db.execute("""INSERT INTO attempts(attempt_id, job_id, ordinal, reason, resend_of_attempt_id,
                       active_revision, adapter, wire, state, prepared_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'prepared', ?)""",
                    (attempt_id, job.id, ordinal, work.reason, work.resend_of, job.active_revision,
-                    planner.offline_mapping(job.cell.request)["adapter"], encode(job.cell.request["wire"]), now))
-        db.execute("INSERT INTO exposures(job_id, attempt_id, state) VALUES (?, ?, 'reserved')", (job.id, attempt_id))
+                    adapter, encode(job.cell.request["wire"]), now))
+        reserve(db, job, work, attempt_id, budget, revision, mode)
     return attempt_id
 
 
@@ -139,16 +153,16 @@ def receive(db, attempt_id, observation: TransportReceipt, now, latency, started
             raise StudyError("Receipt has no outstanding dispatch marker")
 
 
-def finish(db, job, attempt, jitter):
+def finish(db, job, attempt, jitter, mode):
     observed = json.loads(attempt["observation"])
     result = normalize(job, observed)
     evidence = result.get("billing_evidence")
-    if evidence:
-        exposure, cost = "uncharged", "0"
-    elif result["status"] in {"received_error", "outcome_unknown"}:
-        exposure, cost = "unresolved", None
-    else:
-        exposure, cost = "unpriced", None
+    stored = db.execute("SELECT price_snapshot FROM exposures WHERE attempt_id=?", (attempt["attempt_id"],)).fetchone()
+    if stored is None:
+        raise StudyError("Saved attempt has no exposure record")
+    prices = json.loads(stored[0]) if stored[0] else {}
+    fixture = mode == "fake" or (observed.get("sdk_receipt") or {}).get("transport_mode") == "fake"
+    exposure, cost, accounting = account(job.cell.request, prices, observed, result, fixture=fixture)
     eligible_at = None
     now = attempt["observed_at"]
     minimum = retry_hint(observed, now)
@@ -158,8 +172,8 @@ def finish(db, job, attempt, jitter):
     with db:
         db.execute("UPDATE attempts SET state='finished', outcome=?, retry_at=? WHERE attempt_id=?",
                    (encode(result), eligible_at, attempt["attempt_id"]))
-        db.execute("UPDATE exposures SET state=?, cost_usd=?, evidence=? WHERE attempt_id=?",
-                   (exposure, cost, encode(evidence) if evidence else None, attempt["attempt_id"]))
+        db.execute("UPDATE exposures SET state=?, cost_usd=?, evidence=?, accounting=? WHERE attempt_id=?",
+                   (exposure, cost, encode(evidence) if evidence else None, encode(accounting), attempt["attempt_id"]))
         if minimum and result.get("error_class") == "transient":
             db.execute("""INSERT INTO cooldowns VALUES (?, ?) ON CONFLICT(provider) DO UPDATE
                           SET until_time=max(until_time, excluded.until_time)""", (job.provider, now + minimum))
@@ -176,4 +190,4 @@ def recover(db, campaign, now, jitter):
             missing = TransportReceipt(http_status=None, delivery="missing", issue="Dispatch marker has no durable receipt")
             receive(db, attempt["attempt_id"], missing, now, None)
             attempt = latest(db, attempt["job_id"])
-        finish(db, job, attempt, jitter)
+        finish(db, job, attempt, jitter, campaign.manifest["transport_mode"])
