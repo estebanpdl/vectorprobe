@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-26.1",
+  "version": "2026-11-26.2",
   "currency": "USD",
   "entries": [
     {
@@ -129,6 +129,58 @@
       "output_limit": 65536,
       "long_input_threshold": null,
       "token_rules": "Prompt includes cached tokens. Tool-use prompt tokens add input. Candidate and thought tokens add output. No explicit cache resource is created; storage is outside this mapping. Paid list rates ignore account allowances."
+    },
+    {
+      "provider": "xai",
+      "models": ["grok-4.3"],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": ["https://docs.x.ai/developers/pricing", "https://docs.x.ai/developers/models/grok-4.3"],
+      "usd_per_million": {"input": "1.25", "cached": "0.20", "output": "2.50"},
+      "long_input_threshold": 200000,
+      "long_context_usd_per_million": {"input": "2.50", "cached": "0.40", "output": "5.00"},
+      "usd_per_search": "0.005",
+      "search_unit": "Web-search tool invocations reported in SamplingUsage.server_side_tools_used. Citation and source counts are separate.",
+      "input_limit": 1000000,
+      "output_limit": null,
+      "token_rules": "Global default tier. All tokens use long-context rates once prompt tokens reach 200000. Cached inputs are a subset of prompt tokens. Reasoning is disabled for this mapping. Whole-RPC cost in USD ticks (10 billion per USD) includes internal turns and tools. The cap uses the explicit output limit."
+    },
+    {
+      "provider": "mistral",
+      "models": ["mistral-small-2603"],
+      "tier": "standard",
+      "region": "global",
+      "route": "direct",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": ["https://docs.mistral.ai/models/mistral-small-4-0-26-03", "https://docs.mistral.ai/inference/conversations/advanced/prompt-caching", "https://docs.mistral.ai/studio/agents/agent-tools/websearch", "https://docs.mistral.ai/inference/pricing"],
+      "usd_per_million": {"input": "0.15", "cached": "0.015", "output": "0.60"},
+      "usd_per_search": null,
+      "search_unit": "Standard web-search connector executions. SDK 3.9.0 exposes usage.connectors and connector_tokens separately from references and tool execution entries.",
+      "input_limit": 262144,
+      "output_limit": null,
+      "token_rules": "256K context. Cached prompt tokens cost 10% of standard input. A missing cache breakdown yields a lower bound. Additional connector-token billing and the current standard search tariff are unverified."
+    },
+    {
+      "provider": "openrouter",
+      "models": ["mistralai/mistral-small-2603"],
+      "tier": "standard",
+      "region": "global",
+      "route": "mistral/zdr",
+      "retrieved": "2026-11-26",
+      "effective": null,
+      "sources": ["https://openrouter.ai/api/v1/models/mistralai/mistral-small-2603/endpoints", "https://openrouter.ai/pricing", "https://openrouter.ai/tool/web-search/", "https://openrouter.ai/docs/guides/features/server-tools/web-search", "https://openrouter.ai/docs/guides/routing/provider-selection"],
+      "usd_per_million": {"input": "0.15", "cached": "0.015", "output": "0.60"},
+      "usd_per_search": "0.007",
+      "search_engine": "exa",
+      "enforced_search_unit": "invocation",
+      "search_unit": "One Exa fast search request, with one allowed use, one result and one server-tool step. Failed attempts can incur tool fees.",
+      "input_limit": 262144,
+      "output_limit": 209715,
+      "token_rules": "Only the mistral/zdr endpoint has these snapshot rates. Cache reads are discounted. Cache-write prices are unpublished. The gateway can select an account-provided upstream key whose invoice is separate. A gateway credit charge settles the attempt only when it covers the upstream and tools."
     }
   ]
 }

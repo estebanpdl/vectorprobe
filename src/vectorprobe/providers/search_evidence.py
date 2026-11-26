@@ -1,15 +1,11 @@
-"""Ordered search signals and URL occurrences in provider HTTP JSON."""
+"""Ordered search signals and URL occurrences in provider receipts."""
 
 import re
 from dataclasses import dataclass, field
 
 from .capabilities import sent_tool
-
-
-def _objects(value, path):
-    for index, item in enumerate(value if isinstance(value, list) else ()):
-        if isinstance(item, dict):
-            yield item, f"{path}[{index}]"
+from . import route_search
+from .route_search import indexed_objects as _objects
 
 
 def _span(item, start, end):
@@ -223,7 +219,10 @@ def _complete_anthropic_message_without_tools(body):
 def search_evidence(provider, body, requested):
     body = body if isinstance(body, dict) else {}
     found = Evidence()
-    {"openai": _openai, "anthropic": _anthropic, "gemini": _gemini}[provider](body, found)
+    {"openai": _openai, "anthropic": _anthropic, "gemini": _gemini,
+     "xai": route_search.xai, "mistral": route_search.mistral, "openrouter": _openai}[provider](body, found)
+    if provider == "openrouter":
+        route_search.openrouter(body, found)
     states = {signal["state"] for signal in found.signals}
     observed = "unknown"
     if "failed" in states:
@@ -245,6 +244,11 @@ def search_record(request, delivery, evidence, scope):
     if requested and delivery == "missing":
         sent = None
     observed = "unknown" if delivery in ("received", "received_error", "missing") else "not_applicable"
-    return {"requested": requested, "scope": scope, "sent": sent, "mechanism": mechanism, "version": version,
+    routing = {}
+    if request["provider"] == "openrouter":
+        routing = {"configured_engine": version,
+                   "reported_engines": [s["raw"] for s in (evidence or {}).get("signals", [])
+                                        if s["type"] == "returned_search_engine"]}
+    return {"requested": requested, "scope": scope, "sent": sent, "mechanism": mechanism, "version": version, **routing,
             "observed": observed, "off_condition_evidence": None, "signals": None, "occurrences": None,
             **(evidence or {})}

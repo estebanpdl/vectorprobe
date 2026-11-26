@@ -55,7 +55,7 @@ def exchange(provider, handler, **changes):
 class ProviderTests(TestCase):
     def test_exact_sdk_wire_and_raw_receipts(self):
         generation = {"max_output_tokens": 43, "temperature": 0.4, "top_p": 0.75}
-        for provider in PACKAGES:
+        for provider in BODIES:
             with self.subTest(provider=provider):
                 body = BODIES[provider] | {"unrecognized": [{"safe": None}]}
                 model = "claude-haiku-4-5-20251001" if provider == "anthropic" else "fixture-model"
@@ -97,7 +97,7 @@ class ProviderTests(TestCase):
                 self.assertNotIn(KEY, json.dumps(result))
 
     def test_absent_system_and_auto_continuation_disabled(self):
-        for provider in PACKAGES:
+        for provider in BODIES:
             body = BODIES[provider]
             if provider == "gemini":
                 body = {"candidates": [{"finishReason": "CONTINUATION", "continuationToken": "Y29udGludWU=",
@@ -240,7 +240,7 @@ class ProviderTests(TestCase):
             raise httpx2.ReadTimeout(KEY, request=req)
         def connect(req):
             raise httpx2.ConnectError(KEY, request=req)
-        for provider in PACKAGES:
+        for provider in BODIES:
             for handler, status in ((timeout, "outcome_unknown"), (connect, "unsent"),
                                     (lambda _: httpx2.Response(200, content=b"{bad"), "parse_error"),
                                     (lambda _: httpx2.Response(302, headers={"Location": "https://example.org/new"}), "received_error")):
@@ -372,7 +372,7 @@ class ProviderTests(TestCase):
         ambient.update(dict.fromkeys(PROVIDER_KEY_VARIABLES, "unused-ambient-key"))
         with (mock.patch.dict(os.environ, ambient), mock.patch.object(subprocess, "run", side_effect=guarded),
               forbid_provider_key_reads()):
-            for provider in PACKAGES:
+            for provider in BODIES:
                 with self.subTest(provider=provider):
                     result = direct.dispatch_once(request(provider), Credential("store", KEY))
                     self.assertEqual(result["status"], "answered")

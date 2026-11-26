@@ -5,10 +5,13 @@ import re
 from ..adapter import wire_request
 from ..schema import StudyError
 from ..settings import ENDPOINTS, check_anthropic_generation, generation_settings, search_settings
-from .capabilities import ANTHROPIC_SEARCH, assess
+from .capabilities import ANTHROPIC_SEARCH, GATEWAY_ENGINE, assess
 
-PACKAGES = {"openai": "openai", "anthropic": "anthropic", "gemini": "google-genai"}
-OPERATIONS = {"openai": "responses.create", "anthropic": "messages.create", "gemini": "models.generate_content"}
+PACKAGES = {"openai": "openai", "anthropic": "anthropic", "gemini": "google-genai",
+            "xai": "xai-sdk", "mistral": "mistralai", "openrouter": "openrouter"}
+OPERATIONS = {"openai": "responses.create", "anthropic": "messages.create", "gemini": "models.generate_content",
+              "xai": "/xai_api.Chat/GetCompletion", "mistral": "beta.conversations.start",
+              "openrouter": "beta.responses.send"}
 
 
 def prepare(request, *, check_matrix=True):
@@ -17,23 +20,46 @@ def prepare(request, *, check_matrix=True):
         raise StudyError("Unsupported direct adapter")
     endpoint, version = ENDPOINTS[provider]
     if (request["endpoint"] != endpoint or request["api_version"] != version
-            or request.get("route") is not None or request.get("region") is not None):
+            or (provider != "openrouter" and request.get("route") is not None) or request.get("region") is not None):
         raise StudyError("Unsupported direct endpoint, API version, region or route")
     search = request["web_search"]
     if type(search) is not bool or (not search and request.get("search_options")):
         raise StudyError("Expected a boolean search condition and options only when search is on")
     options = search_settings(request.get("search_options", {}), provider, "search")
-    if search and check_matrix:
+    if (search and check_matrix) or provider in ("xai", "mistral", "openrouter"):
         capability, reason = assess(request)
         if capability != "supported":
             raise StudyError(reason)
     model = request["model"]
-    if not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", model):
+    literal = r"[a-zA-Z0-9][a-zA-Z0-9._-]*"
+    pattern = f"{literal}/{literal}" if provider == "openrouter" else literal
+    if not isinstance(model, str) or not re.fullmatch(pattern, model):
         raise StudyError("Expected a literal direct model ID")
     prompt, system = request["prompt"], request["system_prompt"]
     if not isinstance(prompt, str) or not prompt.strip() or (system is not None and not isinstance(system, str)):
         raise StudyError("Invalid prompt")
     generation = generation_settings(request["generation"], "generation")
+    if provider == "xai":
+        from .xai_rpc import arguments
+        return endpoint, arguments(model, prompt, system, generation, search)
+    if provider == "mistral":
+        completion = generation.copy()
+        if "max_output_tokens" in completion:
+            completion["max_tokens"] = completion.pop("max_output_tokens")
+        if search:
+            completion["tool_choice"] = "auto"
+        return endpoint, {"inputs": prompt, "model": model, "store": False,
+                          **({"instructions": system} if system is not None else {}),
+                          **({"completion_args": completion} if completion else {}),
+                          **({"tools": [{"type": "web_search"}]} if search else {})}
+    if provider == "openrouter":
+        return endpoint, {"input": prompt, "model": model, "service_tier": "default", **generation,
+                          "provider": {"only": [request["route"]], "allow_fallbacks": False, "require_parameters": True},
+                          "plugins": [{"id": "web", "enabled": False}],
+                          **({"instructions": system} if system is not None else {}),
+                          **({"tools": [{"type": "openrouter:web_search",
+                                         "parameters": {"engine": GATEWAY_ENGINE, "mode": "fast", "max_uses": 1, "max_results": 1}}],
+                              "tool_choice": "auto", "max_tool_calls": 1} if search else {})}
     if provider == "openai":
         return endpoint, wire_request(request | {"generation": generation, "search_options": options}) | {"service_tier": "default"}
     if "reasoning_effort" in generation:
@@ -64,8 +90,15 @@ def prepare(request, *, check_matrix=True):
 
 
 def fixture_wire(request):
-    """Serialize the provider body without constructing a client or resolving a key."""
+    """Serialize the provider body locally without resolving a key."""
     _, args = prepare(request, check_matrix=False)
+    if request["provider"] == "xai":
+        from .xai_rpc import request_wire
+        return request_wire(args)
+    if request["provider"] == "mistral":
+        return args | {"stream": False}
+    if request["provider"] == "openrouter":
+        return args | {"store": False, "stream": False}
     if request["provider"] == "openai":
         return args
     if request["provider"] == "anthropic":

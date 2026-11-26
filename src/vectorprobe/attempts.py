@@ -12,6 +12,7 @@ from . import planner
 from .planner import digest
 from .pricing import money
 from .providers.evidence import is_error_response, received_error, successful
+from .providers.route_evidence import gateway_mismatches
 from .providers.search_evidence import search_evidence
 from .schema import StudyError
 from .settings import ENDPOINTS
@@ -56,8 +57,9 @@ def normalize(job, observed):
         raise StudyError("Unknown transport delivery evidence")
     status = observed["http_status"]
     req = job.cell.request
-    if is_error_response(status, body):
-        result = received_error(job.provider, status, body, search_requested=req["web_search"])
+    if is_error_response(status, body, observed.get("grpc_status")):
+        result = received_error(job.provider, status, body, search_requested=req["web_search"],
+                                grpc_status=observed.get("grpc_status"))
         if (req["region"] or req["route"] or
                 (req["endpoint"], req["api_version"]) != ENDPOINTS[job.provider]):
             result.update(billing_evidence=None, safe_to_retry=False)
@@ -73,8 +75,14 @@ def normalize(job, observed):
                 result.update(billing_evidence={"kind": kind, "source": charge["source"], "scope": "entire attempt"},
                               safe_to_retry=amount == 0 and result["error_class"] == "transient")
         search = search_evidence(job.provider, body, req["web_search"]) if isinstance(body, dict) else None
+        if job.provider == "openrouter" and isinstance(body, dict):
+            upstream = (observed.get("sdk_receipt") or {}).get("returned_upstream")
+            mismatches = gateway_mismatches(req, body, upstream)
+            if mismatches:
+                result.update(safe_to_retry=False, reason=", ".join(mismatches))
         return result | {"observed": search["observed"] if search else "unknown", "search_evidence": search}
-    return successful(job.provider, body, req["web_search"]) | {"safe_to_retry": False}
+    return successful(job.provider, body, req["web_search"], request=req,
+                      upstream=(observed.get("sdk_receipt") or {}).get("returned_upstream")) | {"safe_to_retry": False}
 
 
 def latest(db, job_id):
