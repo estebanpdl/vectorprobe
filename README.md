@@ -92,7 +92,11 @@ Each campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. E
 
 `run`, `resume` and `estimate` show settled spend, the known subtotal and outstanding exposure. The known subtotal includes the priced portions of open receipts. A Gemini search-on receipt can leave an unbounded charge even when it contains usage and zero visible queries.
 
-To update an existing campaign from saved receipts, run `vectorprobe reconcile CAMPAIGN_DIRECTORY` or `vectorprobe reconcile STUDY.toml`. The command recalculates search evidence and costs for finished direct search-on receipts using each attempt’s saved prices, then rebuilds the local projections. It sends zero requests and can be repeated after an interrupted projection rebuild. When rehearsing on a copy, pass the copied campaign directory. A copied TOML with an absolute output path still points to its original campaign.
+To update an existing campaign from saved receipts, run `vectorprobe reconcile CAMPAIGN_DIRECTORY` or `vectorprobe reconcile STUDY.toml`. The command recalculates derived search evidence, gateway classification and accounting locally, then rebuilds the exports. When rehearsing on a copy, pass the copied campaign directory. A copied TOML with an absolute output path still points to its original campaign.
+
+For a successful Mistral attempt, `vectorprobe reconcile CAMPAIGN_DIRECTORY --billing-evidence FILE.toml` accepts one `[[attempts]]` table per receipt. Supply the exported `attempt_id`, a `date`, a statement or invoice `source` and the documented `cached_input_tokens` or total `connector_charge_usd`, or both. Omit unknown components. The exports retain each supplied value and its source in `accounting.mistral_billing_evidence`. A receipt with a missing cache split keeps its token lower bound.
+
+OpenRouter exports record the requested endpoint, reported provider, reported endpoint and ZDR evidence under `gateway_route`. A listed endpoint model alias can explain a different returned model string. Check `search.signals` for a gateway server-tool invocation and `accounting.counts.search` for billed units. A whole-request reported charge fixes the known subtotal even when individual billing components are unavailable.
 
 In `results.jsonl` and `attempts.jsonl`, each corrected attempt carries an entry in `accounting.reconciliation_history`. It records the UTC time, rule version, and previous search observation, exposure state and USD cost. Another pass adds an entry only when the derived receipt changes again.
 

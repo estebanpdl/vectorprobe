@@ -1,0 +1,16 @@
+[
+  {
+    "snapshot_at": "2026-11-26T19:17:53+00:00",
+    "listing_captured_at": "2026-11-26T18:51:19Z",
+    "model": "reflection/beam-1.0-501b-a23b",
+    "source": "https://openrouter.ai/api/v1/models/reflection/beam-1.0-501b-a23b/endpoints",
+    "model_alias": "reflection/beam-1.0-501b-a23b-20261016",
+    "endpoints": {
+      "baseten/fp4": "BaseTen",
+      "coreweave/nvfp4": "CoreWeave",
+      "digitalocean": "DigitalOcean",
+      "nebius/fp4": "Nebius",
+      "together": "Together"
+    }
+  }
+]

@@ -45,6 +45,8 @@ def _parser(auth=False) -> argparse.ArgumentParser:
                           help="Allow one linked replacement for each eligible uncertain attempt")
     receipts = commands.add_parser("reconcile", help="Recalculate search evidence and price saved receipts offline", allow_abbrev=False)
     receipts.add_argument("campaign", type=Path, metavar="CAMPAIGN")
+    receipts.add_argument("--billing-evidence", type=Path, metavar="FILE.toml",
+                          help="Apply dated Mistral billing evidence to the named attempts")
     refresh_cmd = commands.add_parser("refresh-models", help="Save public OpenRouter endpoint facts beside the study")
     refresh_cmd.add_argument("study", type=Path, metavar="STUDY.toml")
     keys = commands.add_parser("auth", help="Manage local provider keys", allow_abbrev=False)
@@ -116,7 +118,7 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
             manage(args.action, args.provider)
             return 0
         if args.command == "reconcile":
-            directory, changed, current = reconcile(args.campaign)
+            directory, changed, current = reconcile(args.campaign, billing_evidence=args.billing_evidence)
             print(f"Reconciled {changed} changed attempt(s) from saved receipts | {format_balance(current)}")
             print(directory / "results.jsonl")
             return 0

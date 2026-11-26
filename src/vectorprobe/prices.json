@@ -1,7 +1,81 @@
 {
-  "version": "2026-11-26.4",
+  "version": "2026-11-26.5",
   "openrouter_endpoint_prices": true,
   "currency": "USD",
+  "input_allowances": [
+    {
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "route": "direct",
+      "date": "2026-11-26",
+      "receipts": {
+        "off": "82e0389ddb7c0cdf37a2d01d725c06da81a2013d80cadbeac3ada6e7478e1687",
+        "on": "6b4d4b347275219997ee207d9ceee686474b9596750fb1233788ac9e7fb2869b"
+      },
+      "off": 5,
+      "on": 4441
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-haiku-4-5-20251001",
+      "route": "direct",
+      "date": "2026-11-26",
+      "receipts": {
+        "off": "346a6b7c47311e5dd5328e893bd7f8f33aecfe94ea4910ffd712741d112ca362",
+        "on": "176d4c2830111a639521f531c47f7394b247a7c692e2a36e3a2612350a44fe3e"
+      },
+      "off": 7,
+      "on": 2213
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "route": "direct",
+      "date": "2026-11-26",
+      "receipts": {
+        "off": "de841456991f6102f584e204b1ad3e9ca245a443c53f3a98add52361b974a41e",
+        "on": "e697539153ed3a712f5bab7f435ce7d3c8951776f2b3269ceaf3efabb7eb4e92"
+      },
+      "off": 0,
+      "on": 0
+    },
+    {
+      "provider": "xai",
+      "model": "grok-4.3",
+      "route": "direct",
+      "date": "2026-11-26",
+      "receipts": {
+        "off": "40b24b94c2db8cfd7d60d154a02f0c90a2456721330e5964f535bbf10443f045",
+        "on": "44ce874fde61fc00041114e9730b3267670d64bd6f9e3cb7e564ef702fc37777"
+      },
+      "off": 183,
+      "on": 1029
+    },
+    {
+      "provider": "mistral",
+      "model": "mistral-small-2603",
+      "route": "direct",
+      "date": "2026-11-26",
+      "receipts": {
+        "off": "3c57e25cf67ba30515e0b74b65646285352109024eef1441904e1bf6dbec6a26",
+        "on": "9e8b1c53a77ded688aa0c88696d3c4572725c59e80d39a1138da451ae5e36609"
+      },
+      "off": 14,
+      "on": 772
+    },
+    {
+      "provider": "openrouter",
+      "model": "reflection/beam-1.0-501b-a23b",
+      "route": "nebius/fp4",
+      "date": "2026-11-26",
+      "receipts": {
+        "off": "fa2a5e92d351de4618fc10abb29338b7039454823570d73961cc1d6c0c618c96",
+        "on": "f2d7b9119951d3b2efa4686a13ad97ffa6010f48c4c957481fb3fb6afa85b7f8"
+      },
+      "off": 45,
+      "on": 422
+    }
+  ],
   "entries": [
     {
       "provider": "openai",

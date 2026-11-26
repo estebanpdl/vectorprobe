@@ -75,6 +75,13 @@ def mistral(body, found):
 
 
 def openrouter(body, found):
+    metadata = obj(body.get("openrouter_metadata"))
+    for stage, path in indexed_objects(metadata.get("pipeline"), "$.openrouter_metadata.pipeline"):
+        tools = obj(stage.get("data")).get("tools")
+        if stage.get("type") == "server_tools" and isinstance(tools, list):
+            for i, tool in enumerate(tools):
+                if tool == "openrouter:web_search":
+                    found.signal(f"{path}.data.tools[{i}]", "gateway_server_tool_invocation", tool, "attempted")
     for item, path in indexed_objects(body.get("output"), "$.output"):
         if item.get("type") != "openrouter:web_search":
             continue

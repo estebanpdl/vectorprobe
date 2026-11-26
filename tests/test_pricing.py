@@ -100,14 +100,17 @@ class PricingTests(TestCase):
 
     def test_receipt_calibration_is_model_specific_and_old_snapshots_retain_their_estimates(self):
         prompt = "What color is a clear daytime sky? Answer in one word."
-        for provider, previous, measured in (("openai", 30, 4455), ("anthropic", 526, 2227), ("gemini", 30, 30)):
+        for provider, previous, off, on in (("openai", 30, 19, 4455), ("anthropic", 526, 21, 2227), ("gemini", 30, 14, 14)):
             with self.subTest(provider=provider):
                 req, prices = priced(provider, True, prompt=prompt, system_prompt=None, wire={"tools": [{"max_uses": 1}]})
                 current = quote(req, prices)
-                self.assertEqual(current.expected_input, measured)
+                self.assertEqual(current.expected_input, on)
+                self.assertEqual(quote(req | {"web_search": False}, prices).expected_input, off)
+                allowance = prices.pop("input_allowance")
+                self.assertEqual(set(allowance["receipts"]), {"off", "on"})
                 self.assertEqual(quote(req | {"web_search": False}, prices).expected_input, 30)
                 adjustment = prices["entry"].pop("search_input_adjustment", None)
-                if measured != previous:
+                if adjustment:
                     self.assertEqual(adjustment["date"], "2026-11-26")
                     self.assertIn("receipt", adjustment["source"])
                 legacy = quote(req, prices)

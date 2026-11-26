@@ -121,8 +121,8 @@ class BeamTests(StudyCase):
     def test_beam_prices_only_the_qualified_endpoint(self):
         current = load_catalog()
         previous = load_catalog(PREVIOUS_CATALOG)
-        self.assertEqual((previous["version"], current["version"]), ("2026-11-26.2", "2026-11-26.4"))
-        for search, expected in ((False, "0.00005550"), (True, "0.00705550")):
+        self.assertEqual((previous["version"], current["version"]), ("2026-11-26.2", "2026-11-26.5"))
+        for search, expected in ((False, "0.00006275"), (True, "0.007157")):
             req = target("openrouter", search, model=BEAM, route=NEBIUS, prompt=SKY, system_prompt=None,
                          generation={"max_output_tokens": 48})
             prices = snapshot(current, req)

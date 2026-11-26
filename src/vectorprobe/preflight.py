@@ -46,8 +46,8 @@ def show_costs(items, *, label):
     total = Decimal(0)
     bounded = Decimal(0)
     incomplete = unbounded = 0
-    print("Input estimate: UTF-8 bytes / 4 rounded up + 16 framing tokens, with search-tool overhead"
-          " from the model's pricing snapshot and 496 automatic-tool tokens for Haiku 4.5 search."
+    print("Input estimate: UTF-8 bytes / 4 rounded up plus the saved model, route and search allowance."
+          " Without a measured allowance the estimate uses 16 framing tokens plus applicable tool overhead."
           " Output estimate: up to 64 tokens. Each search-on estimate assumes one search."
           " Direct reservations use published model limits. Retrieved text and actual output can change costs.")
     for (reason, provider, model, search), quotes in groups.items():

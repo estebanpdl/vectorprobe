@@ -8,7 +8,7 @@ import os
 from .auth.protection import sync_directory
 from .journal import encode, timestamp
 from .providers.evidence import response_metadata
-from .providers.route_evidence import gateway_mismatches
+from .providers.route_evidence import gateway_mismatches, gateway_route
 from .providers.search_evidence import search_evidence, search_record
 from .spend import outstanding
 
@@ -67,6 +67,8 @@ def _attempt_record(row, job, mode):
         "raw_issue": sdk.get("raw_issue", observation.get("issue")), "raw_text_excerpt": sdk.get("raw_text_excerpt"),
         "receipt": observation.get("delivery"), "http_status": observation.get("http_status"),
         "grpc_status": observation.get("grpc_status"), "returned_upstream": sdk.get("returned_upstream"),
+        **({"gateway_route": gateway_route(request, body if isinstance(body, dict) else {}, sdk.get("returned_upstream"))}
+           if job.provider == "openrouter" else {}),
         "served_region": sdk.get("served_region"),
         "retry_after": observation.get("retry_after"), "retry_at": timestamp(row["retry_at"]),
         "retry_not_before_epoch": row["retry_at"],
@@ -92,13 +94,14 @@ def _result(campaign, job, attempts, revisions, exposures):
     metadata = response_metadata(job.provider, body) if selected else {}
     upstream = selected.get("returned_upstream") or metadata.get("returned_upstream")
     route_evidence = None
+    routing = {}
     if job.provider == "openrouter":
+        route = selected.get("gateway_route") or gateway_route(request, body, upstream)
+        routing["gateway_route"] = route
         route_evidence = "unreported"
         if status == "route_mismatch" or (request.get("route") and gateway_mismatches(request, body, upstream)):
             route_evidence = "mismatch"
-        elif any(isinstance(value, str) and value.casefold() == (request.get("route") or "").casefold()
-                 for value in (upstream, metadata.get("returned_upstream"))):
-            upstream = request["route"]
+        elif route["reported_endpoint"] and route["reported_endpoint"].casefold() == (request.get("route") or "").casefold():
             route_evidence = "exact_endpoint"
         elif isinstance(upstream, str):
             route_evidence = "provider_only"
@@ -117,7 +120,7 @@ def _result(campaign, job, attempts, revisions, exposures):
         "sdk_version": selected.get("sdk_version"), "request_id": selected.get("request_id"),
         "returned_model": metadata.get("returned_model"),
         "returned_model_version": metadata.get("returned_model_version"),
-        "returned_upstream": upstream, "route_evidence": route_evidence,
+        "returned_upstream": upstream, "route_evidence": route_evidence, **routing,
         "served_region": selected.get("served_region") or metadata.get("served_region"),
         "http_status": selected.get("http_status"), "grpc_status": selected.get("grpc_status"),
         "response_id": metadata.get("response_id"),
