@@ -1,1 +1,1 @@
-"""Local, environment-first provider credentials."""
+"""Provider credentials from the per-user store."""

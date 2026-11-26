@@ -50,6 +50,8 @@ Each campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. E
 
 To update an existing campaign from saved receipts, run `vectorprobe reconcile CAMPAIGN_DIRECTORY` or `vectorprobe reconcile STUDY.toml`. The command recalculates search evidence and costs for finished direct search-on receipts using each attempt’s saved prices, then rebuilds the local projections. It sends zero requests and can be repeated after an interrupted projection rebuild. When rehearsing on a copy, pass the copied campaign directory. A copied TOML with an absolute output path still points to its original campaign.
 
+In `results.jsonl` and `attempts.jsonl`, each corrected attempt carries an entry in `accounting.reconciliation_history`. It records the UTC time, rule version, and previous search observation, exposure state and USD cost. Another pass adds an entry only when the derived receipt changes again.
+
 Reusing the study ID and run key preserves existing rows. Validation reports matching cells, previously admitted cells omitted from this invocation, and additions. A changed request, label or capability on an existing coordinate requires a new run key. Publication stages a complete local file. An interrupted writer may leave `results.jsonl.tmp`. Preserve the published results and remove the temporary file only after confirming the writer has stopped.
 
 Exit code 0 means the local preview succeeded or execution finished, including planned unverified cells. Exit code 1 indicates an error, unknown outcome, incomplete response, truncation or pending work such as a cap stop. Exit code 2 indicates invalid arguments, an invalid study, a campaign conflict or a local configuration or storage error.

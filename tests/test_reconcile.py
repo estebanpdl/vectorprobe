@@ -1,12 +1,13 @@
 from contextlib import redirect_stdout
 from decimal import Decimal
 import io
+import json
 from unittest.mock import Mock, patch
 
 from vectorprobe.adapter import fake_transport
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
-from vectorprobe.journal import connect, encode
+from vectorprobe.journal import connect, encode, timestamp
 from vectorprobe.planner import compile_plan
 from vectorprobe.runner import publish
 from vectorprobe.spend import balance, outstanding
@@ -53,6 +54,19 @@ class ReconcileTests(StudyCase):
             self.assertEqual(main([verb, str(self.path)], dispatch=dispatch or self.never), 0)
         return out.getvalue()
 
+    def restore_original_search_fields(self, db):
+        for row in records(self.directory):
+            if not row["search_requested"] or row["provider"] == "gemini":
+                continue
+            ident = row["attempt_id"]
+            db.execute("""UPDATE attempts SET outcome=json_set(outcome,'$.observed','unknown',
+                          '$.search_evidence.observed','unknown') WHERE attempt_id=?""", (ident,))
+            if row["provider"] == "anthropic":
+                details = row["accounting"] | {"kind": "unknown", "missing": ["missing billed web_search_requests"],
+                                              "calculated_usd": None}
+                db.execute("UPDATE exposures SET state='unpriced', cost_usd=NULL, accounting=? WHERE attempt_id=?",
+                           (encode(details), ident))
+
     def test_offline_replay_uses_pinned_prices_and_preserves_receipts_and_reservations(self):
         settled = Decimal("0.0028754")
         known = Decimal("0.0028821")
@@ -62,17 +76,7 @@ class ReconcileTests(StudyCase):
                      for name in ("results.jsonl", "attempts.jsonl", "study.snapshot.json")}
         with connect(self.directory) as db, db:
             originals = original_records(db)
-            for row in records(self.directory):
-                if not row["search_requested"] or row["provider"] == "gemini":
-                    continue
-                ident = row["attempt_id"]
-                db.execute("""UPDATE attempts SET outcome=json_set(outcome,'$.observed','unknown',
-                              '$.search_evidence.observed','unknown') WHERE attempt_id=?""", (ident,))
-                if row["provider"] == "anthropic":
-                    details = row["accounting"] | {"kind": "unknown", "missing": ["missing billed web_search_requests"],
-                                                  "calculated_usd": None}
-                    db.execute("UPDATE exposures SET state='unpriced', cost_usd=NULL, accounting=? WHERE attempt_id=?",
-                               (encode(details), ident))
+            self.restore_original_search_fields(db)
             initial = balance(db)
             self.assertEqual((initial.settled, initial.known_subtotal, initial.reserved, initial.unknown),
                              (Decimal("0.0006234"), known, Decimal("0.81128"), 1))
@@ -82,7 +86,13 @@ class ReconcileTests(StudyCase):
             (self.directory / "results.jsonl").unlink()
             self.assertIn("Reconciled 0 changed attempt(s)", self.cli("reconcile"))
         for name, content in projected.items():
-            self.assertEqual((self.directory / name).read_bytes(), content)
+            if name == "study.snapshot.json":
+                self.assertEqual((self.directory / name).read_bytes(), content)
+            else:
+                rebuilt = records(self.directory, name)
+                for row in rebuilt:
+                    row["accounting"].pop("reconciliation_history", None)
+                self.assertEqual(rebuilt, [json.loads(line) for line in content.splitlines()])
         self.assertIn(final_balance, self.cli("estimate"))
         self.assertIn(final_balance, self.cli("resume"))
         with connect(self.directory, readonly=True) as db:
@@ -92,6 +102,46 @@ class ReconcileTests(StudyCase):
                              (settled, known, 0, 1))
             hold, = outstanding(db)
             self.assertIsNone(hold["upper_usd"])
+        self.never.assert_not_called()
+
+    def test_changed_attempts_record_the_prior_values_once_in_the_journal_and_projections(self):
+        self.cli("run", paired_receipt)
+        expected = {}
+        for row in records(self.directory):
+            if row["search_requested"] and row["provider"] in ("openai", "anthropic"):
+                openai = row["provider"] == "openai"
+                expected[row["attempt_id"]] = {"observed": "unknown", "exposure_state": "settled" if openai else "unpriced",
+                                               "cost_usd": row["cost_usd"] if openai else None}
+        self.assertEqual(len(expected), 2)
+        with connect(self.directory) as db, db:
+            self.restore_original_search_fields(db)
+        first_time = 1800000000
+        with patch("vectorprobe.reconcile.time", return_value=first_time):
+            self.assertIn("Reconciled 2 changed attempt(s)", self.cli("reconcile"))
+
+        def check_history(attempt_id, accounting):
+            if attempt_id in expected:
+                self.assertEqual(accounting["reconciliation_history"], [{
+                    "reconciled_at": timestamp(first_time), "rule_version": "search-receipts/1",
+                    "previous": expected[attempt_id],
+                }])
+            else:
+                self.assertNotIn("reconciliation_history", accounting)
+
+        with connect(self.directory) as db, db:
+            for ident, details in db.execute("SELECT attempt_id, accounting FROM exposures"):
+                check_history(ident, json.loads(details))
+            db.execute("""CREATE TRIGGER protect_history BEFORE UPDATE OF accounting ON exposures
+                          BEGIN SELECT RAISE(ABORT, 'rewrote reconciled accounting'); END""")
+        projections = {}
+        for name in ("results.jsonl", "attempts.jsonl"):
+            projections[name] = (self.directory / name).read_bytes()
+            for row in records(self.directory, name):
+                check_history(row["attempt_id"], row["accounting"])
+        with patch("vectorprobe.reconcile.time", return_value=first_time + 60):
+            self.assertIn("Reconciled 0 changed attempt(s)", self.cli("reconcile"))
+        for name, first in projections.items():
+            self.assertEqual((self.directory / name).read_bytes(), first)
         self.never.assert_not_called()
 
     def test_reconcile_never_recovers_or_dispatches_unfinished_work(self):
