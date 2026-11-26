@@ -111,8 +111,8 @@ class SearchCampaignTests(StudyCase):
         calls = Mock(side_effect=fake_transport)
         self.assertEqual(publish(pair, calls, silent), {"prepared": 1, "answered": 1})
         on_wire = calls.call_args.args[0]
-        self.assertEqual({k: v for k, v in on_wire.items() if k not in {"tools", "tool_choice", "include"}},
-                         old.cells[0].request["wire"])
+        self.assertEqual(on_wire, pair.cells[1].request["wire"])
+        self.assertEqual(on_wire["reasoning"], {"summary": "auto"})
         self.assertEqual(resume(directory, calls, silent)[1], {"answered": 2})
         off, on = records(directory)
         self.assertEqual(calls.call_count, 2)

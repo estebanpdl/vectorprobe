@@ -91,7 +91,7 @@ def _endpoint(provider: str, cfg: dict, where: str) -> str:
     return endpoint
 
 
-def _targets(provider: str, raw: dict, defaults: dict) -> list[Target]:
+def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[Target]:
     where = f"providers.{provider}"
     allowed = {"models", "endpoint", "region", "generation", "search", "model_settings", "limits"}
     cfg = table(raw, where, allowed | ({"zdr"} if provider == "openrouter" else set()))
@@ -113,7 +113,8 @@ def _targets(provider: str, raw: dict, defaults: dict) -> list[Target]:
         keys = {"generation", "search", "route"} if provider == "openrouter" else {"generation", "search", "price"}
         opts = table(overrides.get(model, {}), name, keys)
         effective = generation | generation_settings(opts.get("generation", {}), f"{name}.generation")
-        check_generation(provider, model, effective)
+        if not assigned:
+            check_generation(provider, model, effective)
         if provider == "openrouter" and (model.endswith((":online", ":nitro", ":floor")) or "@" in model or "~" in model
                                         or model in {"openrouter/auto", "openrouter/free", "openrouter/bodybuilder", "openrouter/fusion"}):
             raise StudyError(f"{name}: select one literal model without a routing or search alias")
@@ -128,8 +129,8 @@ def _targets(provider: str, raw: dict, defaults: dict) -> list[Target]:
     return targets
 
 
-def resolve_targets(raw: dict, defaults: dict) -> tuple[Target, ...]:
+def resolve_targets(raw: dict, defaults: dict, *, assigned=False) -> tuple[Target, ...]:
     providers = table(raw, "providers", set(ENDPOINTS))
     if not providers:
         raise StudyError("providers: select at least one provider and model")
-    return tuple(target for name, cfg in providers.items() for target in _targets(name, cfg, defaults))
+    return tuple(target for name, cfg in providers.items() for target in _targets(name, cfg, defaults, assigned))

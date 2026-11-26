@@ -7,7 +7,7 @@ from pathlib import Path
 from . import planner
 from .adapter import wire_request
 from .journal import check_directory, connect, encode
-from .planner import Admission, Cell, Comparison, Coordinate, Plan, campaign_id, compare_cells, job_identity, research_digest
+from .planner import Admission, Cell, Comparison, Coordinate, ReasoningCoordinate, Plan, campaign_id, compare_cells, job_identity, research_digest
 from .pricing import load_catalog, snapshot
 from .providers.capabilities import LEGACY_OPENAI
 from .schema import StudyError, text
@@ -33,7 +33,8 @@ def locate(path: Path) -> tuple[Path, str | None]:
 def decode_cell(data: str) -> Cell:
     value = json.loads(data)
     fields = value["admission"]
-    fields["coordinate"] = Coordinate(**fields["coordinate"])
+    coord = fields["coordinate"]
+    fields["coordinate"] = ReasoningCoordinate(**coord) if "reasoning_requested" in coord else Coordinate(**coord)
     fields["tags"] = tuple(fields["tags"])
     return Cell(Admission(**fields), value["request"], value["endpoint_explicit"])
 
@@ -43,7 +44,9 @@ def verify_cell(cell: Cell, *, active: bool):
     coord = admission.coordinate
     if (research_digest(request) != admission.request_digest or
         (coord.provider, coord.requested_model, coord.search_requested) !=
-        (request["provider"], request["model"], request["web_search"])):
+        (request["provider"], request["model"], request["web_search"]) or
+        (isinstance(coord, ReasoningCoordinate) and request.get("reasoning", {}).get("requested")
+         != ("on" if coord.reasoning_requested else "off"))):
         raise StudyError(f"Saved request digest or coordinate mismatch for {admission.job_id}")
     if active and admission.capability == "supported":
         mapping = planner.offline_mapping(request)
@@ -143,7 +146,7 @@ class Preview:
 
 def _upgrade_allowed(db, job: Job, proposed: Cell) -> bool:
     old = job.cell
-    derived = {"adapter", "sdk", "sdk_version", "operation", "wire", "api_version",
+    derived = {"adapter", "sdk", "sdk_version", "operation", "wire", "api_version", "reasoning", "generation_policy", "request_timeout",
                "capability_reason", "capability_matrix", "gateway_endpoint"}
     if old.request["provider"] == "openrouter" and old.request.get("route") is None:
         derived.add("route")
@@ -195,14 +198,33 @@ def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
     candidates = []
     legacy_targets = {_target(job.cell.request) for job in known.values()
                       if job.cell.request["adapter"] == LEGACY_OPENAI}
+    legacy_grok = any(req["provider"] == "xai" and req["model"] == "grok-4.3"
+                      and "reasoning_effort" not in req["generation"] and "reasoning" not in req
+                      and (req.get("wire") or {}).get("reasoning_effort") == "EFFORT_NONE"
+                      for req in (j.cell.request for j in known.values()))
     for cell in plan.cells:
         job = known.get(cell.admission.coordinate)
-        if mode == "direct" and plan.study.transport is None:
+        if job is None and legacy_grok and cell.request["provider"] == "xai" and cell.request["model"] == "grok-4.3":
+            raise StudyError("This campaign contains Grok 4.3 with legacy EFFORT_NONE. Use a new run key for new Grok 4.3 cells.")
+        if (mode == "direct" and plan.study.transport is None and not isinstance(cell.admission.coordinate, ReasoningCoordinate)
+                and "eligibility" not in cell.request.get("reasoning", {})):
             status, reason = planner.assess(cell.request)
             if status != "supported":
                 raise StudyError(f"{cell.request['provider']} {cell.request['model']}: {reason}")
-        if _target(cell.request) in legacy_targets and (job is None or job.cell.request["adapter"] == LEGACY_OPENAI):
+        if job is not None and _target(cell.request) in legacy_targets and job.cell.request["adapter"] == LEGACY_OPENAI:
             cell = _legacy_openai_cell(cell, existing=job is not None)
+        if job is not None and job.cell.request["adapter"] != "unimplemented/1":
+            # Compare the study's intent and labels, then use the immutable admission.
+            # A pending job is checked against today's serializer at dispatch time.
+            if (("reasoning" not in job.cell.request or cell.admission == job.cell.admission or
+                 job.cell.request["adapter"] == LEGACY_OPENAI)
+                    and planner.same_intent(job.cell.request, cell.request)
+                    and (cell.admission.capability == job.cell.admission.capability
+                         or job.cell.request["adapter"] == LEGACY_OPENAI)
+                    and replace(cell.admission, job_id=job.id, request_digest=job.cell.admission.request_digest,
+                                capability=job.cell.admission.capability) == job.cell.admission):
+                candidates.append(job.cell)
+                continue
         verify_cell(cell, active=True)
         if job is not None:
             cell = replace(cell, admission=replace(cell.admission, job_id=job.id))
@@ -233,9 +255,12 @@ def _manifest(plan, campaign, view):
     for target in plan.study.targets:
         providers[target.provider] = {"max_in_flight": target.max_in_flight,
                                       "requests_per_minute": target.requests_per_minute}
+    operations = asdict(plan.study.operations)
+    if operations["request_timeout_seconds"] is None and "operations" in previous:
+        operations["request_timeout_seconds"] = previous["operations"].get("request_timeout_seconds")
     return {"schema_version": 1, "transport_mode": view.transport, "study_id": plan.study.id, "key": plan.study.key,
             "run_id": plan.run_id, "repetitions": plan.study.repetitions,
-            "policy": {"operations": asdict(plan.study.operations), "providers": providers, "budget": view.budget},
+            "policy": {"operations": operations, "providers": providers, "budget": view.budget},
             "input_hashes": plan.study.input_hashes, "cells": [asdict(c) for c in view.cells]}
 
 

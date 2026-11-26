@@ -11,6 +11,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from .schema import StudyError
+from .reasoning_modes import gateway_modes
 
 
 ROOT = "https://openrouter.ai/api/v1"
@@ -115,7 +116,7 @@ def refresh(study_path, models, *, fetch=public_json):
                     "model_alias": _listed_alias(row, model),
                     "max_output": row.get("max_completion_tokens"), "parameters": sorted(set(params)),
                     "auto_tools": (row.get("supports_tool_choice") or {}).get("auto") is True,
-                    "reasoning": listed[model].get("reasoning") or {},
+                    "reasoning": (listed[model].get("reasoning") or {}) | (row.get("reasoning") or {}),
                     "zdr": (model, row["tag"]) in zdr, "prices": {
                         k: _rate(prices.get(k), per_million=True)
                         for k in ("prompt", "completion", "input_cache_read", "input_cache_write")},
@@ -185,7 +186,7 @@ def validate_endpoint(facts, generation, search, zdr):
         raise StudyError("endpoint cannot use automatic OpenRouter web search")
 
 
-def select_endpoint(catalog, model, route, zdr, generation, search):
+def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning=(None,), searches=None):
     if model not in catalog["models"]:
         raise StudyError(f"OpenRouter model {model} is absent from the snapshot. Use refresh-models STUDY.toml")
     try:
@@ -203,7 +204,7 @@ def select_endpoint(catalog, model, route, zdr, generation, search):
                 issues.append(f"{tag} also selects other endpoint variants")
                 continue
             try:
-                validate_endpoint(row, generation, search, zdr)
+                validate_endpoint(row, generation, search if reasoning == (None,) else False, zdr)
             except StudyError as exc:
                 issues.append(f"{tag}: {exc}")
                 continue
@@ -213,7 +214,13 @@ def select_endpoint(catalog, model, route, zdr, generation, search):
             raise StudyError(f"No eligible endpoint for {model}: {reason}")
         def sort_key(row):
             prices = row["prices"]
-            return (Decimal(prices["prompt"] or "Infinity"), Decimal(prices["completion"] or "Infinity"), row["tag"])
+            modes = gateway_modes(row)
+            modes_ok = sum(choice is None or (modes.on if choice else modes.off) not in {"unsupported", "unverified"}
+                           for choice in reasoning)
+            search_ok = sum(not use or (row["auto_tools"] and {"tools", "tool_choice"} <= set(row["parameters"]))
+                            for use in (searches or (search,)))
+            return (-modes_ok * search_ok, -modes_ok, -search_ok, Decimal(prices["prompt"] or "Infinity"),
+                    Decimal(prices["completion"] or "Infinity"), row["tag"])
         chosen = min(eligible, key=sort_key)
         facts = dict(chosen, model=model, retrieved_at=catalog["retrieved_at"], source=listing["source"])
         if "model_alias" not in facts and (alias := endpoint_alias(model, facts)):

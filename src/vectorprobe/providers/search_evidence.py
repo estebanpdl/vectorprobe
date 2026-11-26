@@ -56,6 +56,8 @@ class Evidence:
 
 def _openai(body, found):
     for item, path in _objects(body.get("output"), "$.output"):
+        if item.get("type") == "reasoning":
+            continue
         if item.get("type") == "web_search_call":
             status = item.get("status")
             action = item.get("action")

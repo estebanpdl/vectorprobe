@@ -20,6 +20,14 @@ New campaigns default to the offline fixture transport. Every attempt in an offl
 
 Set `[budget].max_usd = "2.10"` to reserve a ceiling across attempts. An unpriced or unbounded component blocks capped dispatch. The current OpenAI and Gemini search mappings have no per-request search limit. Anthropic supports `[providers.anthropic.search].max_uses`. Change the cap with a compatible `run`, then `resume` pending work. Omitting the cap retains it. Setting `max_usd = "unlimited"` removes it.
 
+## Compare reasoning modes
+
+Add `reasoning = [false, true]` to `[run]` to schedule a disabled condition and a default-effort enabled condition for each search setting. Omitting the key uses one provider-default condition. A model with mandatory reasoning keeps its explicit off cell in the results with zero attempts. Use `validate` to see the reason for each unavailable mode.
+
+New studies leave optional generation limits and effort settings to the provider. Anthropic Messages requires `max_tokens`. Vectorprobe uses the dated model maximum when the study omits `max_output_tokens`. Manual extended thinking uses an explicit `thinking_budget` or the highest qualified legal value below that output ceiling. Preflight names the TOML field to supply when the applicable maximum is unknown.
+
+Read the final response in `answer` and returned reasoning in `reasoning.blocks`. Reasoning-capable requests collect available summaries, full traces or opaque evidence, including responses that exhaust their output tokens before answering. `reasoning.reported_tokens` is nullable. Each attempt records its effective timeout and sizing basis. Set `operations.request_timeout_seconds` to choose an explicit deadline.
+
 ## Configure direct-provider credentials
 
 Vectorprobe reads provider keys exclusively from the per-user store at `~/.vectorprobe/credentials.json`. Use the masked prompt for each provider selected for a direct run. Before the next live check, migrate any OpenAI and Gemini keys previously supplied through environment variables.
@@ -34,7 +42,7 @@ vectorprobe auth status openai
 
 ## Compare Grok, Mistral and OpenRouter
 
-Add the following tables to a study with a positive output maximum. Use `[run].web_search = [false, true]` for paired requests. Each adapter uses the same endpoint for both conditions.
+Add the following tables to a study. Use `[run].web_search = [false, true]` for paired requests. Each adapter uses the same endpoint for both conditions.
 
 ```toml
 [providers.xai]
@@ -53,9 +61,9 @@ route = "mistral/zdr"
 engine = "exa"
 ```
 
-Grok 4.3 samples once with reasoning disabled by default. Other Grok models use their own default effort unless the study selects one. `grpc_status` records the RPC status, and `raw_format = "protobuf_json"` labels response messages. Mistral starts a new conversation with `store=false`. Its standard `web_search` tool can return references and connector counts. OpenRouter pins one upstream, disables fallback and the legacy web plugin, and limits Exa fast search to one use and one result. A gateway answer with a conflicting model or route has status `route_mismatch`. The answer and receipt remain available for inspection.
+Grok 4.3 defaults to low effort on new admissions. A campaign containing the earlier implicit `EFFORT_NONE` mapping requires a fresh run key for additional Grok 4.3 cells. Existing receipts remain readable. `grpc_status` records the RPC status, and `raw_format = "protobuf_json"` labels response messages. Mistral starts a new conversation with `store=false`. Its standard `web_search` tool can return references and connector counts. OpenRouter pins one upstream, disables fallback and the legacy web plugin, and limits Exa fast search to one use and one result. A gateway answer with a conflicting model or route has status `route_mismatch`. The answer and receipt remain available for inspection.
 
-The built-in catalog can bound the two direct search-off routes with an explicit output limit. The two direct search-on routes have no enforced limit on search invocations. Both OpenRouter conditions can incur an external upstream charge. An existing capped campaign needs a price catalog covering the new route before a placeholder can activate. Keep the existing campaign directory and set `[budget].price_catalog` to a dated catalog file to admit that policy change.
+The built-in catalog can bound these direct search-off routes with an explicit output limit and a disabled Grok reasoning mode. The direct search-on routes have no enforced limit on search invocations. Both OpenRouter conditions can incur an external upstream charge. An existing capped campaign needs a price catalog covering the new route before a placeholder can activate. Keep the campaign directory and set `[budget].price_catalog` to a dated catalog file to admit that policy change.
 
 ## Add models to a study
 

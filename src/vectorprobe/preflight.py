@@ -41,16 +41,17 @@ def show_zero_rates(request_prices):
 def show_costs(items, *, label):
     groups = defaultdict(list)
     for reason, request, prices in items:
-        key = (reason, request["provider"], request["model"], request["web_search"])
+        key = (reason, request["provider"], request["model"], request["web_search"],
+               request.get("reasoning", {}).get("requested", "provider_default"))
         groups[key].append(quote(request, prices))
     total = Decimal(0)
     bounded = Decimal(0)
     incomplete = unbounded = 0
     print("Input estimate: UTF-8 bytes / 4 rounded up plus the saved model, route and search allowance."
           " Without a measured allowance the estimate uses 16 framing tokens plus applicable tool overhead."
-          " Output estimate: up to 64 tokens. Each search-on estimate assumes one search."
+          " Aggregate output estimate: up to 64 tokens unless a dated comparison scenario applies. Each search-on estimate assumes one search."
           " Direct reservations use published model limits. Retrieved text and actual output can change costs.")
-    for (reason, provider, model, search), quotes in groups.items():
+    for (reason, provider, model, search, reasoning), quotes in groups.items():
         subtotal = total_usd(q.subtotal for q in quotes)
         caps = [q.bound for q in quotes]
         upper = None if None in caps else total_usd(caps)
@@ -60,11 +61,18 @@ def show_costs(items, *, label):
         tool_amounts = [q.expected_tool_usd for q in quotes]
         tool_cost = "unpriced" if None in tool_amounts else usd(total_usd(tool_amounts))
         price_note = " | token pricing unpriced" if {"missing input price", "missing output price"} & missing else ""
-        print(f"  {reason} {provider}/{model} search={'on' if search else 'off'}: {len(quotes)}"
+        print(f"  {reason} {provider}/{model} search={'on' if search else 'off'}: {len(quotes)} | reasoning={reasoning}"
               f" | expected input/output {sum(q.expected_input for q in quotes)}/{sum(q.expected_output for q in quotes)}"
               f" | maximum output per call {out_range or 'unknown'}"
               f" | assumed tool units {sum(q.expected_searches for q in quotes)}, USD {tool_cost}"
               f" | estimated subtotal USD {usd(subtotal)} | upper USD {_display(upper)}{price_note}")
+        for component, tokens, cost in (("non-reasoning output", "expected_non_reasoning", "non_reasoning_usd"),
+                                    ("reasoning", "expected_reasoning", "reasoning_usd")):
+            counts = [getattr(q, tokens) for q in quotes]
+            costs = [getattr(q, cost) for q in quotes]
+            print(f"    Estimated {component} tokens {sum(counts) if None not in counts else 'unknown'}"
+                  f" | output subcomponent USD {usd(total_usd(costs)) if None not in costs else 'unknown'}"
+                  f" | {quotes[0].output_basis}")
         for msg in sorted(missing):
             print(f"    {msg}")
         total = total_usd((total, subtotal))

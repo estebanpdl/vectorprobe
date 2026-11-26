@@ -58,7 +58,8 @@ def _parser(auth=False) -> argparse.ArgumentParser:
 def _preflight(plan: Plan, view: Preview) -> None:
     print(f"Study {plan.study.id} | campaign {plan.run_id}")
     print(f"{len(plan.cells)} cells | {len(plan.study.queries)} queries | {len(plan.study.targets)} models"
-          f" | {len(plan.study.search)} search conditions | {plan.study.repetitions} repetitions")
+          f" | {len(plan.study.search)} search conditions | {plan.study.repetitions} repetitions"
+          f" | {len(plan.study.reasoning)} reasoning conditions")
     print(f"Matched {view.comparison.matched} | kept {view.comparison.kept} | new {len(view.additions)}"
           f" | adapter upgrades {len(view.upgrades)}")
     coordinates = {cell.admission.coordinate for cell in plan.cells}

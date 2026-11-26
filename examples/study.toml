@@ -12,14 +12,8 @@ web_search = [false, true]
 [output]
 directory = "./results"
 
-[defaults.generation]
-max_output_tokens = 2048
-
 [providers.openai]
 models = ["gpt-6.2-astra"]
-
-[providers.openai.generation]
-reasoning_effort = "low"
 
 [providers.gemini]
 models = ["gemini-3.5-flash-lite"]

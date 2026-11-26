@@ -7,6 +7,7 @@ from .pricing import money, priced_units, token_rate, total_usd, usd
 from .providers.capabilities import sent_tool
 from .providers.search_evidence import complete_openai_output
 from .providers.route_evidence import gateway_credits, gateway_usage
+from .providers.reasoning_evidence import reported_tokens
 
 
 def _count(data, key, default=None):
@@ -55,8 +56,11 @@ def _anthropic(usage):
     if None in (writes, short, long) or short + long != writes:
         short = long = None
     total_input = sum((inputs, cached, writes)) if None not in (inputs, cached, writes) else None
+    reasoning = reported_tokens("anthropic", usage)
+    if outputs is not None and reasoning is not None and reasoning > outputs:
+        outputs = None
     return total_input, {"input": inputs, "cached": cached, "write_short": short,
-                         "write_long": long, "output": outputs}, None
+                         "write_long": long, "output": outputs}, reasoning
 
 
 def _gemini(usage):
@@ -108,7 +112,8 @@ def _openrouter(usage):
     cached, written = _count(parts, "cached_tokens"), _count(parts, "cache_write_tokens", 0)
     reasoning = _count(_object(usage.get("output_tokens_details")), "reasoning_tokens")
     total = _count(usage, "total_tokens")
-    if None not in (inputs, outputs, total) and total != inputs + outputs:
+    if ((None not in (inputs, outputs, total) and total != inputs + outputs)
+            or (reasoning is not None and outputs is not None and reasoning > outputs)):
         outputs = None
     return inputs, {"input": _subtract(inputs, cached, written), "cached": cached,
                     "write_short": written, "output": outputs}, reasoning
@@ -184,6 +189,9 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
                     "cached_input": units.get("cached") if usage else None,
                     "cache_write": sum(writes) if usage and None not in writes else None,
                     "reasoning": reasoning if usage else None}
+    if "reasoning" in request:
+        reasoning = reported_tokens(provider, usage)
+        token_counts.update(reasoning=reasoning, non_reasoning_output=_subtract(outputs, reasoning))
     if fixture:
         return "uncharged", "0", {"kind": "fixture", "token_counts": token_counts}
     entry = prices.get("entry") or {}
@@ -263,6 +271,14 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
                "components_usd": costs, "known_subtotal_usd": usd(subtotal), "missing": missing,
                "unbounded_exposure": (outside_request or route_mismatch or external) and bool(missing),
                "calculated_usd": calculated, "reported_charge": observation.get("reported_charge")}
+    rate = token_rate(entry, "output", rate_input)
+    def output_cost(count):
+        return usd(priced_units(rate, count, per_million=True)) if count is not None and rate is not None else None
+    if "reasoning" in request:
+        details["output_breakdown_usd"] = {
+            "reasoning": output_cost(reasoning) if outputs is not None else None,
+            "non_reasoning": output_cost(token_counts["non_reasoning_output"]),
+            "basis": "reported token split at the saved output rate, included in output"}
     if failed_gateway:
         details["token_billing_evidence"] = {"kind": "failed_gateway_model_tokens", "date": "2026-11-26",
                                              "source": "https://openrouter.ai/pricing"}

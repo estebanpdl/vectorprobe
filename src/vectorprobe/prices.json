@@ -1,7 +1,12 @@
 {
-  "version": "2026-11-26.5",
+  "version": "2026-11-26.6",
   "openrouter_endpoint_prices": true,
   "currency": "USD",
+  "reasoning_estimate": {
+    "date": "2026-11-26", "source": "Illustrative short-answer reasoning comparison",
+    "models": ["gpt-6-luna", "claude-sonnet-4-6", "gemini-2.5-flash-lite", "grok-4.3", "qwen/qwen3.8-27b"],
+    "input_floor": 512, "non_reasoning_output": 256, "reasoning_on": 2048
+  },
   "input_allowances": [
     {
       "provider": "openai",
@@ -77,6 +82,29 @@
     }
   ],
   "entries": [
+    {
+      "provider": "anthropic", "models": ["claude-sonnet-4-6"],
+      "tier": "standard", "region": "global", "route": "direct",
+      "retrieved": "2026-11-26", "effective": null,
+      "sources": ["https://platform.claude.com/docs/en/models/sonnet-4-6/overview",
+                  "https://platform.claude.com/docs/en/about-claude/pricing",
+                  "https://platform.claude.com/docs/en/build-with-claude/thinking"],
+      "usd_per_million": {"input": "3", "cached": "0.30", "write_short": "3.75", "write_long": "6", "output": "15"},
+      "usd_per_search": "0.010", "search_unit": "Billed web search request",
+      "input_limit": 1000000, "output_limit": 128000,
+      "token_rules": "The Messages maximum covers thinking and answer output. Cache reads and writes have separate input rates."
+    },
+    {
+      "provider": "gemini", "models": ["gemini-2.5-flash-lite"],
+      "tier": "standard", "region": "global", "route": "direct",
+      "retrieved": "2026-11-26", "effective": null,
+      "sources": ["https://aistudio.google.com/docs/models/gemini-2.5-flash-lite",
+                  "https://aistudio.google.com/docs/pricing", "https://aistudio.google.com/docs/thinking"],
+      "usd_per_million": {"input": "0.10", "cached": "0.01", "output": "0.40"},
+      "usd_per_search": null, "search_unit": "Provider-billed grounding request",
+      "input_limit": 1048576, "output_limit": 65536,
+      "token_rules": "Price candidate and thought tokens at the output rate. A dynamic thinking budget has no separately qualified hard ceiling."
+    },
     {
       "provider": "openai",
       "models": [

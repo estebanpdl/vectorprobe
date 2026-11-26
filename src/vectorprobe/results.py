@@ -10,6 +10,7 @@ from .journal import encode, timestamp
 from .providers.evidence import response_metadata
 from .providers.route_evidence import gateway_mismatches, gateway_route
 from .providers.search_evidence import search_evidence, search_record
+from .providers.reasoning_evidence import reasoning_record
 from .spend import outstanding
 
 
@@ -34,7 +35,7 @@ def _projection(directory, name, fault):
         stage.unlink(missing_ok=True)
 
 
-def _attempt_record(row, job, mode):
+def _attempt_record(row, job, mode, dispatch_order=None):
     observation = json.loads(row["observation"]) if row["observation"] else {}
     outcome = json.loads(row["outcome"]) if row["outcome"] else {}
     request = job.cell.request
@@ -48,6 +49,9 @@ def _attempt_record(row, job, mode):
     cost_kind = (accounting or billing or {}).get("kind", "unknown")
     evidence = outcome.pop("search_evidence", None)
     body = observation.get("body")
+    reasoning = outcome.pop("reasoning", None)
+    if reasoning is None and "reasoning" in request:
+        reasoning = reasoning_record(request, observation.get("delivery"), body, upstream=sdk.get("returned_upstream"))
     if evidence is None and observation.get("delivery") == "received" and isinstance(body, dict):
         # Finished receipts from older journals can be reinterpreted locally.
         evidence = search_evidence(job.provider, body, request["web_search"])
@@ -58,6 +62,8 @@ def _attempt_record(row, job, mode):
         "active_revision": row["active_revision"], "adapter": sdk.get("adapter", row["adapter"]),
         "sdk_version": sdk.get("sdk_version"), "request_id": sdk.get("request_id"),
         "transport_mode": mode, "state": row["state"], "status": outcome.get("status", row["state"]),
+        "reasoning": reasoning, "request_timeout": sdk.get("request_timeout", request.get("request_timeout")),
+        "dispatch_order": dispatch_order,
         "prepared_at": timestamp(row["prepared_at"]), "dispatched_at": timestamp(row["dispatched_at"]),
         "transport_started_at": timestamp(row["transport_started_at"]), "received_at": timestamp(row["received_at"]),
         "ended_at": timestamp(row["observed_at"]),
@@ -113,6 +119,9 @@ def _result(campaign, job, attempts, revisions, exposures):
         "active_revision": job.active_revision, "active_spec_digest": revisions[job.active_revision],
         "active_request_digest": active.request_digest, "admission_capability": first.capability,
         "capability": active.capability, "effective_request": request,
+        "reasoning": selected.get("reasoning") if selected else reasoning_record(request),
+        "request_timeout": selected.get("request_timeout", request.get("request_timeout")),
+        "dispatch_order": selected.get("dispatch_order"),
         "capability_matrix": request.get("capability_matrix"), "capability_reason": reason,
         "attempt_id": selected.get("attempt_id"), "attempt_count": len(attempts),
         "normal_attempts_remaining": job.normal_limit - sum(a["resend_of_attempt_id"] is None for a in attempts),
@@ -151,16 +160,19 @@ def project(db, directory, campaign, fault):
     with _projection(directory, "study.snapshot.json", fault) as stream:
         stream.write(encode(snapshot) + "\n")
     with _projection(directory, "results.jsonl", fault) as results, _projection(directory, "attempts.jsonl", fault) as ledger:
-        for job in campaign.jobs.values():
+        order = {row[0]: i for i, row in enumerate(db.execute(
+            "SELECT attempt_id FROM attempts WHERE dispatched_at IS NOT NULL ORDER BY dispatched_at, rowid"), 1)}
+        for position, job in enumerate(campaign.jobs.values(), 1):
             rows = db.execute("""SELECT a.*, e.state AS exposure, e.cost_usd, e.evidence, e.reservation_usd,
                                         e.price_snapshot, e.pricing_revision, e.accounting
                                  FROM attempts a JOIN exposures e USING(attempt_id)
                                  WHERE a.job_id=? ORDER BY ordinal""", (job.id,))
-            attempts = [_attempt_record(row, job, campaign.manifest["transport_mode"]) for row in rows]
+            attempts = [_attempt_record(row, job, campaign.manifest["transport_mode"], order.get(row["attempt_id"])) for row in rows]
             for record in attempts:
                 ledger.write(encode(record) + "\n")
             exposures = outstanding(db, job.id)
             result = _result(campaign, job, attempts, revisions, exposures)
+            result["planned_order"] = position
             results.write(encode(result) + "\n")
             counts[result["status"]] += 1
     sync_directory(directory)

@@ -2,10 +2,11 @@
 
 from .. import gateway_catalog
 from ..family_rules import check_generation
+from ..request_policy import effective_generation
 from ..schema import StudyError
 from ..settings import ENDPOINTS
 
-MATRIX_VERSION = "2026-11-26.4"
+MATRIX_VERSION = "2026-11-26.6"
 ANTHROPIC_SEARCH = "web_search_20250305"
 LEGACY_OPENAI = "openai-responses-fixture/1"
 ADAPTERS = {
@@ -21,10 +22,10 @@ ADAPTERS = {
 SAMPLING_CONTROLS = frozenset({"max_output_tokens", "temperature", "top_p"})
 CONTROLS = {
     "openai": SAMPLING_CONTROLS | {"reasoning_effort"},
-    "anthropic": SAMPLING_CONTROLS,
+    "anthropic": SAMPLING_CONTROLS | {"thinking_budget"},
     "gemini": SAMPLING_CONTROLS | {"thinking_level", "thinking_budget"},
     "xai": SAMPLING_CONTROLS | {"reasoning_effort"},
-    "mistral": SAMPLING_CONTROLS,
+    "mistral": SAMPLING_CONTROLS | {"reasoning_effort"},
     "openrouter": SAMPLING_CONTROLS | {"reasoning_effort"},
 }
 
@@ -36,11 +37,15 @@ def assess(request):
     if ((request["endpoint"], request["api_version"]) != ENDPOINTS[provider]
             or request.get("region") is not None or (provider != "openrouter" and request.get("route") is not None)):
         return "unsupported", "The direct mapping requires its default endpoint, API version and route"
-    unverified = sorted(request["generation"].keys() - CONTROLS[provider])
+    eligibility = request.get("reasoning", {}).get("eligibility")
+    if eligibility:
+        return eligibility["status"], eligibility["reason"]
+    generation = effective_generation(request)
+    unverified = sorted(generation.keys() - CONTROLS[provider])
     if unverified:
         return "unverified", "Generation settings outside the fixture matrix: " + ", ".join(unverified)
     try:
-        check_generation(provider, request["model"], request["generation"])
+        check_generation(provider, request["model"], generation)
     except StudyError as exc:
         return "unsupported", str(exc)
     if provider == "openrouter":

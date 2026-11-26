@@ -43,6 +43,8 @@ max_attempts=1
 max_in_flight=1
 [providers.xai]
 models=["grok-4.3"]
+[providers.xai.generation]
+reasoning_effort="none"
 [providers.mistral]
 models=["mistral-small-2603"]
 [providers.openrouter]
@@ -240,6 +242,8 @@ class ExtendedCampaignTests(StudyCase):
                 self.assertEqual(account(req, prices, {"body": body, "reported_charge": charge}, outcome)[:2],
                                  ("settled", charge["amount"]))
         x = target("xai")
+        self.assertIsNone(quote(x, snapshot(catalog, x)).bound)
+        x = target("xai", generation={"max_output_tokens": 43, "reasoning_effort": "none"})
         rates = snapshot(catalog, x)["entry"]
         self.assertEqual([token_rate(rates, "output", n) for n in (199999, 200000)], [Decimal("2.50"), Decimal("5")])
         self.assertEqual(quote(x, snapshot(catalog, x)).bound, Decimal("2.500215"))

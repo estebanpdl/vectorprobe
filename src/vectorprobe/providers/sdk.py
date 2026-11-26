@@ -9,6 +9,7 @@ from ..auth.schema import require_key
 from ..settings import ENDPOINTS
 from .evidence import is_error_response, received_error, response_metadata, successful
 from .redaction import sanitize
+from .reasoning_evidence import reasoning_record
 from .requests import OPERATIONS, PACKAGES, prepare
 from .route_evidence import reported_charge
 from .search_evidence import search_evidence, search_record
@@ -37,7 +38,7 @@ def _send(provider, arguments, key, http, timeout):
         with Anthropic(api_key=key, base_url="https://api.anthropic.com", max_retries=0,
                        default_headers={"anthropic-version": ENDPOINTS["anthropic"][1]},
                        timeout=timeout, http_client=http) as client:
-            client.messages.with_raw_response.create(**arguments)
+            client.messages.with_raw_response.create(**arguments, timeout=timeout)
     elif provider == "gemini":
         from google import genai
         from google.genai import types
@@ -126,6 +127,8 @@ def collect(request, key, timeout, transport=None):
                                   upstream=receipt.get("returned_upstream")))
     receipt["reported_charge"] = reported_charge(provider, body, failed=receipt["receipt"] == "received_error",
                                                  search=request["web_search"])
+    delivery = "received" if receipt["receipt"] == "received_error" else receipt["receipt"]
+    receipt["reasoning"] = reasoning_record(request, delivery, body, upstream=receipt.get("returned_upstream"))
     receipt["search"] = search_record(request | {"wire": wire.request}, receipt["receipt"],
                                       receipt.pop("search_evidence", None), "offline" if fixture else "direct")
     if isinstance(body, dict) and receipt["request_id"] is None:

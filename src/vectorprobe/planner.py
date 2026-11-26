@@ -11,6 +11,8 @@ from . import gateway_catalog
 from .providers import capabilities
 from .providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess
 from .providers.requests import OPERATIONS, fixture_wire
+from .pricing import load_catalog, snapshot
+from .request_policy import admission_policy
 from .schema import StudyError
 from .study import Study
 
@@ -30,6 +32,11 @@ class Coordinate:
     repetition_index: int
 
 
+@dataclass(frozen=True)
+class ReasoningCoordinate(Coordinate):
+    reasoning_requested: bool
+
+
 def job_identity(run_id: str, coordinate: Coordinate, request_digest: str) -> str:
     return digest("job", {"run_id": run_id, "coordinate": asdict(coordinate), "request_digest": request_digest})
 
@@ -37,7 +44,8 @@ def job_identity(run_id: str, coordinate: Coordinate, request_digest: str) -> st
 def research_digest(request: dict) -> str:
     if not isinstance(request, dict):
         raise ValueError("expected a saved request object")
-    provenance = {"adapter", "sdk", "sdk_version", "capability_matrix", "capability_reason", "gateway_endpoint", "gateway_zdr"}
+    provenance = {"adapter", "sdk", "sdk_version", "capability_matrix", "capability_reason", "gateway_endpoint",
+                  "gateway_zdr", "reasoning", "generation_policy", "request_timeout"}
     return digest("research-request", {key: value for key, value in request.items() if key not in provenance})
 
 
@@ -94,76 +102,138 @@ def offline_mapping(request: dict) -> dict:
             "wire": fixture_wire(request), **provenance}
 
 
-def _gateway_targets(study, run_id):
+def _saved_cells(study, run_id):
+    directory = study.output / run_id
+    if not (directory / "journal.sqlite").is_file():
+        return {}
+    from .campaign import read_campaign
+    from .journal import connect
+    with connect(directory, readonly=True) as db:
+        jobs = read_campaign(db, run_id).jobs.values()
+        return {job.cell.admission.coordinate: job.cell for job in jobs}
+
+
+def requires_zdr(request):
+    return bool(request.get("gateway_zdr") or (request.get("wire") or {}).get("provider", {}).get("zdr"))
+
+
+def same_intent(old, proposed):
+    fields = ("provider", "model", "api_version", "endpoint", "region", "route", "generation", "system_prompt",
+              "prompt", "web_search", "search_options")
+    return all(old[k] == proposed[k] for k in fields) and requires_zdr(old) == requires_zdr(proposed)
+
+
+def _gateway_targets(study, admitted):
     targets = [t for t in study.targets if t.provider == "openrouter"]
     if not targets:
         return {}
     saved = {}
-    legacy_zdr = set()
-    directory = study.output / run_id
-    if (directory / "journal.sqlite").is_file():
-        from .campaign import read_campaign
-        from .journal import connect
-        with connect(directory, readonly=True) as db:
-            for job in read_campaign(db, run_id).jobs.values():
-                request = job.cell.request
-                facts = request.get("gateway_endpoint")
-                if facts:
-                    saved[facts["model"]] = facts
-                elif request["provider"] == "openrouter" and (request.get("wire") or {}).get("provider", {}).get("zdr"):
-                    legacy_zdr.add(request["model"])
+    saved_zdr = set()
+    for cell in admitted.values():
+        req = cell.request
+        if req["provider"] == "openrouter":
+            if facts := req.get("gateway_endpoint"):
+                saved[req["model"]] = facts
+            if requires_zdr(req):
+                saved_zdr.add(req["model"])
     path = gateway_catalog.sidecar(study.source_path) if study.source_path else None
     catalog = None
     selected = {}
     for target in targets:
         prior = saved.get(target.model)
-        zdr = target.zdr if target.zdr is not None else target.model in legacy_zdr
+        zdr = target.zdr if target.zdr is not None else target.model in saved_zdr
         if prior and (target.route is None or target.route == prior["tag"]):
-            gateway_catalog.validate_endpoint(prior, target.generation, any(study.search), zdr)
-            selected[target.model] = prior, zdr
-            continue
-        if catalog is None:
-            catalog = gateway_catalog.read_snapshot(path if path and path.exists() else gateway_catalog.BUNDLED)
-        facts = gateway_catalog.select_endpoint(catalog, target.model, target.route, zdr, target.generation, any(study.search))
+            facts = prior
+        else:
+            if catalog is None:
+                catalog = gateway_catalog.read_snapshot(path if path and path.exists() else gateway_catalog.BUNDLED)
+            try:
+                facts = gateway_catalog.select_endpoint(catalog, target.model, target.route, zdr, target.generation,
+                                                        any(study.search), reasoning=study.reasoning, searches=study.search)
+            except StudyError as exc:
+                if study.reasoning == (None,):
+                    raise
+                facts = {"unavailable": str(exc)}
         selected[target.model] = facts, zdr
     return selected
 
 
+def _request(study, query, target, search, gateway):
+    request = {"provider": target.provider, "model": target.model, "api_version": target.api_version,
+               "endpoint": target.endpoint, "region": target.region, "route": target.route,
+               "generation": target.generation, "system_prompt": study.system_prompt, "prompt": query.text,
+               "web_search": search, "search_options": target.search if search else {}}
+    if gateway:
+        facts, zdr = gateway
+        if "tag" in facts:
+            request.update(route=facts["tag"], gateway_endpoint=facts)
+        if zdr:
+            request["gateway_zdr"] = True
+    return request
+
+
+def _qualify(request, study, assignment, catalogs, gateway):
+    entry = {}
+    for catalog in catalogs:
+        # A price-only supplement may not establish an API maximum.
+        facts = snapshot(catalog, request)["entry"] or {}
+        if facts.get("output_limit") or not entry:
+            entry = facts
+        if entry.get("output_limit"):
+            break
+    request = request | admission_policy(request, assignment, entry, timeout=study.operations.request_timeout_seconds)
+    if gateway and "unavailable" in gateway[0]:
+        request["reasoning"]["eligibility"] = {"status": "unverified", "reason": gateway[0]["unavailable"]}
+    if (assignment is None and "eligibility" not in request["reasoning"]
+            and (request["provider"] == "openrouter" or study.transport == "direct")):
+        status, reason = capabilities.assess(request)
+        if status != "supported":
+            raise StudyError(f"{request['provider']} {request['model']}: {reason}")
+    request.update(offline_mapping(request))
+    status = "supported"
+    if request["wire"] is None:
+        status = "unsupported" if assess(request)[0] == "unsupported" else "unverified"
+    return request, research_digest(request), status
+
+
 def compile_plan(study: Study) -> Plan:
     run_id = campaign_id(study.id, study.key)
-    gateways = _gateway_targets(study, run_id)
+    saved = _saved_cells(study, run_id)
+    gateways = _gateway_targets(study, saved)
+    catalogs = [load_catalog()]
+    if study.budget.price_catalog:
+        catalogs.insert(0, load_catalog(study.budget.price_catalog))
+    conditions = list(product(study.search, study.reasoning))
+    if len(conditions) == 4:
+        conditions = [conditions[i] for i in (0, 3, 1, 2)]
     cells = []
-    for query, target in product(study.queries, study.targets):
-        requests = {}
-        for search in study.search:
-            request = {
-                "provider": target.provider, "model": target.model,
-                "api_version": target.api_version, "endpoint": target.endpoint,
-                "region": target.region, "route": target.route, "generation": target.generation,
-                "system_prompt": study.system_prompt, "prompt": query.text,
-                "web_search": search, "search_options": target.search if search else {},
-            }
-            if target.provider == "openrouter":
-                facts, zdr = gateways[target.model]
-                request.update(route=facts["tag"], gateway_endpoint=facts)
-                if zdr:
-                    request["gateway_zdr"] = True
-            if target.provider == "openrouter" or study.transport == "direct":
-                status, reason = capabilities.assess(request)
-                if status != "supported":
-                    raise StudyError(f"{target.provider} {target.model}: {reason}")
-            request.update(offline_mapping(request))
-            capability = "supported"
-            if request["wire"] is None:
-                capability = "unsupported" if assess(request)[0] == "unsupported" else "unverified"
-            requests[search] = (request, research_digest(request), capability)
-        for repetition, search in product(range(1, study.repetitions + 1), study.search):
-            request, fingerprint, capability = requests[search]
-            coord = Coordinate(query.id, target.provider, target.model, search, repetition)
-            job_id = job_identity(run_id, coord, fingerprint)
-            admission = Admission(run_id, job_id, coord, fingerprint, query.language, query.narrative,
-                                  query.variant, query.tags, capability)
-            cells.append(Cell(admission, request, target.endpoint_explicit))
+    for group, (query, target) in enumerate(product(study.queries, study.targets)):
+        mappings = {}
+        gateway = gateways.get(target.model) if target.provider == "openrouter" else None
+        for repetition in range(1, study.repetitions + 1):
+            offset = (group + repetition - 1) % len(conditions) if study.reasoning != (None,) else 0
+            for search, assignment in conditions[offset:] + conditions[:offset]:
+                parts = (query.id, target.provider, target.model, search, repetition)
+                coord = Coordinate(*parts) if assignment is None else ReasoningCoordinate(*parts, assignment)
+                request = _request(study, query, target, search, gateway)
+                prior = saved.get(coord)
+                if prior and prior.request["adapter"] != "unimplemented/1" and same_intent(prior.request, request):
+                    a = prior.admission
+                    if (a.language, a.narrative, a.variant, a.tags) == (query.language, query.narrative, query.variant, query.tags):
+                        if "reasoning" not in prior.request:
+                            cells.append(prior)
+                            continue
+                        mapping = offline_mapping(prior.request)
+                        if (mapping["wire"], mapping["operation"]) == (prior.request["wire"], prior.request["operation"]):
+                            cells.append(prior)
+                            continue
+                if (search, assignment) not in mappings:
+                    mappings[search, assignment] = _qualify(request, study, assignment, catalogs, gateway)
+                request, fingerprint, capability = mappings[search, assignment]
+                job_id = job_identity(run_id, coord, fingerprint)
+                admission = Admission(run_id, job_id, coord, fingerprint, query.language, query.narrative,
+                                      query.variant, query.tags, capability)
+                cells.append(Cell(admission, request, target.endpoint_explicit))
     return Plan(study, run_id, tuple(cells))
 
 

@@ -113,6 +113,8 @@ def _reconcile_receipts(db, campaign, locator, supplied):
         result = previous_outcome
         if job.provider == "openrouter" and success:
             result = normalize(job, observed)
+            if "reasoning" in previous_outcome:
+                result["reasoning"] = previous_outcome["reasoning"]
         elif request["web_search"]:
             search = search_evidence(job.provider, body, True)
             result = previous_outcome | {"observed": search["observed"], "search_evidence": search}
