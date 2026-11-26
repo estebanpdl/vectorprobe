@@ -145,12 +145,15 @@ class SearchCampaignTests(StudyCase):
             outcome.pop("search_evidence")
             db.execute("UPDATE attempts SET outcome=?", (json.dumps(outcome),))
         proposal = compile_plan(replace(study, search=(False, True)))
-        self.assertEqual(publish(proposal, Mock(side_effect=AssertionError), silent), {"answered": 1, "unverified": 1})
+        send = Mock(return_value=openai_response())
+        self.assertEqual(publish(proposal, send, silent), {"answered": 2})
+        send.assert_called_once()
         off, on = records(directory)
         self.assertEqual((off["job_id"], off["active_revision"], off["search"]["off_condition_evidence"]),
                          (old.cells[0].admission.job_id, 1, True))
         self.assertEqual(len(off["search"]["occurrences"]), 8)
-        self.assertIsNone(on["attempt_id"])
+        self.assertIsNotNone(on["attempt_id"])
+        self.assertTrue(on["search_requested"])
 
     def test_saved_anthropic_and_gemini_placeholders_activate_only_on_resume(self):
         study = self.study(PAIRED)
@@ -176,18 +179,18 @@ class SearchCampaignTests(StudyCase):
         self.assertTrue(all(row["search_requested"] and row["plan_revision"] == 2 for row in rows[2:]))
         resume(self.path, Mock(side_effect=AssertionError), silent)
 
-    def test_unqualified_model_unsupported_tool_and_endpoint_stay_undispatched(self):
+    def test_new_model_runs_while_unsupported_tool_and_endpoint_stay_undispatched(self):
         study = self.study(PAIRED)
         gemini = replace(study.targets[2], model="unlisted-model")
         wrong_endpoint = replace(study.targets[0], endpoint="https://api.openai.com/v1/other")
         wrong_tool = replace(study.targets[1], search={"tool_version": "unmapped-tool"})
         plan = compile_plan(replace(study, targets=(gemini, wrong_endpoint, wrong_tool)))
         calls = Mock(side_effect=fake_transport)
-        self.assertEqual(publish(plan, calls, silent), {"unsupported": 3, "unverified": 2, "answered": 1})
-        calls.assert_called_once()
+        self.assertEqual(publish(plan, calls, silent), {"unsupported": 3, "answered": 3})
+        self.assertEqual(calls.call_count, 3)
         for row in records(study.output / plan.run_id):
             if row["status"] == "answered":
-                self.assertFalse(row["search_requested"])
+                self.assertTrue(row["provider"] == "gemini" or not row["search_requested"])
                 continue
             self.assertEqual(row["admission_capability"], row["status"])
             self.assertTrue(row["capability_reason"])

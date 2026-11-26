@@ -16,13 +16,16 @@ from xai_sdk.sync.chat import Chat
 def arguments(model, prompt, system, generation, search):
     messages = [chat.system(system)] if system is not None else []
     settings = generation.copy()
+    if "reasoning_effort" in settings:
+        settings["reasoning_effort"] = "EFFORT_" + settings["reasoning_effort"].upper()
+    elif model == "grok-4.3":
+        settings["reasoning_effort"] = "EFFORT_NONE"
     if "max_output_tokens" in settings:
         settings["max_tokens"] = settings.pop("max_output_tokens")
     if search:
         settings.update(tools=[tools.web_search()], tool_choice={"mode": "TOOL_MODE_AUTO"},
                         include=["INCLUDE_OPTION_WEB_SEARCH_CALL_OUTPUT", "INCLUDE_OPTION_INLINE_CITATIONS"])
     return {"messages": [*messages, chat.user(prompt)], "model": model, "service_tier": "SERVICE_TIER_DEFAULT",
-            "reasoning_effort": "EFFORT_NONE",
             "store_messages": False, **settings}
 
 

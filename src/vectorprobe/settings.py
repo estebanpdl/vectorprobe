@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from .schema import StudyError, integer, number, strings, table, text
+from .family_rules import check_generation
 
 
 # Endpoint and API identities shared by planning and the direct adapters.
@@ -15,7 +16,7 @@ ENDPOINTS = {
     "mistral": ("https://api.mistral.ai/v1/conversations", "v1"),
     "openrouter": ("https://openrouter.ai/api/v1/responses", "v1"),
 }
-GENERATION_KEYS = {"max_output_tokens", "temperature", "top_p", "reasoning_effort"}
+GENERATION_KEYS = {"max_output_tokens", "temperature", "top_p", "reasoning_effort", "thinking_level", "thinking_budget"}
 SEARCH_KEYS = {
     "openai": {"search_context_size"},
     "anthropic": {"tool_version", "max_uses"},
@@ -39,6 +40,8 @@ class Target:
     requests_per_minute: int
     max_in_flight: int
     endpoint_explicit: bool = False
+    zdr: bool | None = None
+    price: dict | None = None
 
 
 def generation_settings(raw: dict, where: str) -> dict:
@@ -49,7 +52,13 @@ def generation_settings(raw: dict, where: str) -> dict:
             values[key] = integer(value, field)
         elif key in ("temperature", "top_p"):
             values[key] = number(value, field, 2.0 if key == "temperature" else 1.0)
-        elif text(value, field) not in {"none", "minimal", "low", "medium", "high", "xhigh"}:
+        elif key == "thinking_budget":
+            if type(value) is not int or value < -1:
+                raise StudyError(f"{field}: expected -1 or a nonnegative integer")
+        elif key == "thinking_level":
+            if text(value, field) not in {"minimal", "low", "medium", "high", "xhigh"}:
+                raise StudyError(f"{field}: unrecognized Gemini thinking level")
+        elif text(value, field) not in {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}:
             raise StudyError(f"{field}: unrecognized reasoning effort")
     return values
 
@@ -64,17 +73,6 @@ def search_settings(raw: dict, provider: str, where: str) -> dict:
         if key == "search_context_size" and value not in {"low", "medium", "high"}:
             raise StudyError(f"{where}.{key}: expected low, medium or high")
     return values
-
-
-def check_anthropic_generation(model: str, values: dict) -> None:
-    if "max_output_tokens" not in values:
-        raise StudyError("Anthropic requires a positive max_output_tokens")
-    sampling = {"temperature", "top_p"} & values.keys()
-    if sampling:
-        if model not in {"claude-haiku-4-5-20251001", "claude-haiku-4-5"}:
-            raise StudyError("Anthropic sampling settings are unqualified for this model")
-        if len(sampling) > 1 or values.get("temperature", 0) > 1:
-            raise StudyError("Select one Anthropic sampling setting in the range [0, 1]")
 
 
 def _endpoint(provider: str, cfg: dict, where: str) -> str:
@@ -95,7 +93,11 @@ def _endpoint(provider: str, cfg: dict, where: str) -> str:
 
 def _targets(provider: str, raw: dict, defaults: dict) -> list[Target]:
     where = f"providers.{provider}"
-    cfg = table(raw, where, {"models", "endpoint", "region", "generation", "search", "model_settings", "limits"})
+    allowed = {"models", "endpoint", "region", "generation", "search", "model_settings", "limits"}
+    cfg = table(raw, where, allowed | ({"zdr"} if provider == "openrouter" else set()))
+    zdr = cfg.get("zdr")
+    if "zdr" in cfg and type(zdr) is not bool:
+        raise StudyError(f"{where}.zdr: expected a boolean")
     models = strings(cfg.get("models"), f"{where}.models", distinct=True)
     endpoint = _endpoint(provider, cfg, where)
     region = text(cfg["region"], f"{where}.region") if "region" in cfg else None
@@ -108,20 +110,21 @@ def _targets(provider: str, raw: dict, defaults: dict) -> list[Target]:
     targets = []
     for model in models:
         name = f"{where}.model_settings.{model}"
-        keys = {"generation", "search", "route"} if provider == "openrouter" else {"generation", "search"}
+        keys = {"generation", "search", "route"} if provider == "openrouter" else {"generation", "search", "price"}
         opts = table(overrides.get(model, {}), name, keys)
         effective = generation | generation_settings(opts.get("generation", {}), f"{name}.generation")
-        if "reasoning_effort" in effective and provider not in {"openai", "openrouter"}:
-            raise StudyError(f"{name}: no established reasoning_effort mapping for {provider}")
-        if provider == "anthropic":
-            check_anthropic_generation(model, effective)
-        if provider == "openrouter" and (":" in model or "@" in model or "~" in model
+        check_generation(provider, model, effective)
+        if provider == "openrouter" and (model.endswith((":online", ":nitro", ":floor")) or "@" in model or "~" in model
                                         or model in {"openrouter/auto", "openrouter/free", "openrouter/bodybuilder", "openrouter/fusion"}):
             raise StudyError(f"{name}: select one literal model without a routing or search alias")
         route = text(opts["route"], f"{name}.route") if "route" in opts else None
         effective_search = search | search_settings(opts.get("search", {}), provider, f"{name}.search")
+        price = opts.get("price")
+        if "price" in opts:
+            from .model_prices import operator_price
+            price = operator_price(provider, model, price)
         targets.append(Target(provider, model, endpoint, ENDPOINTS[provider][1], region,
-                              route, effective, effective_search, rpm, concurrency, "endpoint" in cfg))
+                              route, effective, effective_search, rpm, concurrency, "endpoint" in cfg, zdr, price))
     return targets
 
 

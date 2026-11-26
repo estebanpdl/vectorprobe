@@ -53,9 +53,28 @@ route = "mistral/zdr"
 engine = "exa"
 ```
 
-Grok samples once with reasoning disabled. `grpc_status` records its RPC status, and `raw_format = "protobuf_json"` labels response messages. Mistral starts a new conversation with `store=false`. Its standard `web_search` tool can return references and connector counts. OpenRouter pins one upstream, disables fallback and the legacy web plugin, and limits Exa fast search to one use and one result. A gateway answer with a conflicting model or route has status `route_mismatch`. The answer and receipt remain available for inspection.
+Grok 4.3 samples once with reasoning disabled by default. Other Grok models use their own default effort unless the study selects one. `grpc_status` records the RPC status, and `raw_format = "protobuf_json"` labels response messages. Mistral starts a new conversation with `store=false`. Its standard `web_search` tool can return references and connector counts. OpenRouter pins one upstream, disables fallback and the legacy web plugin, and limits Exa fast search to one use and one result. A gateway answer with a conflicting model or route has status `route_mismatch`. The answer and receipt remain available for inspection.
 
 The built-in catalog can bound the two direct search-off routes with an explicit output limit. The two direct search-on routes have no enforced limit on search invocations. Both OpenRouter conditions can incur an external upstream charge. An existing capped campaign needs a price catalog covering the new route before a placeholder can activate. Keep the existing campaign directory and set `[budget].price_catalog` to a dated catalog file to admit that policy change.
+
+## Add models to a study
+
+Add a literal model ID to the selected provider’s `models` list. OpenAI, Anthropic, Gemini, xAI and Mistral use provider-specific endpoints. Preflight checks the configured controls, including known sampling and reasoning restrictions. Direct account access is established by the provider response.
+
+For OpenRouter, run `vectorprobe refresh-models study.toml` when adding a new model. The command retrieves public metadata and writes `study.openrouter.json` beside the TOML. Validation and estimation then run offline. Preflight checks text modalities, generation parameters, output limits and search support. Set `zdr = true` under `[providers.openrouter]` for a strict ZDR inference route. An optional model-specific `route` selects an exact upstream. Otherwise the planner pins an eligible endpoint using input price, output price and tag, in that order. The campaign keeps the selected facts and retrieval time.
+
+The local catalog supplies dated USD prices. A direct model without a published price can run under an unlimited budget. Its receipt keeps token counts and any provider-reported charge. This example supplies prices for a selected model.
+
+```toml
+[providers.anthropic.model_settings."claude-sonnet-5-5".price]
+date = 2026-11-26
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+input_per_million = "2"
+output_per_million = "10"
+search_per_unit = "0.010"
+```
+
+Each rate is optional. The supplied token rates are flat USD per million for their named components. A finite cap still requires limits and rates for all billable components. Use `vectorprobe reconcile study.toml` to apply missing prices to successful recorded receipts. The journal retains the original exposure snapshot and records the supplemental tariff and the previous accounting state.
 
 ## Supply prompts
 

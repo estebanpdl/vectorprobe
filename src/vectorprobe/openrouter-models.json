@@ -1,0 +1,3608 @@
+{
+  "format": 1,
+  "retrieved_at": "2026-11-26T19:17:53+00:00",
+  "sources": [
+    "https://openrouter.ai/api/v1/models",
+    "https://openrouter.ai/api/v1/endpoints/zdr"
+  ],
+  "models": {
+    "mistralai/mistral-small-2603": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "source": "https://openrouter.ai/api/v1/models/mistralai/mistral-small-2603/endpoints",
+      "endpoints": [
+        {
+          "tag": "mistral/eu",
+          "provider": "Mistral",
+          "context": 262144,
+          "max_output": 209715,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": false,
+            "supported_efforts": [
+              "high",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.165",
+            "completion": "0.66",
+            "input_cache_read": "0.0165",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000165",
+            "completion": "0.00000066",
+            "input_cache_read": "0.0000000165",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "mistral/us",
+          "provider": "Mistral",
+          "context": 262144,
+          "max_output": 209715,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": false,
+            "supported_efforts": [
+              "high",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.165",
+            "completion": "0.66",
+            "input_cache_read": "0.0165",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000165",
+            "completion": "0.00000066",
+            "input_cache_read": "0.0000000165",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "mistral/zdr",
+          "provider": "Mistral",
+          "context": 262144,
+          "max_output": 209715,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": false,
+            "supported_efforts": [
+              "high",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.15",
+            "completion": "0.6",
+            "input_cache_read": "0.015",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000015",
+            "completion": "0.0000006",
+            "input_cache_read": "0.000000015",
+            "discount": 0
+          }
+        }
+      ]
+    },
+    "reflection/beam-1.0-501b-a23b": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "source": "https://openrouter.ai/api/v1/models/reflection/beam-1.0-501b-a23b/endpoints",
+      "endpoints": [
+        {
+          "tag": "baseten/fp4",
+          "provider": "BaseTen",
+          "context": 1048576,
+          "max_output": 131072,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": true,
+            "supported_efforts": [
+              "max",
+              "xhigh",
+              "high",
+              "medium",
+              "low"
+            ],
+            "default_effort": "max"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.4",
+            "completion": "1.2",
+            "input_cache_read": "0.04",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000004",
+            "completion": "0.0000012",
+            "input_cache_read": "0.00000004",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "coreweave/nvfp4",
+          "provider": "CoreWeave",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": true,
+            "supported_efforts": [
+              "max",
+              "xhigh",
+              "high",
+              "medium",
+              "low"
+            ],
+            "default_effort": "max"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.3",
+            "completion": "1",
+            "input_cache_read": "0.04",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000003",
+            "completion": "0.000001",
+            "input_cache_read": "0.00000004",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "digitalocean",
+          "provider": "DigitalOcean",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": true,
+            "supported_efforts": [
+              "max",
+              "xhigh",
+              "high",
+              "medium",
+              "low"
+            ],
+            "default_effort": "max"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.4",
+            "completion": "1.2",
+            "input_cache_read": "0.04",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000004",
+            "completion": "0.0000012",
+            "input_cache_read": "0.00000004",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "nebius/fp4",
+          "provider": "Nebius",
+          "context": 1048576,
+          "max_output": 131072,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": true,
+            "supported_efforts": [
+              "max",
+              "xhigh",
+              "high",
+              "medium",
+              "low"
+            ],
+            "default_effort": "max"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.25",
+            "completion": "1",
+            "input_cache_read": "0.05",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000025",
+            "completion": "0.000001",
+            "input_cache_read": "0.00000005",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "together",
+          "provider": "Together",
+          "context": 1048576,
+          "max_output": 131072,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": true,
+            "supported_efforts": [
+              "max",
+              "xhigh",
+              "high",
+              "medium",
+              "low"
+            ],
+            "default_effort": "max"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.4",
+            "completion": "1.2",
+            "input_cache_read": "0.04",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000004",
+            "completion": "0.0000012",
+            "input_cache_read": "0.00000004",
+            "discount": 0
+          }
+        }
+      ]
+    },
+    "deepseek/deepseek-v4.1-flash": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "source": "https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash/endpoints",
+      "endpoints": [
+        {
+          "tag": "alibaba",
+          "provider": "Alibaba",
+          "context": 1000000,
+          "max_output": 393216,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "seed",
+            "stop",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": false,
+          "prices": {
+            "prompt": "0.09",
+            "completion": "0.36",
+            "input_cache_read": "0.0018",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000009",
+            "completion": "0.00000036",
+            "input_cache_read": "0.0000000018",
+            "discount": 0,
+            "overrides": [
+              {
+                "utc_start": 0,
+                "utc_end": 1400,
+                "prompt": "0.00000018",
+                "completion": "0.00000072",
+                "input_cache_read": "0.0000000036"
+              },
+              {
+                "utc_start": 1400,
+                "utc_end": 0,
+                "prompt": "0.00000009",
+                "completion": "0.00000036",
+                "input_cache_read": "0.0000000018"
+              }
+            ]
+          }
+        },
+        {
+          "tag": "baidu/fp8",
+          "provider": "Baidu",
+          "context": 1048576,
+          "max_output": 393216,
+          "parameters": [
+            "include_reasoning",
+            "max_tokens",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": false,
+          "prices": {
+            "prompt": "0.0507",
+            "completion": "0.2028",
+            "input_cache_read": "0.001014",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000000507",
+            "completion": "0.0000002028",
+            "input_cache_read": "0.000000001014",
+            "discount": "0.831"
+          }
+        },
+        {
+          "tag": "baseten",
+          "provider": "BaseTen",
+          "context": 1048576,
+          "max_output": 262144,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "parallel_tool_calls",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.3",
+            "completion": "1.2",
+            "input_cache_read": "0.007",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000003",
+            "completion": "0.0000012",
+            "input_cache_read": "0.000000007",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "baseten/us",
+          "provider": "BaseTen",
+          "context": 1048576,
+          "max_output": 262144,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "parallel_tool_calls",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.3",
+            "completion": "1.2",
+            "input_cache_read": "0.007",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000003",
+            "completion": "0.0000012",
+            "input_cache_read": "0.000000007",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "cloudflare",
+          "provider": "Cloudflare",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.1",
+            "completion": "0.9",
+            "input_cache_read": "0.03",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000001",
+            "completion": "0.0000009",
+            "input_cache_read": "0.00000003",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "cohere/fp8",
+          "provider": "Cohere",
+          "context": 1048576,
+          "max_output": 384000,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "parallel_tool_calls",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.195",
+            "completion": "0.66",
+            "input_cache_read": "0.003",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000195",
+            "completion": "0.00000066",
+            "input_cache_read": "0.000000003",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "coreweave/fp8",
+          "provider": "CoreWeave",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.13",
+            "completion": "0.59",
+            "input_cache_read": "0.002",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000013",
+            "completion": "0.00000059",
+            "input_cache_read": "0.000000002",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "crusoe/fp8",
+          "provider": "Crusoe",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.1885",
+            "completion": "0.78",
+            "input_cache_read": "0.00455",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000001885",
+            "completion": "0.00000078",
+            "input_cache_read": "0.00000000455",
+            "discount": "0.35"
+          }
+        },
+        {
+          "tag": "deepinfra/fp8",
+          "provider": "DeepInfra",
+          "context": 1048576,
+          "max_output": 393216,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.14",
+            "completion": "0.42",
+            "input_cache_read": "0.0042",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000014",
+            "completion": "0.00000042",
+            "input_cache_read": "0.0000000042",
+            "discount": "0.3"
+          }
+        },
+        {
+          "tag": "deepinfra/fp8/flex",
+          "provider": "DeepInfra",
+          "context": 1048576,
+          "max_output": 393216,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.112",
+            "completion": "0.336",
+            "input_cache_read": "0.00336",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000112",
+            "completion": "0.000000336",
+            "input_cache_read": "0.00000000336",
+            "discount": "0.3"
+          }
+        },
+        {
+          "tag": "deepinfra/fp8/priority",
+          "provider": "DeepInfra",
+          "context": 1048576,
+          "max_output": 393216,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.21",
+            "completion": "0.63",
+            "input_cache_read": "0.0063",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000021",
+            "completion": "0.00000063",
+            "input_cache_read": "0.0000000063",
+            "discount": "0.3"
+          }
+        },
+        {
+          "tag": "digitalocean",
+          "provider": "DigitalOcean",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.225",
+            "completion": "0.9",
+            "input_cache_read": "0.0045",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000225",
+            "completion": "0.0000009",
+            "input_cache_read": "0.0000000045",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "featherless/fp8",
+          "provider": "Featherless",
+          "context": 262144,
+          "max_output": 32768,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.3",
+            "completion": "1.2",
+            "input_cache_read": "0.03",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000003",
+            "completion": "0.0000012",
+            "input_cache_read": "0.00000003",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "fireworks",
+          "provider": "Fireworks",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.3",
+            "completion": "1.2",
+            "input_cache_read": "0.006",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000003",
+            "completion": "0.0000012",
+            "input_cache_read": "0.000000006",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "fireworks/spot",
+          "provider": "Fireworks",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.15",
+            "completion": "0.6",
+            "input_cache_read": "0.003",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000015",
+            "completion": "0.0000006",
+            "input_cache_read": "0.000000003",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "fireworks/us",
+          "provider": "Fireworks",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.45",
+            "completion": "1.8",
+            "input_cache_read": "0.009",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000045",
+            "completion": "0.0000018",
+            "input_cache_read": "0.000000009",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "google-vertex/global",
+          "provider": "Google",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": false,
+          "prices": {
+            "prompt": "0.3",
+            "completion": "1.2",
+            "input_cache_read": "0.03",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000003",
+            "completion": "0.0000012",
+            "input_cache_read": "0.00000003",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "inference-net/fp8",
+          "provider": "InferenceNet",
+          "context": 1040000,
+          "max_output": 393216,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.103",
+            "completion": "0.6",
+            "input_cache_read": "0.008",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000103",
+            "completion": "0.0000006",
+            "input_cache_read": "0.000000008",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "inference-net/us",
+          "provider": "InferenceNet",
+          "context": 1040000,
+          "max_output": 393216,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.103",
+            "completion": "0.6",
+            "input_cache_read": "0.008",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000103",
+            "completion": "0.0000006",
+            "input_cache_read": "0.000000008",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "ionstream",
+          "provider": "Ionstream",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.2",
+            "completion": "0.7",
+            "input_cache_read": "0.02",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000002",
+            "completion": "0.0000007",
+            "input_cache_read": "0.00000002",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "makora/fp8",
+          "provider": "Makora",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.26",
+            "completion": "1.17",
+            "input_cache_read": "0.0058",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000026",
+            "completion": "0.00000117",
+            "input_cache_read": "0.0000000058",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "mancer/fp8",
+          "provider": "Mancer 2",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_a",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.2125",
+            "completion": "0.75",
+            "input_cache_read": "0.075",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000002125",
+            "completion": "0.00000075",
+            "input_cache_read": "0.000000075",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "modal",
+          "provider": "Modal",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "include_reasoning",
+            "max_tokens",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.3",
+            "completion": "1.2",
+            "input_cache_read": "0.03",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000003",
+            "completion": "0.0000012",
+            "input_cache_read": "0.00000003",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "nebius/fp8",
+          "provider": "Nebius",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.24",
+            "completion": "0.96",
+            "input_cache_read": "0.008",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000024",
+            "completion": "0.00000096",
+            "input_cache_read": "0.000000008",
+            "discount": "0.2"
+          }
+        },
+        {
+          "tag": "novita/fp8",
+          "provider": "Novita",
+          "context": 1048576,
+          "max_output": 393216,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": false,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": false,
+          "prices": {
+            "prompt": "0.15",
+            "completion": "0.6",
+            "input_cache_read": "0.003",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000015",
+            "completion": "0.0000006",
+            "input_cache_read": "0.000000003",
+            "discount": "0.5"
+          }
+        },
+        {
+          "tag": "open-inference/fp4",
+          "provider": "OpenInference",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.052",
+            "completion": "0.75",
+            "input_cache_read": "0.009",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000052",
+            "completion": "0.00000075",
+            "input_cache_read": "0.000000009",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "parasail/fast",
+          "provider": "Parasail",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.45",
+            "completion": "1.8",
+            "input_cache_read": "0.009",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000045",
+            "completion": "0.0000018",
+            "input_cache_read": "0.000000009",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "parasail/fp8",
+          "provider": "Parasail",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.3",
+            "completion": "1.2",
+            "input_cache_read": "0.006",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000003",
+            "completion": "0.0000012",
+            "input_cache_read": "0.000000006",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "reka",
+          "provider": "Reka",
+          "context": 1048576,
+          "max_output": 393216,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.12",
+            "completion": "0.64",
+            "input_cache_read": "0.008",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000012",
+            "completion": "0.00000064",
+            "input_cache_read": "0.000000008",
+            "discount": "0.2"
+          }
+        },
+        {
+          "tag": "relace/fp4",
+          "provider": "Relace",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.12",
+            "completion": "0.5",
+            "input_cache_read": "0.003",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000012",
+            "completion": "0.0000005",
+            "input_cache_read": "0.000000003",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "river",
+          "provider": "River",
+          "context": 1048576,
+          "max_output": 393216,
+          "parameters": [
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.12",
+            "completion": "0.48",
+            "input_cache_read": "0.0024",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000012",
+            "completion": "0.00000048",
+            "input_cache_read": "0.0000000024",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "siliconflow/fp8",
+          "provider": "SiliconFlow",
+          "context": 1048576,
+          "max_output": 393216,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": false,
+          "prices": {
+            "prompt": "0.3",
+            "completion": "1.2",
+            "input_cache_read": "0.006",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000003",
+            "completion": "0.0000012",
+            "input_cache_read": "0.000000006",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "streamlake/fp8",
+          "provider": "StreamLake",
+          "context": 1024000,
+          "max_output": 384000,
+          "parameters": [
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "stop",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": false,
+          "prices": {
+            "prompt": "0.147",
+            "completion": "0.588",
+            "input_cache_read": "0.00294",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000147",
+            "completion": "0.000000588",
+            "input_cache_read": "0.00000000294",
+            "discount": "0.51"
+          }
+        },
+        {
+          "tag": "together",
+          "provider": "Together",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.3",
+            "completion": "1.2",
+            "input_cache_read": "0.006",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000003",
+            "completion": "0.0000012",
+            "input_cache_read": "0.000000006",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "together/us",
+          "provider": "Together",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.375",
+            "completion": "1.5",
+            "input_cache_read": "0.0075",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000375",
+            "completion": "0.0000015",
+            "input_cache_read": "0.0000000075",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "venice/fp8",
+          "provider": "Venice",
+          "context": 1000000,
+          "max_output": 262144,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.3",
+            "completion": "1.2",
+            "input_cache_read": "0.0075",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000003",
+            "completion": "0.0000012",
+            "input_cache_read": "0.0000000075",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "venice/ultrafast",
+          "provider": "Venice",
+          "context": 1000000,
+          "max_output": 131072,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "1.5",
+            "completion": "6",
+            "input_cache_read": "0.03",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000015",
+            "completion": "0.000006",
+            "input_cache_read": "0.00000003",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "wafer/mxfp4",
+          "provider": "Wafer",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.19",
+            "completion": "0.65",
+            "input_cache_read": "0.012",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000019",
+            "completion": "0.00000065",
+            "input_cache_read": "0.000000012",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "wafer/us",
+          "provider": "Wafer",
+          "context": 1048576,
+          "max_output": 943718,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "max",
+              "high",
+              "low",
+              "none"
+            ],
+            "default_effort": "high"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.051",
+            "completion": "0.567",
+            "input_cache_read": "0.018",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000051",
+            "completion": "0.000000567",
+            "input_cache_read": "0.000000018",
+            "discount": 0
+          }
+        }
+      ]
+    },
+    "qwen/qwen3.8-27b": {
+      "input": [
+        "text",
+        "image",
+        "video"
+      ],
+      "output": [
+        "text"
+      ],
+      "source": "https://openrouter.ai/api/v1/models/qwen/qwen3.8-27b/endpoints",
+      "endpoints": [
+        {
+          "tag": "akashml/fp8",
+          "provider": "AkashML",
+          "context": 262144,
+          "max_output": 131072,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.225",
+            "completion": "1.98",
+            "input_cache_read": "0.05",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000225",
+            "completion": "0.00000198",
+            "input_cache_read": "0.00000005",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "alibaba",
+          "provider": "Alibaba",
+          "context": 1000000,
+          "max_output": 131072,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "seed",
+            "stop",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": false,
+          "prices": {
+            "prompt": "0.425",
+            "completion": "2.55",
+            "input_cache_read": "0.085",
+            "input_cache_write": "0.53125"
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000425",
+            "completion": "0.00000255",
+            "input_cache_read": "0.000000085",
+            "input_cache_write": "0.00000053125",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "cerebras/fp16",
+          "provider": "Cerebras",
+          "context": 65536,
+          "max_output": 32768,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "seed",
+            "stop",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.99",
+            "completion": "1.49",
+            "input_cache_read": "0.99",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000099",
+            "completion": "0.00000149",
+            "input_cache_read": "0.00000099",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "chutes/fp8",
+          "provider": "Chutes",
+          "context": 262144,
+          "max_output": 65536,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": false,
+          "prices": {
+            "prompt": "0.039",
+            "completion": "1.25",
+            "input_cache_read": "0.0039",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000039",
+            "completion": "0.00000125",
+            "input_cache_read": "0.0000000039",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "cloudflare",
+          "provider": "Cloudflare",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.45",
+            "completion": "3.2",
+            "input_cache_read": "0.05",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000045",
+            "completion": "0.0000032",
+            "input_cache_read": "0.00000005",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "coreweave/fp8",
+          "provider": "CoreWeave",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.4",
+            "completion": "3",
+            "input_cache_read": "0.15",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000004",
+            "completion": "0.000003",
+            "input_cache_read": "0.00000015",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "darkbloom/fp4",
+          "provider": "Darkbloom",
+          "context": 262144,
+          "max_output": 131072,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": false,
+          "prices": {
+            "prompt": "0.035",
+            "completion": "1.5",
+            "input_cache_read": "0.0175",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000035",
+            "completion": "0.0000015",
+            "input_cache_read": "0.0000000175",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "deepinfra/fp8",
+          "provider": "DeepInfra",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.15",
+            "completion": "1.875",
+            "input_cache_read": "0.0375",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000015",
+            "completion": "0.000001875",
+            "input_cache_read": "0.0000000375",
+            "discount": "0.25"
+          }
+        },
+        {
+          "tag": "ionstream/fp8",
+          "provider": "Ionstream",
+          "context": 262144,
+          "max_output": 65536,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.04",
+            "completion": "1.95",
+            "input_cache_read": "0.02",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000004",
+            "completion": "0.00000195",
+            "input_cache_read": "0.00000002",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "mancer/fp8",
+          "provider": "Mancer 2",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_a",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.125",
+            "completion": "1.5",
+            "input_cache_read": "0.03",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000125",
+            "completion": "0.0000015",
+            "input_cache_read": "0.00000003",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "modal",
+          "provider": "Modal",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.04",
+            "completion": "2.3",
+            "input_cache_read": "0.02",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000004",
+            "completion": "0.0000023",
+            "input_cache_read": "0.00000002",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "modelrun/fp4",
+          "provider": "ModelRun",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.2",
+            "completion": "2.5",
+            "input_cache_read": "0.09",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000002",
+            "completion": "0.0000025",
+            "input_cache_read": "0.00000009",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "near-ai/fp8",
+          "provider": "Near AI",
+          "context": 262144,
+          "max_output": 65536,
+          "parameters": [
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.04",
+            "completion": "1.35",
+            "input_cache_read": "0.018",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000004",
+            "completion": "0.00000135",
+            "input_cache_read": "0.000000018",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "nebius/fp4",
+          "provider": "Nebius",
+          "context": 1000000,
+          "max_output": 900000,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.45",
+            "completion": "3",
+            "input_cache_read": "0.1",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000045",
+            "completion": "0.000003",
+            "input_cache_read": "0.0000001",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "parasail/fp8",
+          "provider": "Parasail",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.24",
+            "completion": "2.2",
+            "input_cache_read": "0.05",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000024",
+            "completion": "0.0000022",
+            "input_cache_read": "0.00000005",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "pearl-research/fp8",
+          "provider": "Pearl Research",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.1",
+            "completion": "2",
+            "input_cache_read": "0.02",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000001",
+            "completion": "0.000002",
+            "input_cache_read": "0.00000002",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "primeintellect/fp8",
+          "provider": "PrimeIntellect",
+          "context": 262144,
+          "max_output": 65536,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_a",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.45",
+            "completion": "3.2",
+            "input_cache_read": "0.05",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000045",
+            "completion": "0.0000032",
+            "input_cache_read": "0.00000005",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "reka/fp8",
+          "provider": "Reka",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.45",
+            "completion": "3.2",
+            "input_cache_read": "0.05",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000045",
+            "completion": "0.0000032",
+            "input_cache_read": "0.00000005",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "siliconflow/fp8",
+          "provider": "SiliconFlow",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": false,
+          "prices": {
+            "prompt": "0.425",
+            "completion": "2.55",
+            "input_cache_read": "0.085",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000425",
+            "completion": "0.00000255",
+            "input_cache_read": "0.000000085",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "streamlake",
+          "provider": "StreamLake",
+          "context": 1024000,
+          "max_output": 128000,
+          "parameters": [
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "stop",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": false,
+          "prices": {
+            "prompt": "0.175",
+            "completion": "1.05",
+            "input_cache_read": "0.035",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.000000175",
+            "completion": "0.00000105",
+            "input_cache_read": "0.000000035",
+            "discount": "0.65"
+          }
+        },
+        {
+          "tag": "tenstorrent/fast",
+          "provider": "Tenstorrent",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "include_reasoning",
+            "logprobs",
+            "max_tokens",
+            "min_p",
+            "reasoning",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.3",
+            "completion": "2",
+            "input_cache_read": "0.1",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.0000003",
+            "completion": "0.000002",
+            "input_cache_read": "0.0000001",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "tenstorrent/fp8",
+          "provider": "Tenstorrent",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "include_reasoning",
+            "max_tokens",
+            "reasoning",
+            "reasoning_effort",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.15",
+            "completion": "1.6",
+            "input_cache_read": "0.05",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000015",
+            "completion": "0.0000016",
+            "input_cache_read": "0.00000005",
+            "discount": 0
+          }
+        },
+        {
+          "tag": "wafer/fp8",
+          "provider": "Wafer",
+          "context": 262144,
+          "max_output": 235929,
+          "parameters": [
+            "frequency_penalty",
+            "include_reasoning",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "repetition_penalty",
+            "response_format",
+            "seed",
+            "stop",
+            "structured_outputs",
+            "temperature",
+            "tool_choice",
+            "tools",
+            "top_k",
+            "top_logprobs",
+            "top_p"
+          ],
+          "auto_tools": true,
+          "reasoning": {
+            "mandatory": false,
+            "default_enabled": true,
+            "supported_efforts": [
+              "xhigh",
+              "medium",
+              "low",
+              "none"
+            ],
+            "default_effort": "xhigh"
+          },
+          "zdr": true,
+          "prices": {
+            "prompt": "0.06",
+            "completion": "1.96",
+            "input_cache_read": "0.059",
+            "input_cache_write": null
+          },
+          "per_request": "0",
+          "published_prices": {
+            "prompt": "0.00000006",
+            "completion": "0.00000196",
+            "input_cache_read": "0.000000059",
+            "discount": 0
+          }
+        }
+      ]
+    }
+  }
+}

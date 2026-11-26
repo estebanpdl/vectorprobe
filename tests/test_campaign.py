@@ -253,7 +253,7 @@ class CampaignTests(StudyCase):
                                    (job_id,))
                 if evidence in ("prompt", "label", "generation"):
                     different = {"prompt": ROW.replace("leaves", "buds"), "label": ROW + 'variant="changed"\n',
-                                 "generation": ROW + "[defaults.generation]\ntemperature=0.3\n"}[evidence]
+                                 "generation": ROW + "[defaults.generation]\nmax_output_tokens=30\n"}[evidence]
                     proposal = compile_plan(self.study(BASE + different + f'[run]\nkey="{evidence}"\n'))
                 before = image(directory)
                 with self.assertRaisesRegex(StudyError, "overlapping"):

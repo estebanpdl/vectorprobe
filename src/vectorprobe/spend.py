@@ -6,6 +6,7 @@ import json
 
 from .journal import FINISHED_SDK_FIXTURE, FORMAT, encode
 from .pricing import load_catalog, money, quote, snapshot, total_usd, usd
+from .model_prices import with_overrides
 from .schema import StudyError
 
 
@@ -88,6 +89,9 @@ def proposed_budget(plan, previous):
         budget["catalog"] = load_catalog(settings.price_catalog)
     elif "catalog" not in budget:
         budget["catalog"] = load_catalog(budget.get("price_catalog"))
+    if any(target.price for target in plan.study.targets):
+        overrides = ((t.provider, t.model, t.price) for t in plan.study.targets if t.price)
+        budget["catalog"] = with_overrides(budget["catalog"], overrides)
     return budget
 
 

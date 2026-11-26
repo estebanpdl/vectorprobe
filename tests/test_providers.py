@@ -153,7 +153,7 @@ class ProviderTests(TestCase):
         for change in ({"endpoint": "https://example.org/messages"}, {"api_version": "other"},
                        {"region": "other"}, {"route": "other"}, {"model": "../models/other?key=x"},
                        {"generation": {}}, {"generation": {"max_output_tokens": True}},
-                       {"generation": {"max_output_tokens": 0}}, {"web_search": True}):
+                       {"generation": {"max_output_tokens": 0}}, {"web_search": True, "search_options": {"tool_version": "other"}}):
             with self.subTest(change=change), self.assertRaises(StudyError):
                 prepare(request("anthropic", **change))
 

@@ -40,6 +40,7 @@ class Study:
     budget: Budget
     input_hashes: dict = field(default_factory=dict)
     transport: str | None = None
+    source_path: Path | None = None
 
 
 def _conditions(run: dict) -> tuple[bool, ...]:
@@ -108,4 +109,4 @@ def load_study(path: Path, *, runs: int | None = None, query: str | None = None,
     hashes = {}
     queries = expand_queries(raw.get("queries", {}), path.parent, langs, query, language, hashes)
     return Study(study_id, key, langs, system, queries, targets, conditions, repetitions,
-                 output_dir, ops, budget, {"toml": study_hash, "query_files": hashes}, transport)
+                 output_dir, ops, budget, {"toml": study_hash, "query_files": hashes}, transport, path)

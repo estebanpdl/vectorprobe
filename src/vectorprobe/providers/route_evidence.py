@@ -4,6 +4,8 @@ from decimal import Decimal
 
 from ..adapter import Outcome
 from ..pricing import money, usd
+from ..gateway_catalog import SEARCH_ENGINE
+from .capabilities import sent_tool
 
 
 def obj(value):
@@ -62,19 +64,23 @@ def gateway_mismatches(request, body, header_upstream=None):
     reported = [body, *gateway_endpoints(body), *objects(metadata.get("attempts")),
                 {"provider": error_upstream}, {"provider": header_upstream}]
     mismatches = []
+    only = obj(obj(request.get("wire")).get("provider")).get("only") or []
+    route = (request.get("route") or (only[0] if len(only) == 1 else "")).casefold()
+    vendor = (request.get("gateway_endpoint") or {}).get("provider", "").casefold()
     for information in reported:
         model, provider = information.get("model"), information.get("provider")
         if isinstance(model, str) and model != request["model"]:
             mismatches.append("returned model " + model)
-        route = request["route"].casefold()
-        if isinstance(provider, str) and provider.casefold() not in (route, route.split("/", 1)[0]):
+        if isinstance(provider, str) and provider.casefold() not in (route, route.split("/", 1)[0], vendor):
             mismatches.append("returned upstream " + provider)
     if len(objects(metadata.get("attempts"))) > 1 or metadata.get("strategy") == "fallback":
         mismatches.append("gateway reported fallback or multiple attempts")
+    _, sent_engine = sent_tool(request)
+    expected_engine = sent_engine or SEARCH_ENGINE
     for item in objects(body.get("output")):
         if item.get("type") == "openrouter:web_search":
             engine = item.get("engine") or obj(item.get("action")).get("engine")
-            if isinstance(engine, str) and engine != "exa":
+            if isinstance(engine, str) and engine != expected_engine:
                 mismatches.append("returned search engine " + engine)
     return list(dict.fromkeys(mismatches))
 

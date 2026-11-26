@@ -4,8 +4,10 @@ import re
 
 from ..adapter import wire_request
 from ..schema import StudyError
-from ..settings import ENDPOINTS, check_anthropic_generation, generation_settings, search_settings
-from .capabilities import ANTHROPIC_SEARCH, GATEWAY_ENGINE, assess
+from ..family_rules import check_generation
+from ..settings import ENDPOINTS, generation_settings, search_settings
+from .. import gateway_catalog
+from .capabilities import ANTHROPIC_SEARCH, assess
 
 PACKAGES = {"openai": "openai", "anthropic": "anthropic", "gemini": "google-genai",
             "xai": "xai-sdk", "mistral": "mistralai", "openrouter": "openrouter"}
@@ -25,20 +27,20 @@ def prepare(request, *, check_matrix=True):
     search = request["web_search"]
     if type(search) is not bool or (not search and request.get("search_options")):
         raise StudyError("Expected a boolean search condition and options only when search is on")
-    options = search_settings(request.get("search_options", {}), provider, "search")
-    if (search and check_matrix) or provider in ("xai", "mistral", "openrouter"):
-        capability, reason = assess(request)
-        if capability != "supported":
-            raise StudyError(reason)
     model = request["model"]
-    literal = r"[a-zA-Z0-9][a-zA-Z0-9._-]*"
-    pattern = f"{literal}/{literal}" if provider == "openrouter" else literal
+    pattern = gateway_catalog.LITERAL if provider == "openrouter" else r"[a-zA-Z0-9][a-zA-Z0-9._:-]*"
     if not isinstance(model, str) or not re.fullmatch(pattern, model):
         raise StudyError("Expected a literal direct model ID")
     prompt, system = request["prompt"], request["system_prompt"]
     if not isinstance(prompt, str) or not prompt.strip() or (system is not None and not isinstance(system, str)):
         raise StudyError("Invalid prompt")
     generation = generation_settings(request["generation"], "generation")
+    check_generation(provider, model, generation)
+    options = search_settings(request.get("search_options", {}), provider, "search")
+    if check_matrix or provider in ("xai", "mistral", "openrouter"):
+        capability, reason = assess(request)
+        if capability != "supported":
+            raise StudyError(reason)
     if provider == "xai":
         from .xai_rpc import arguments
         return endpoint, arguments(model, prompt, system, generation, search)
@@ -53,19 +55,24 @@ def prepare(request, *, check_matrix=True):
                           **({"completion_args": completion} if completion else {}),
                           **({"tools": [{"type": "web_search"}]} if search else {})}
     if provider == "openrouter":
+        facts = gateway_catalog.request_endpoint(request)
+        routing = {"only": [facts["tag"]], "allow_fallbacks": False, "require_parameters": True}
+        if request.get("gateway_zdr") or (request.get("wire") or {}).get("provider", {}).get("zdr"):
+            routing["zdr"] = True
+        if "reasoning_effort" in generation:
+            generation["reasoning"] = {"effort": generation.pop("reasoning_effort")}
         return endpoint, {"input": prompt, "model": model, "service_tier": "default", **generation,
-                          "provider": {"only": [request["route"]], "allow_fallbacks": False, "require_parameters": True},
+                          "provider": routing,
                           "plugins": [{"id": "web", "enabled": False}],
                           **({"instructions": system} if system is not None else {}),
                           **({"tools": [{"type": "openrouter:web_search",
-                                         "parameters": {"engine": GATEWAY_ENGINE, "mode": "fast", "max_uses": 1, "max_results": 1}}],
+                                         "parameters": {"engine": gateway_catalog.SEARCH_ENGINE, "mode": "fast", "max_uses": 1, "max_results": 1}}],
                               "tool_choice": "auto", "max_tool_calls": 1} if search else {})}
     if provider == "openai":
         return endpoint, wire_request(request | {"generation": generation, "search_options": options}) | {"service_tier": "default"}
     if "reasoning_effort" in generation:
         raise StudyError("Unsupported reasoning setting for this adapter")
     if provider == "anthropic":
-        check_anthropic_generation(model, generation)
         generation["max_tokens"] = generation.pop("max_output_tokens")
         # SDK 2.x removed typed sampling arguments. The pinned legacy API still
         # accepts these fields for the qualified model.
@@ -80,6 +87,15 @@ def prepare(request, *, check_matrix=True):
         return endpoint, {"model": model, "service_tier": "standard_only",
                           "messages": [{"role": "user", "content": prompt}],
                           **({"system": system} if system is not None else {}), **generation}
+    thinking = {}
+    if "thinking_level" in generation:
+        thinking["thinkingLevel"] = generation.pop("thinking_level").upper()
+    if "thinking_budget" in generation:
+        thinking["thinkingBudget"] = generation.pop("thinking_budget")
+    # google-genai 3.6 serializes typed nested thinking fields in snake_case.
+    # Supply the canonical v1beta REST field names through its per-call body option.
+    if thinking:
+        generation["http_options"] = {"extra_body": {"generationConfig": {"thinkingConfig": thinking}}}
     return f"{endpoint}/{model}:generateContent", {
         "model": model, "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "config": {**generation, "service_tier": "standard", **({"system_instruction": {"parts": [{"text": system}]}}
@@ -108,6 +124,8 @@ def fixture_wire(request):
     wire = {"contents": args["contents"], "serviceTier": config["service_tier"]}
     fields = {"max_output_tokens": "maxOutputTokens", "temperature": "temperature", "top_p": "topP"}
     generation = {wire_key: config[key] for key, wire_key in fields.items() if key in config}
+    if "http_options" in config:
+        generation.update(config["http_options"]["extra_body"]["generationConfig"])
     wire["generationConfig"] = generation
     if "system_instruction" in config:
         wire["systemInstruction"] = config["system_instruction"]

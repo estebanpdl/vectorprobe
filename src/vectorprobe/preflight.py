@@ -47,7 +47,7 @@ def show_costs(items, *, label):
     bounded = Decimal(0)
     incomplete = unbounded = 0
     print("Input estimate: UTF-8 bytes / 4 rounded up + 16 framing tokens, with search-tool overhead"
-          " from the model's pricing snapshot and 496 automatic-tool tokens for Haiku search."
+          " from the model's pricing snapshot and 496 automatic-tool tokens for Haiku 4.5 search."
           " Output estimate: up to 64 tokens. Each search-on estimate assumes one search."
           " Direct reservations use published model limits. Retrieved text and actual output can change costs.")
     for (reason, provider, model, search), quotes in groups.items():
@@ -59,11 +59,12 @@ def show_costs(items, *, label):
         out_range = ",".join(str(n) for n in sorted(n for n in limits if n is not None))
         tool_amounts = [q.expected_tool_usd for q in quotes]
         tool_cost = "unpriced" if None in tool_amounts else usd(total_usd(tool_amounts))
+        price_note = " | token pricing unpriced" if {"missing input price", "missing output price"} & missing else ""
         print(f"  {reason} {provider}/{model} search={'on' if search else 'off'}: {len(quotes)}"
               f" | expected input/output {sum(q.expected_input for q in quotes)}/{sum(q.expected_output for q in quotes)}"
               f" | maximum output per call {out_range or 'unknown'}"
               f" | assumed tool units {sum(q.expected_searches for q in quotes)}, USD {tool_cost}"
-              f" | estimated subtotal USD {usd(subtotal)} | upper USD {_display(upper)}")
+              f" | estimated subtotal USD {usd(subtotal)} | upper USD {_display(upper)}{price_note}")
         for msg in sorted(missing):
             print(f"    {msg}")
         total = total_usd((total, subtotal))

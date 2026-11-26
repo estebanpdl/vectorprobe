@@ -144,7 +144,9 @@ class Preview:
 def _upgrade_allowed(db, job: Job, proposed: Cell) -> bool:
     old = job.cell
     derived = {"adapter", "sdk", "sdk_version", "operation", "wire", "api_version",
-               "capability_reason", "capability_matrix"}
+               "capability_reason", "capability_matrix", "gateway_endpoint"}
+    if old.request["provider"] == "openrouter" and old.request.get("route") is None:
+        derived.add("route")
     if not (old.endpoint_explicit or proposed.endpoint_explicit):
         derived.add("endpoint")
     def intent(request):
@@ -195,6 +197,10 @@ def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
                       if job.cell.request["adapter"] == LEGACY_OPENAI}
     for cell in plan.cells:
         job = known.get(cell.admission.coordinate)
+        if mode == "direct" and plan.study.transport is None:
+            status, reason = planner.assess(cell.request)
+            if status != "supported":
+                raise StudyError(f"{cell.request['provider']} {cell.request['model']}: {reason}")
         if _target(cell.request) in legacy_targets and (job is None or job.cell.request["adapter"] == LEGACY_OPENAI):
             cell = _legacy_openai_cell(cell, existing=job is not None)
         verify_cell(cell, active=True)
