@@ -4,8 +4,11 @@ from decimal import Decimal
 import json
 from unittest.mock import Mock, patch
 
+import pyarrow.parquet as pq
+
 from vectorprobe.adapter import fake_transport
 from vectorprobe.campaign import admit, compare, preview, read_campaign
+from vectorprobe.exports import export_campaign
 from vectorprobe.gateway_catalog import BUNDLED, read_snapshot, sidecar
 from vectorprobe.journal import connect, writer_lock
 from vectorprobe.planner import Plan, compile_plan, job_identity, research_digest
@@ -16,6 +19,7 @@ from vectorprobe.schema import StudyError
 from vectorprobe.usage import account
 from .support import BASE, ROW, StudyCase
 from .test_campaign import Interrupted, image, interrupt, records, silent
+from .test_exports import csv_rows, xlsx_rows
 from .test_reasoning_providers import TRACE, body_for, study_text
 
 
@@ -172,6 +176,14 @@ class ReasoningCampaignTests(StudyCase):
         attempts = records(directory, "attempts.jsonl")
         self.assertEqual(rows[0], first)
         self.assertEqual({r["job_id"] for r in rows}, {cell.admission.job_id, *(c.admission.job_id for c in plan.cells)})
+        for suffix, read in (("csv", csv_rows), ("xlsx", xlsx_rows), ("parquet", lambda p: pq.read_table(p).to_pylist())):
+            output = self.root / ("mixed." + suffix)
+            self.assertEqual(export_campaign(directory, output), 3)
+            for summary, raw in zip(read(output), rows):
+                self.assertEqual((summary["job_id"], summary["attempt_id"], int(summary["plan_revision"])),
+                                 (raw["job_id"], raw["attempt_id"], raw["plan_revision"]))
+                self.assertEqual(summary["reasoning_condition"], raw["reasoning"]["requested"])
+                self.assertEqual(summary["reasoning_text"], raw["reasoning"]["text"])
         for row, attempt in zip(rows[1:], attempts[1:]):
             self.assertEqual(row["attempt_id"], attempt["attempt_id"])
             self.assertEqual(row["reasoning"], attempt["reasoning"])

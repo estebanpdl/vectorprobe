@@ -36,6 +36,7 @@ opentelemetry-semantic-conventions==0.66b2
 packaging==25.0
 propcache==0.5.4
 protobuf==7.36.2
+pyarrow==26.0.1
 pyasn1==0.6.5
 pyasn1-modules==0.4.2
 pycparser==3.12
@@ -53,4 +54,5 @@ tzdata==2026.6
 urllib3==2.8.0
 websockets==17.4
 xai-sdk==1.21.0
+xlsxwriter==3.3.4
 yarl==1.25.1

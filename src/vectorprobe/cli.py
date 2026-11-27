@@ -10,6 +10,7 @@ from .adapter import Transport, fake_transport
 from .auth.commands import manage
 from .auth.schema import AuthError
 from .campaign import Preview, preview
+from .exports import export_campaign
 from .planner import Plan, compile_plan
 from .preflight import format_balance, proposal_costs, resume_costs, show_fixture_spend
 from .reconcile import reconcile
@@ -39,6 +40,9 @@ def _parser(auth=False) -> argparse.ArgumentParser:
         cmd.add_argument("--runs", type=int, metavar="N", help="Override the repetition count")
         cmd.add_argument("--query", metavar="TEXT", help="Replace query inputs with one exact prompt")
         cmd.add_argument("--language", metavar="TAG", help="Select a language for a multilingual ad-hoc query")
+    export = commands.add_parser("export", help="Write a CSV, XLSX or Parquet summary from the journal", allow_abbrev=False)
+    export.add_argument("campaign", type=Path, metavar="CAMPAIGN")
+    export.add_argument("output", type=Path, metavar="OUTPUT")
     recovery = commands.add_parser("resume", help="Recover a campaign using its saved policy", allow_abbrev=False)
     recovery.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     recovery.add_argument("--resend-unknown", action="store_true",
@@ -109,6 +113,10 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
     def report_balance(mode, current):
         print(f"{mode} campaign | {format_balance(current)}")
     try:
+        if args.command == "export":
+            count = export_campaign(args.campaign, args.output)
+            print(f"Exported {count} admitted cell(s) to {args.output}")
+            return 0
         if args.command == "refresh-models":
             study = load_study(args.study)
             models = [target.model for target in study.targets if target.provider == "openrouter"]
