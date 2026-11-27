@@ -27,6 +27,33 @@ from .test_recovery_policy import TestClock
 from .test_spend import CONFIG, answer, dispatch_for
 
 
+GOLDEN_HEADER = """
+schema_version study_id query_id language narrative prompt system_prompt provider requested_model
+returned_model returned_model_version reasoning_text answer repetition_index search_requested
+search_observed reasoning_requested reasoning_condition echoed_effort reasoning_observed status
+finish_reason reason error_class input_tokens output_tokens reasoning_tokens cached_input_tokens
+billed_search_units non_reasoning_output_tokens total_tokens reported_total_tokens
+cache_write_tokens reasoning_reported_tokens native_output_tokens native_candidate_tokens
+native_completion_tokens cost_kind cost_usd settled_cost_usd known_subtotal_usd
+cost_components_usd missing_cost_components price_catalog exposure_state reservation_usd
+open_exposure_upper_usd open_exposure_unbounded open_attempt_count variant tags
+admission_capability capability capability_reason generation generation_policy
+request_timeout_seconds transport_timeout_seconds worker_timeout_seconds timeout_basis endpoint
+api_version requested_region served_region requested_route returned_upstream reported_provider
+endpoint_model served_tag route_evidence allow_fallbacks zdr_required zdr_reported search_sent
+search_scope search_mechanism search_version search_off_condition_evidence search_signal_count
+search_occurrence_count search_occurrences reasoning_effective_enabled reasoning_provider_default
+reasoning_controls reasoning_control_origins reasoning_controls_sent reasoning_capture
+reasoning_capture_origin reasoning_capture_sent reasoning_kind reasoning_blocks has_readable_text
+has_opaque_content reasoning_conflict reasoning_off_condition_evidence run_id job_id attempt_id
+attempt_count plan_revision active_revision spec_digest request_digest active_spec_digest
+active_request_digest planned_order dispatch_order transport_mode adapter sdk_version request_id
+response_id scheduled_at started_at ended_at provider_created_at wait_seconds latency_seconds
+dispatch_state delivery http_status grpc_status error_code error_message raw_format raw_issue
+echoed_effort_path attempts
+""".split()
+
+
 def csv_rows(path):
     with path.open(encoding="utf-8", newline="") as stream:
         return list(csv.DictReader(stream))
@@ -94,18 +121,21 @@ class ExportTests(StudyCase):
                     self.assertEqual(content, outputs.setdefault(suffix, content))
         self.assertEqual(image(directory), original)
         table = pq.read_table(self.root / "cells.parquet")
-        self.assertEqual(table.column_names, [c.name for c in COLUMNS])
+        self.assertEqual(table.column_names, GOLDEN_HEADER)
         self.assertEqual(table.schema.field("reasoning_reported_tokens").type, pa.int64())
         self.assertEqual(table.schema.field("started_at").type, pa.timestamp("us", tz="UTC"))
         self.assertTrue(pa.types.is_list(table.schema.field("reasoning_blocks").type))
         self.assertEqual(table.schema.field("reasoning_blocks").type.value_type.field("kind").type, pa.string())
         self.assertEqual(table.schema.field("open_exposure_unbounded").type, pa.bool_())
         for rows in (csv_rows(self.root / "cells.csv"), xlsx_rows(self.root / "cells.xlsx"), table.to_pylist()):
-            self.assertEqual(list(rows[0]), table.column_names)
+            self.assertEqual(list(rows[0]), GOLDEN_HEADER)
             self.assertEqual([r["job_id"] for r in rows], [r["job_id"] for r in expected])
             self.assertNotIn(marker, str(rows))
             for row, raw in zip(rows, expected):
                 attempt_id = row["attempt_id"] if row["attempt_id"] != CSV_NULL else None
+                self.assertEqual(int(row["schema_version"]), 2)
+                self.assertEqual(raw["schema_version"], 1)
+                self.assertEqual(row["run_id"], raw["run_id"])
                 self.assertEqual((attempt_id, row["status"]), (raw["attempt_id"], raw["status"]))
                 self.assertEqual(int(row["plan_revision"]), raw["plan_revision"])
                 self.assertEqual(int(row["attempt_count"]), raw["attempt_count"])
@@ -263,6 +293,8 @@ class ExportTests(StudyCase):
         saved = [json.loads(line) for line in sidecar.read_text("utf-8").splitlines()]
         by_column = {r["column"]: r["value"] for r in saved}
         self.assertEqual(by_column["reasoning_text"], text)
+        line = next(i for i, record in enumerate(saved, 1) if record["column"] == "reasoning_text")
+        self.assertTrue(read["reasoning_text"].endswith(f"[full value in Overflow record {line}]"))
         self.assertEqual(json.loads(by_column["reasoning_blocks"]), [block])
         for name in ("settled_cost_usd", "input_tokens"):
             self.assertEqual(by_column[name], row[name])

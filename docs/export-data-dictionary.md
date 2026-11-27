@@ -27,40 +27,86 @@ If a value exceeds 32,767 UTF-16 units, its cell shows a preview ending with `[f
 
 Excel calculates with about 15 significant digits. If a numeric cell needs more precision, a cell comment points to its exact value in the same companion file. A value beyond Excel's numeric range displays the marker directly. CSV and Parquet keep the original USD decimal text, including very small charges and large reservations.
 
-## Cell identity, assignment and request
+## Researcher view
 
-A source without a prefix below is a field in `results.jsonl`. An attempt source belongs to the matching row in `attempts.jsonl`.
+Export schema version 2 places the question, models, reasoning text and final answer first. Continue across the row for conditions, usage and costs. Join keys and receipt provenance appear at the end. CSV, XLSX and Parquet use the same ordered fields and retain the original admission order.
 
-| Columns | Type | Meaning and source |
+### Questions and answers
+
+| Columns in file order | Type | Meaning and source |
 | --- | --- | --- |
-| `schema_version`, `study_id`, `run_id`, `job_id` | Integer, then text | Source result schema version, study label, campaign key digest and immutable cell identifier. |
-| `attempt_id`, `attempt_count`, `attempts` | Text, integer, list of records | Selected attempt, total attempts and complete ordinal history. An undispatched cell may have zero attempts and an empty list. |
-| `plan_revision`, `spec_digest`, `request_digest`, `active_revision`, `active_spec_digest`, `active_request_digest` | Integer revisions, text digests | First admission and active definition. An eligible adapter upgrade retains the original job ID. |
-| `planned_order`, `dispatch_order`, `repetition_index` | Integer | One-based admission position, actual selected dispatch position across the campaign, and repetition within the coordinate. |
-| `query_id`, `language`, `narrative`, `variant`, `tags` | Text, tags are a list of text | Study-supplied labels. Pair translations using study labels and the intended prompt mapping. |
-| `prompt`, `system_prompt`, `generation`, `generation_policy` | Text prompts, JSON settings | Frozen `effective_request` fields. The policy records effective values, origins and defaults when available. |
-| `provider`, `requested_model`, `returned_model`, `returned_model_version` | Text | Adapter assignment, requested model ID, returned model ID and explicit response version. A version can be present on its own. |
-| `endpoint`, `api_version`, `requested_region`, `served_region` | Text | Configured API, version and region from the effective request, then the observed serving region. |
-| `requested_route`, `returned_upstream`, `reported_provider`, `endpoint_model`, `served_tag`, `route_evidence` | Text | Configured route and returned upstream. The next three come from `gateway_route.reported_provider`, `.endpoint_model` and `.reported_endpoint`. Evidence may identify only a provider. A selected endpoint's dated model alias and its served tag are independent. |
-| `allow_fallbacks`, `zdr_required`, `zdr_reported` | Flag | Gateway route policy and explicit zero-data-retention evidence. An omitted serving tag or confirmation stays null. |
-| `transport_mode`, `adapter`, `sdk_version`, `request_id`, `response_id` | Text | Saved transport, selected attempt's adapter and SDK, and provider identifiers. `fake` identifies fixtures. |
-| `admission_capability`, `capability`, `capability_reason` | Text | Original and active capability dispositions, plus the active mapping's explanation. |
+| `schema_version` | Integer | Version 2 of the analytical export. The journal and JSONL projections retain their own versions. |
+| `study_id`, `query_id`, `language`, `narrative` | Text | Study and query identifiers, language, and the study-supplied narrative label. Pair translations using the study's intended prompt mapping. |
+| `prompt`, `system_prompt` | Text | Frozen user and optional system instructions from the effective request. |
+| `provider`, `requested_model`, `returned_model`, `returned_model_version` | Text | Assigned adapter and model, followed by the model and version the provider actually reported. Either returned field can be absent. |
+| `reasoning_text`, `answer` | Text | Readable reasoning blocks joined with a newline, then the final answer. Use the answer for narrative analysis. Either can be null independently. |
 
-## Search and reasoning
+<a id="search-and-reasoning"></a>
 
-| Columns | Type | Meaning and source |
+### Conditions and outcomes
+
+| Columns in file order | Type | Meaning and source |
 | --- | --- | --- |
-| `search_requested`, `search_sent`, `search_observed` | Flag, flag, text | Assigned condition, evidence the tool was sent, and observation from the receipt. Availability alone does not establish use. |
-| `search_scope`, `search_mechanism`, `search_version`, `search_off_condition_evidence` | Text, last is a flag | Evidence scope, tool and version, and whether evidence appeared in an off condition. |
-| `search_signal_count`, `search_occurrence_count`, `search_occurrences`, `billed_search_units` | Integer counts, occurrences are a list of records | Lengths of normalized `search.signals` and `search.occurrences`. Each occurrence has text `kind`, `path`, `url` and `title` in provider order, including duplicates. Billing units come separately from `accounting.counts.search`. Raw spans and signal details remain accessible by job and attempt ID. |
-| `reasoning_requested`, `reasoning_condition`, `reasoning_effective_enabled` | Flag, text, flag | Explicit binary coordinate (null when omitted), saved `reasoning.requested` (`off`, `on` or `provider_default`), and resolved enablement. Historical cells can lack the whole projection. |
-| `reasoning_provider_default` | JSON | Dated documented default with its model, endpoint, effort and source when known. A provider can choose a different default for another endpoint or version. |
-| `reasoning_controls`, `reasoning_control_origins`, `reasoning_controls_sent` | JSON | Saved mode settings, their origins, and settings evidenced as sent. An empty sent object records omitted controls in a received request. A null sent object means delivery did not establish the settings. |
-| `reasoning_capture`, `reasoning_capture_origin`, `reasoning_capture_sent` | JSON, text, JSON | Visibility options (such as a summary or signature request), source of that choice and options evidenced as sent. Some providers supply readable content automatically. |
-| `echoed_effort`, `echoed_effort_path` | Text | Verbatim effort from the selected raw response and its JSON path. Responses endpoints use `$.reasoning.effort`. xAI uses `$.settings.reasoning_effort`. Both fields are null when the receipt supplied no recognized echo. |
-| `reasoning_observed`, `reasoning_reported_tokens` | Text, integer | `reasoning.observed` and `.reported_tokens`. Values include `used`, `not_used`, `unknown` and `not_applicable`. A positive count or readable evidence can support use. Absent or conflicting evidence limits inference. |
-| `reasoning_kind`, `reasoning_blocks`, `reasoning_text` | Text, list of records, text | Aggregate kind, ordered normalized blocks, and readable block text joined with a newline. Each block preserves its raw response `path`, nullable `kind`, and nullable `text`. Opaque blocks have kind `encrypted-redacted` and null text. |
-| `has_readable_text`, `has_opaque_content`, `reasoning_conflict`, `reasoning_off_condition_evidence` | Flag | Normalized visibility, opaque presence, conflicting evidence and observed use with an effective off setting. Interpret these alongside delivery and block kind. |
+| `repetition_index` | Integer | One-based repetition in the study coordinate. |
+| `search_requested`, `search_observed` | Flag, text | Assigned search condition and evidence of tool use in the receipt. |
+| `reasoning_requested`, `reasoning_condition`, `echoed_effort`, `reasoning_observed` | Flag, text, text, text | Explicit binary assignment, saved condition (on, off or provider_default), returned effort and observed reasoning use. An omitted assignment has a null flag. |
+| `status`, `finish_reason`, `reason`, `error_class` | Text | Normalized cell outcome, provider finish reason, outcome explanation and error classification. Correctness is assessed by the study. |
+
+### Token and search usage
+
+| Columns in file order | Type | Meaning and source |
+| --- | --- | --- |
+| `input_tokens`, `output_tokens`, `reasoning_tokens`, `cached_input_tokens`, `billed_search_units` | Integer | Normalized selected-attempt input, output, reasoning and cached input tokens, followed by search units inferred for accounting. A nullable search count can be incomplete. |
+| `non_reasoning_output_tokens`, `total_tokens`, `reported_total_tokens`, `cache_write_tokens`, `reasoning_reported_tokens` | Integer | Output excluding reasoning, normalized total, provider-reported total, cache writes and observed reasoning counter. Reasoning may already be part of output. |
+| `native_output_tokens`, `native_candidate_tokens`, `native_completion_tokens` | Integer | Native usage.output_tokens, Gemini usageMetadata.candidatesTokenCount and usage.completion_tokens, where supplied. |
+
+<a id="outcome-usage-and-financial-evidence"></a>
+
+### Costs and exposure
+
+| Columns in file order | Type | Meaning and source |
+| --- | --- | --- |
+| `cost_kind`, `cost_usd`, `settled_cost_usd`, `known_subtotal_usd` | Text, then USD | Cost classification, selected journal cost, closed amount and known priced subtotal. A partial subtotal can coexist with an open charge. |
+| `cost_components_usd`, `missing_cost_components`, `price_catalog` | JSON, list, text | Priced components, missing billing evidence and catalog version. |
+| `exposure_state`, `reservation_usd`, `open_exposure_upper_usd`, `open_exposure_unbounded`, `open_attempt_count` | Text, USD, USD, flag, integer | Selected attempt's state, original reservation, current open bound and whether it is unbounded. The count covers all open attempts on this cell. A closed attempt has a null upper bound and a false unbounded flag. |
+
+### Study settings and their evidence
+
+| Columns in file order | Type | Meaning and source |
+| --- | --- | --- |
+| `variant`, `tags` | Text, list | Optional study labels. |
+| `admission_capability`, `capability`, `capability_reason` | Text | Original and current capability dispositions and the active mapping's explanation. |
+| `generation`, `generation_policy` | JSON | Frozen controls and their effective values, origins and defaults. |
+| `request_timeout_seconds`, `transport_timeout_seconds`, `worker_timeout_seconds`, `timeout_basis` | Integers, then JSON | Requested deadline, duration passed to the SDK, worker cutoff with grace period and sizing basis. Older receipts can omit the transport deadline. |
+| `endpoint`, `api_version`, `requested_region`, `served_region` | Text | Configured API endpoint, version and region followed by the observed region. |
+| `requested_route`, `returned_upstream`, `reported_provider`, `endpoint_model`, `served_tag`, `route_evidence` | Text | Requested endpoint pin, returned upstream, reported provider, endpoint model, served tag and evidence quality. A provider name alone cannot establish the served tag. |
+| `allow_fallbacks`, `zdr_required`, `zdr_reported` | Flag | Routing policy, required zero-data retention and explicit receipt evidence. |
+| `search_sent`, `search_scope`, `search_mechanism`, `search_version`, `search_off_condition_evidence` | Flag, text, text, text, flag | Evidence the tool definition was sent, its scope, mechanism, version and any evidence on an off condition. |
+| `search_signal_count`, `search_occurrence_count`, `search_occurrences` | Integers, list | Lengths of normalized signals and occurrences, then ordered occurrences with kind, path, URL and title, including duplicates. Raw signals are accessible by job and attempt. |
+| `reasoning_effective_enabled`, `reasoning_provider_default` | Flag, JSON | Resolved enablement and dated model or endpoint default. |
+| `reasoning_controls`, `reasoning_control_origins`, `reasoning_controls_sent` | JSON | Saved settings, origins and controls evidenced as sent. An empty sent object records omission in a delivered request. Null indicates missing evidence. |
+| `reasoning_capture`, `reasoning_capture_origin`, `reasoning_capture_sent` | JSON, text, JSON | Visibility options, their source and options evidenced as sent. |
+| `reasoning_kind`, `reasoning_blocks` | Text, list | Aggregate kind and ordered blocks with path, nullable kind and nullable text. Opaque blocks use encrypted-redacted and omit text. |
+| `has_readable_text`, `has_opaque_content`, `reasoning_conflict`, `reasoning_off_condition_evidence` | Flag | Readable or opaque presence, conflicting evidence and observed use with an effective off setting. |
+
+<a id="cell-identity-assignment-and-request"></a>
+
+### Identity and provenance
+
+| Columns in file order | Type | Meaning and source |
+| --- | --- | --- |
+| `run_id`, `job_id`, `attempt_id`, `attempt_count` | Text, text, text, integer | Campaign digest, immutable job ID, nullable selected attempt ID and total attempts. Use these keys to join the source projections. |
+| `plan_revision`, `active_revision`, `spec_digest`, `request_digest`, `active_spec_digest`, `active_request_digest` | Integers, then text | Admission and active revisions, original specification and request digests, then their active equivalents. A compatible adapter upgrade preserves the job ID. |
+| `planned_order`, `dispatch_order` | Integer | Admission position and selected attempt's dispatch order. |
+| `transport_mode`, `adapter`, `sdk_version`, `request_id`, `response_id` | Text | Saved transport, adapter, SDK version and provider identifiers. The fake transport identifies fixtures. |
+| `scheduled_at`, `started_at`, `ended_at`, `provider_created_at` | UTC, except provider timestamp as JSON | Admission, transport start and observation times. The native provider timestamp retains its original representation. |
+| `wait_seconds`, `latency_seconds` | Number | Selected attempt's time in the scheduler queue and transport latency. |
+| `dispatch_state`, `delivery`, `http_status`, `grpc_status`, `error_code`, `error_message`, `raw_format`, `raw_issue`, `echoed_effort_path` | Text, except integer HTTP status | Journal state, delivery evidence, transport statuses, error diagnostics, raw representation and any raw issue. The last field gives the JSON path of the returned reasoning effort. |
+| `attempts` | List | Per-attempt records in ordinal order, including replacements and prior open charges. Sum each attempt ID once to calculate campaign spend. |
+
+The nested `attempts` records retain each ordinal, admission reason, replacement link, dispatch and receipt statuses, timeouts, pricing and exposure, reasoning blocks and effort echo. See the raw attempt ledger for original response bodies and retry timing.
+
+## Reading reasoning evidence
 
 The aggregate kind `none` means a parseable response contained no qualifying block. A null kind can also accompany readable text of undetermined completeness. An opaque-only receipt can have a block, a null token count and no readable text. A historical receipt without a reasoning projection has null reasoning measurements. Use only `answer` for final-answer narrative analysis. Trace text and URLs belong to the reasoning evidence.
 
@@ -75,19 +121,3 @@ The aggregate kind `none` means a parseable response contained no qualifying blo
 | Grok 4.3 | 303 native completion tokens, reasoning split absent | Readable `$.outputs[0].message.reasoning_content` has null kind and an opaque sibling. Count at `$.usage.reasoning_tokens`. Effort echo `EFFORT_LOW`. |
 
 Mistral Conversations fixtures also cover full text in a `thinking` chunk under `$.outputs[].content[].thinking[].text` with only an aggregate completion count. These examples describe individual receipts and adapter fixtures. Trace availability, output wording, tool use, latency and cost can change across repetitions, dates, languages, versions and routes.
-
-## Outcome, usage and financial evidence
-
-| Columns | Type | Meaning and source |
-| --- | --- | --- |
-| `status`, `dispatch_state`, `delivery`, `http_status`, `grpc_status`, `finish_reason` | Text, except integer HTTP status | Normalized cell outcome, selected journal attempt state, receipt delivery, transport statuses and provider finish reason. A successful finish can still yield an incorrect answer. Correctness is assessed by the study. |
-| `answer`, `reason`, `error_class`, `error_code`, `error_message`, `raw_format`, `raw_issue` | Text | Final-answer text and normalized diagnostics. A parse failure or reasoning-only truncation can leave the answer null. Use the receipt IDs for raw evidence. |
-| `scheduled_at`, `started_at`, `ended_at`, `provider_created_at` | UTC, except native timestamp as JSON | Local UTC timestamps for admission, transport start and attempt observation. Provider timestamps retain their original numeric or string representation. |
-| `wait_seconds`, `latency_seconds`, `request_timeout_seconds`, `transport_timeout_seconds`, `worker_timeout_seconds`, `timeout_basis` | Numbers for durations, integers for deadlines, JSON basis | Recorded wait and measured latency. The request deadline retains its sizing basis. The transport deadline is the duration passed to the SDK after applying its representable maximum. Older receipts omit this value. The worker cutoff includes a grace period. |
-| `input_tokens`, `output_tokens`, `non_reasoning_output_tokens`, `reasoning_tokens`, `total_tokens`, `reported_total_tokens`, `cached_input_tokens`, `cache_write_tokens` | Integer | Selected `token_counts` from accounting. The normalized total may be derived. Historical accounting can include billing assumptions. Use `reasoning_reported_tokens` for the observed reasoning count. Never add reasoning tokens to an output total that already includes them. |
-| `native_output_tokens`, `native_candidate_tokens`, `native_completion_tokens` | Integer | Native `usage.output_tokens`, Gemini `usageMetadata.candidatesTokenCount`, and `usage.completion_tokens` as applicable. A provider can report a native count while the normalized visible/reasoning split is null. |
-| `cost_kind`, `cost_usd`, `settled_cost_usd`, `known_subtotal_usd` | Text kind, USD amounts | Source classification, selected journal cost, amount in a settled or uncharged state, and known priced subtotal. Fixture costs are synthetic. A partial subtotal can coexist with an open charge. |
-| `cost_components_usd`, `missing_cost_components`, `price_catalog` | JSON, list of text, text | Named priced components, missing evidence and catalog version from the selected attempt's accounting. |
-| `exposure_state`, `reservation_usd`, `open_exposure_upper_usd`, `open_exposure_unbounded`, `open_attempt_count` | Text, USD, USD, flag, integer | Selected exposure state, original reservation, current open upper bound, and whether the open amount lacks a finite bound. The count includes **all** open attempts on the cell. A closed attempt has a null open upper bound and a false unbounded flag. A cell without attempts has null attempt-level fields. |
-
-Each record in `attempts` has its own `attempt_id`, `ordinal`, `active_revision`, `admission_reason`, `resend_of_attempt_id`, `dispatch_order`, `dispatch_state`, `delivery`, `status`, `http_status`, `grpc_status`, `finish_reason`, `latency_seconds`, both timeout fields, cost kind, settled cost, known subtotal, exposure state, reservation, open upper bound and unbounded flag. It also carries its observed reasoning, reported count, kind, blocks, echoed effort and echo path. Types and units match their cell-level counterparts. A replacement can answer a question while an earlier attempt still has an open charge. For campaign spend, aggregate `attempts` once per attempt ID.
