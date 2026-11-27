@@ -13,6 +13,7 @@ from vectorprobe.providers.direct import dispatch_once
 from vectorprobe.providers.reasoning_evidence import reasoning_record
 from vectorprobe.providers.sdk import collect
 from vectorprobe.providers.search_evidence import search_evidence
+from vectorprobe.reasoning_modes import gateway_modes, model_modes
 from .support import BASE, ROW, StudyCase
 from .test_extended_providers import rpc_channel
 from .test_providers import BODIES
@@ -123,6 +124,88 @@ class ReasoningProviderTests(StudyCase):
             result = reasoning_record(req, "received", body, upstream=upstream)
             self.assertIsNone(result["kind"])
             self.assertEqual(result["text"], TRACE)
+
+    def test_direct_default_effort_and_search_reasoning_combinations(self):
+        # Off is supported only for the listed search settings.
+        both = (False, True)
+        cases = [
+            ("anthropic", "claude-haiku-5-5", "medium", both),
+            ("anthropic", "claude-sonnet-5-5", "high", (False,)),
+            ("anthropic", "claude-opus-5-5", "medium", ()),
+            ("openai", "gpt-6-luna", "medium", both),
+            ("openai", "gpt-6.1-terra", "medium", both),
+            ("openai", "gpt-6.2-sol", None, ()),
+            ("gemini", "gemini-4-neon", "high", ()),
+            ("gemini", "gemini-4-hydrogen", "high", ()),
+            ("gemini", "gemini-4-argon", "medium", ()),
+            ("mistral", "mistral-large-4", "high", ()),
+            ("mistral", "mistral-medium-3-5", "none", both),
+            ("mistral", "mistral-small-2603", "none", both),
+            ("xai", "grok-4.7", "high", ()),
+        ]
+        for provider, model, default_effort, off_search in cases:
+            plan = compile_plan(self.study(study_text(provider, model, [False, True], "web_search=[false,true]")))
+            self.assertEqual(len(plan.cells), 4)
+            for cell in plan.cells:
+                requested = cell.admission.coordinate.reasoning_requested
+                search = cell.request["web_search"]
+                with self.subTest(model=model, requested=requested, search=search):
+                    default = cell.request["reasoning"]["provider_default"]
+                    self.assertEqual(default["effort"], default_effort)
+                    self.assertEqual(default["enabled"], default_effort != "none")
+                    eligible = default["enabled"] if requested else search in off_search
+                    self.assertEqual(cell.admission.capability, "supported" if eligible else "unsupported")
+                    self.assertEqual(cell.request["wire"] is not None, eligible)
+                    if requested and eligible:
+                        effective = cell.request["generation_policy"]["effective"]
+                        self.assertFalse({"reasoning_effort", "thinking_level", "thinking_budget"} & effective.keys())
+
+    def test_disabled_messages_and_explicit_conversations_effort_reach_sdk(self):
+        for model, control in (("claude-haiku-5-5", "disabled"), ("claude-sonnet-5-5", "between_tools")):
+            with self.subTest(model=model):
+                req = self.wire("anthropic", model, False)
+                self.assertEqual(req["wire"]["thinking"], {"type": control})
+                self.assertNotIn("output_config", req["wire"])
+                self.assertNotIn("tools", req["wire"])
+                self.exchange(req, body_for("anthropic", model))
+        for model in ("mistral-medium-3-5", "mistral-small-2603"):
+            with self.subTest(model=model):
+                off = self.wire("mistral", model, False)
+                self.assertEqual(off["wire"]["completion_args"], {"reasoning_effort": "none"})
+                self.exchange(off, body_for("mistral", model))
+                blocked = self.wire("mistral", model, True)
+                self.assertIn("explicit non-default effort", blocked["reasoning"]["eligibility"]["reason"])
+                explicit = self.wire("mistral", model, None, '[providers.mistral.generation]\nreasoning_effort="high"')
+                self.assertEqual(explicit["wire"]["completion_args"], {"reasoning_effort": "high"})
+                self.exchange(explicit, body_for("mistral", model))
+        self.assertEqual(model_modes("mistral", "mistral-medium-3.5").off, "unverified")
+
+    def test_gateway_boolean_disable_is_independent_of_effort_selection(self):
+        model = "qwen/qwen3.8-27b"
+        catalog = read_snapshot(BUNDLED)
+        listing = catalog["models"][model]
+        endpoint = next(row for row in listing["endpoints"] if row["tag"] == "near-ai/fp8")
+        listing["endpoints"] = [endpoint]
+        endpoint["parameters"].remove("reasoning_effort")
+        metadata = {"mandatory": False, "default_enabled": True, "supports_max_tokens": True}
+        endpoint["reasoning"] = metadata
+        sidecar(self.path).write_text(json.dumps(catalog), encoding="utf-8")
+        for mode in (False, True):
+            with self.subTest(mode=mode):
+                req = self.wire("openrouter", model, mode)
+                self.assertEqual(req["wire"].get("reasoning"), None if mode else {"enabled": False})
+                self.assertEqual(req["wire"]["provider"]["only"], ["near-ai/fp8"])
+                self.exchange(req, body_for("openrouter", model))
+        cases = [
+            (metadata | {"mandatory": True}, ["reasoning"], "unsupported"),
+            (metadata | {"supported_efforts": None}, ["reasoning_effort"], "none"),
+            (metadata, ["reasoning_effort"], "unverified"),
+            ({"default_enabled": True}, ["reasoning"], "unverified"),
+            (metadata, ["include_reasoning"], "unverified"),
+        ]
+        for facts, parameters, expected in cases:
+            with self.subTest(facts=facts, parameters=parameters):
+                self.assertEqual(gateway_modes({"reasoning": facts, "parameters": parameters}).off, expected)
 
     def test_paired_controls_required_maxima_and_capped_overrides(self):
         cases = [

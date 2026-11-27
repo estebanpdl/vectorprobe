@@ -90,17 +90,19 @@ def admission_policy(request, assignment, entry, *, timeout=None):
     generation = request["generation"].copy()
     origins = dict.fromkeys(generation, "explicit TOML")
     facts = request.get("gateway_endpoint") or {}
-    modes = model_modes(provider, model, facts)
+    modes = model_modes(provider, model, facts, web_search=request["web_search"])
     default = {"enabled": modes.default_enabled, "effort": modes.default_effort,
                "model": model, "api_version": request["api_version"], "endpoint": request["endpoint"],
                "route": request.get("route"), "date": facts.get("retrieved_at", DATE)[:10],
-               "source": facts.get("source", SOURCES[provider])}
+               "source": facts.get("source", modes.default_source or SOURCES[provider])}
     action = "omit" if assignment is None else modes.on if assignment else modes.off
     enabled = modes.default_enabled if assignment is None else assignment
     issue = None
     if action in ("unsupported", "unverified"):
         detail = "default-effort enablement" if assignment else "disabled mode"
         issue = (action, f"{model}: {detail} is {action} on this endpoint")
+        if action == "unsupported" and assignment and modes.default_effort == "none":
+            issue = (action, f"{model} defaults to none. Enabling reasoning requires an explicit non-default effort.")
     if provider == "anthropic" and not issue:
         _required_output(request, entry, generation, origins)
     if assignment is not None and not issue:
@@ -132,15 +134,15 @@ def admission_policy(request, assignment, entry, *, timeout=None):
             controls["thinking.type"] = "enabled"
         elif "thinking_budget" in generation:
             issue = ("unsupported", f"{model}: thinking_budget requires manual extended thinking")
-        elif action in ("adaptive", "disabled"):
+        elif action in ("adaptive", "disabled", "between_tools"):
             controls["thinking.type"] = action
         elif enabled and modes.on == "adaptive":
             # The API requires a discriminator to request the default adaptive mode's display.
             controls["thinking.type"] = "adaptive"
         if enabled and ("top_p" in generation or generation.get("temperature", 1) != 1):
             issue = ("unsupported", "Extended thinking requires compatible Messages sampling settings")
-    if action == "gateway_enabled" and "reasoning_effort" not in generation:
-        controls["reasoning.enabled"] = True
+    if action in ("gateway_enabled", "gateway_disabled") and "reasoning_effort" not in generation:
+        controls["reasoning.enabled"] = action == "gateway_enabled"
     paths = {"openai": "reasoning.effort", "openrouter": "reasoning.effort", "xai": "reasoning_effort",
              "mistral": "completion_args.reasoning_effort"}
     if "reasoning_effort" in generation and provider in paths:
