@@ -11,7 +11,7 @@ from .journal import encode
 from . import planner
 from .planner import digest
 from .pricing import money
-from .providers.evidence import is_error_response, received_error, successful
+from .providers.evidence import is_error_response, received_error, successful, transport_error_fields
 from .providers.route_evidence import gateway_mismatches
 from .providers.search_evidence import search_evidence
 from .providers.reasoning_evidence import reasoning_record
@@ -47,13 +47,15 @@ def retry_hint(observation, now):
 
 def normalize(job, observed):
     delivery, body = observed["delivery"], observed["body"]
+    sdk_error = (observed.get("sdk_receipt") or {}).get("sdk_error")
     if delivery == "missing":
         return {"status": "outcome_unknown", "observed": "unknown", "safe_to_retry": False,
-                "error_message": observed["issue"]}
+                **transport_error_fields(sdk_error, observed["issue"])}
     if delivery == "unsent":
         kind = observed.get("error_class") or "unclassified"
         return {"status": "unsent", "observed": "not_applicable", "safe_to_retry": kind == "transient",
-                "error_class": kind, "billing_evidence": {"kind": "proven_unsent", "source": "transport boundary"}}
+                "error_class": kind, "billing_evidence": {"kind": "proven_unsent", "source": "transport boundary"},
+                **transport_error_fields(sdk_error, observed.get("issue"))}
     if delivery != "received":
         raise StudyError("Unknown transport delivery evidence")
     status = observed["http_status"]

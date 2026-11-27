@@ -8,6 +8,13 @@ GEMINI_BILLING = "https://aistudio.google.com/docs/billing#am-i-charged-for-fail
 ANTHROPIC_BILLING = "https://support.claude.com/en/articles/8977456-how-do-i-pay-for-my-claude-api-usage"
 
 
+def transport_error_fields(sdk_error, issue):
+    if not sdk_error:
+        return {"error_message": issue}
+    cause = sdk_error.get("cause", sdk_error)
+    return {"error_code": cause["type"], "error_message": cause["message"] or issue}
+
+
 def is_error_response(status, body, grpc_status=None):
     return (grpc_status not in (None, "OK") or (status is not None and not 200 <= status < 300) or
             (isinstance(body, dict) and (body.get("error") is not None or body.get("status") == "failed"

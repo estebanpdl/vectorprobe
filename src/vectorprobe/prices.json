@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-26.6",
+  "version": "2026-11-27.1",
   "openrouter_endpoint_prices": true,
   "currency": "USD",
   "reasoning_estimate": {
@@ -82,6 +82,18 @@
     }
   ],
   "entries": [
+    {
+      "provider": "openai", "models": ["gpt-6.1-terra"],
+      "tier": "standard", "region": "global", "route": "direct",
+      "retrieved": "2026-11-27", "effective": null,
+      "sources": ["https://developers.openai.com/api/docs/pricing",
+                  "https://developers.openai.com/api/docs/models/gpt-6.1-terra",
+                  "https://developers.openai.com/api/docs/guides/prompt-caching"],
+      "usd_per_million": {"input": "1.00", "cached": "0.05", "write_short": "1.25", "write_long": "2.50", "output": "5.00"},
+      "usd_per_search": "0.010", "search_unit": "One completed web search action",
+      "input_limit": 1050000, "output_limit": 128000, "long_input_threshold": 272000,
+      "token_rules": "Cached reads and 30-minute and 12-hour writes are separate input components. Above 272000 input tokens, input and cache rates double and output costs 1.5 times the standard rate."
+    },
     {
       "provider": "anthropic", "models": ["claude-sonnet-4-6"],
       "tier": "standard", "region": "global", "route": "direct",

@@ -7,7 +7,19 @@ from .schema import StudyError
 REQUIRED = "api-required, set to model maximum"
 MANUAL_SOURCE = "https://platform.claude.com/docs/en/build-with-claude/extended-thinking"
 WORKER_GRACE = 30
+# Keep whole seconds representable by Windows socket polling and millisecond SDK options.
+MAX_TRANSPORT_SECONDS = (2**31 - 1) // 1000
 UNKNOWN_WINDOW = 1_048_576
+
+
+def transport_deadlines(request, seconds):
+    """Apply the transport ceiling at execution, including for saved admissions."""
+    policy = request.get("request_timeout") or {
+        "transport": "unary-grpc" if request["provider"] == "xai" else "non-streaming-http",
+        "basis": {"origin": "saved operations"},
+    }
+    effective = min(seconds, MAX_TRANSPORT_SECONDS)
+    return policy | {"seconds": seconds, "transport_seconds": effective, "worker_seconds": effective + WORKER_GRACE}
 
 
 def _timeout(request, entry, generation, enabled, explicit):

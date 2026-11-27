@@ -169,6 +169,8 @@ class ExportTests(StudyCase):
                 self.assertEqual((attempt["attempt_id"], attempt["delivery"], attempt["latency_seconds"], attempt["cost_kind"]),
                                  (source["attempt_id"], source["receipt"], source["latency_seconds"], source["cost_kind"]))
                 self.assertEqual(attempt["request_timeout_seconds"], source["request_timeout"]["seconds"])
+                self.assertEqual(attempt["transport_timeout_seconds"], source["request_timeout"]["transport_seconds"])
+            self.assertEqual(int(row["transport_timeout_seconds"]), expected[1]["request_timeout"]["transport_seconds"])
 
     def test_opaque_only_and_missing_sources_do_not_supply_reasoning_text(self):
         plan = compile_plan(self.study())
