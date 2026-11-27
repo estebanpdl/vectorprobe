@@ -71,6 +71,7 @@ def _attempt_record(row, job, mode, dispatch_order=None):
         "raw_request": raw_request, "raw_response": observation.get("body"),
         "raw_format": sdk.get("raw_format", "fixture_json" if mode == "fake" and observation.get("delivery") == "received" else None),
         "raw_issue": sdk.get("raw_issue", observation.get("issue")), "raw_text_excerpt": sdk.get("raw_text_excerpt"),
+        **({"sdk_error": sdk["sdk_error"]} if "sdk_error" in sdk else {}),
         "receipt": observation.get("delivery"), "http_status": observation.get("http_status"),
         "grpc_status": observation.get("grpc_status"), "returned_upstream": sdk.get("returned_upstream"),
         **({"gateway_route": gateway_route(request, body if isinstance(body, dict) else {}, sdk.get("returned_upstream"))}
@@ -142,6 +143,7 @@ def _result(campaign, job, attempts, revisions, exposures):
         "status": status, "answer": outcome.get("answer"),
         "reason": outcome.get("reason") if supported else reason,
         "error_code": outcome.get("error_code"), "error_message": outcome.get("error_message"),
+        **({"sdk_error": selected["sdk_error"]} if "sdk_error" in selected else {}),
         "error_class": outcome.get("error_class"), "retry_at": selected.get("retry_at"),
         "usage": metadata.get("usage"), "cost_usd": selected.get("cost_usd"),
         "token_counts": (selected.get("accounting") or {}).get("token_counts"),

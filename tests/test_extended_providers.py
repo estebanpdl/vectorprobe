@@ -204,6 +204,17 @@ class ExtendedProviderTests(TestCase):
             self.assertEqual(evidence["observed"], "failed")
             self.assertTrue(evidence["signals"])
 
+    def test_completed_hosted_search_without_a_text_answer_is_incomplete(self):
+        body = http_body("mistral")
+        thought = {"type": "message.output", "role": "assistant",
+                   "content": [{"type": "thinking", "thinking": [{"type": "text", "text": "Look up the source."}]}]}
+        body["outputs"] = [thought, body["outputs"][0]]
+        send = Mock(return_value=httpx.Response(200, json=body))
+        receipt = collect(target("mistral", True), KEYS["mistral"], 5, httpx.MockTransport(send))
+        send.assert_called_once()
+        self.assertEqual((receipt["status"], receipt["answer"], receipt["search"]["observed"]),
+                         ("incomplete", None, "used"))
+
     def test_grpc_core_cannot_replay_unavailable(self):
         calls = []
         class Service(chat_pb2_grpc.ChatServicer):
@@ -225,7 +236,7 @@ class ExtendedProviderTests(TestCase):
                 return grpc.insecure_channel(f"127.0.0.1:{port}", options=[*options, ("grpc.service_config", json.dumps(policy))])
             try:
                 with patch("grpc.secure_channel", side_effect=loopback):
-                    receipt = collect(target("xai", True), KEYS["xai"], 5)
+                    receipt = collect(target("xai", True), KEYS["xai"], 2_228_524)
             finally:
                 server.stop(0).wait(5)
         self.assertEqual(len(calls), 1)

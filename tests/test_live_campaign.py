@@ -15,7 +15,7 @@ from vectorprobe.providers.sdk import collect
 from vectorprobe.runner import publish
 from vectorprobe.planner import compile_plan
 from vectorprobe.pricing import load_catalog
-from .support import PROVIDER_KEY_VARIABLES, StudyCase, forbid_provider_key_reads
+from .support import BASE, ROW, PROVIDER_KEY_VARIABLES, StudyCase, forbid_provider_key_reads
 from .test_campaign import Interrupted, interrupt, records, silent
 from .test_providers import BODIES
 from .test_search_campaign import PAIRED
@@ -79,6 +79,35 @@ class LiveCampaignTests(StudyCase):
         self.resolver.assert_not_called()
         self.assertEqual(records(directory), before)
         self.assertNotIn(self.key.value, (directory / "attempts.jsonl").read_text("utf-8"))
+
+    def test_durable_pre_send_and_post_send_failures_have_distinct_exposure(self):
+        config = BASE.replace("providers.openai", "providers.gemini").replace("gpt-6-luna", "gemini-4-argon")
+        config += ROW + '\n[run]\ntransport="direct"\nweb_search=[false,true]\n'
+        config += '[operations]\nrequest_timeout_seconds=2228524\nmax_attempts=1\n'
+        self.write(config)
+        def dispatch(req, credential, *, timeout):
+            class Boundary(httpx2.BaseTransport):
+                def handle_request(self, http_req):
+                    if req["web_search"]:
+                        http_req.extensions["trace"]("connection.connect_tcp.failed", {})
+                        raise OverflowError("deadline out of range")
+                    raise httpx2.ReadTimeout("read interrupted")
+            return collect(req, credential.value, timeout, Boundary())
+        self.assertEqual(self.cli("run", dispatch), 1)
+        directory = next(self.root.rglob("results.jsonl")).parent
+        rows = {r["search_requested"]: r for r in records(directory)}
+        unsent, missing = rows[True], rows[False]
+        self.assertEqual((unsent["status"], unsent["cost_usd"], unsent["outstanding_exposure"]),
+                         ("unsent", "0", []))
+        self.assertEqual((unsent["error_code"], unsent["error_message"]), ("OverflowError", "deadline out of range"))
+        self.assertEqual((missing["status"], missing["cost_usd"], missing["error_code"]),
+                         ("outcome_unknown", None, "ReadTimeout"))
+        self.assertEqual(len(missing["outstanding_exposure"]), 1)
+        for row in rows.values():
+            self.assertEqual(row["request_timeout"]["transport_seconds"], 2_147_483)
+            self.assertEqual(row["request_timeout"]["seconds"], 2_228_524)
+            self.assertEqual(row["attempt_count"], 1)
+            self.assertIn("message", row["sdk_error"])
 
     def test_capped_matrix_sends_four_new_cells_and_cap_removal_sends_zero_until_resume(self):
         cfg = LIVE.replace("gemini-3.5-flash-lite", "gemini-2.5-flash-lite") + '[budget]\nmax_usd="4"\n'

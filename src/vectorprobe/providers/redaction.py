@@ -16,7 +16,7 @@ _USERINFO = re.compile(r"(https?://)[^/\s?#]+@", re.I)
 _AUTH = re.compile(r"\b(Bearer|Basic) +[A-Za-z0-9._~+/%=-]+", re.I)
 _KEY_IN_TEXT = re.compile(r"\b(sk-(?:ant-)?[\w.*-]{8,}|AIza[\w*-]{12,})(?!\w)")
 _URL_CHARACTER = re.compile(r"%[0-9a-fA-F]{2}|.", re.DOTALL)
-_DIAGNOSTIC_FIELDS = {"error_message", "raw_text_excerpt", "raw_issue"}
+_DIAGNOSTIC_FIELDS = {"error_message", "raw_text_excerpt", "raw_issue", "sdk_error"}
 
 
 def _name(name):

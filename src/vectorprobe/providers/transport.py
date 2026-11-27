@@ -36,6 +36,18 @@ class Exchange(httpx2.BaseTransport):
             raise ValueError(self.raw_issue)
         started = monotonic()
         self.started_at = datetime.now(timezone.utc).isoformat()
+        previous_trace = request.extensions.get("trace")
+
+        def trace(event, info):
+            # These phases precede the first HTTP write on this single direct connection.
+            if event in ("connection.connect_tcp.failed", "connection.start_tls.failed"):
+                self.dispatched = False
+                self.raw_issue = "connection failed before sending the HTTP request"
+            if previous_trace is not None:
+                previous_trace(event, info)
+
+        request.extensions["trace"] = trace
+        # Without phase evidence a transport failure may have occurred after sending.
         self.dispatched = True
         try:
             response = self.transport.handle_request(request)

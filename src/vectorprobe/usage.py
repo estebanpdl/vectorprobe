@@ -292,7 +292,10 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
             details.update(known_subtotal_usd=usd(reported), unbounded_exposure=False)
         return "settled", usd(reported), details | {"kind": "reported"}
     unbilled = _object(outcome.get("billing_evidence")).get("kind")
-    if unbilled in ("proven_unsent", "documented_unbilled", "measured_unbilled"):
+    if unbilled == "proven_unsent":
+        return "uncharged", "0", details | {"kind": unbilled, "known_subtotal_usd": "0", "calculated_usd": "0",
+                                           "components_usd": {}, "missing": [], "unbounded_exposure": False}
+    if unbilled in ("documented_unbilled", "measured_unbilled"):
         return "uncharged", "0", details | {"kind": unbilled}
     if calculated is not None and outcome["status"] not in ("outcome_unknown", "received_error"):
         return "settled", calculated, details | {"kind": "calculated"}

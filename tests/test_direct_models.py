@@ -133,6 +133,43 @@ class DirectModelTests(StudyCase):
             self.assertEqual(original_records(db), saved)
         never.assert_not_called()
 
+    def test_terra_cache_rates_settle_an_older_receipt_once(self):
+        model = "gpt-6.1-terra"
+        catalog = load_catalog()
+        entry = snapshot(catalog, request("openai", model=model))["entry"]
+        self.assertEqual(entry["retrieved"], "2026-11-27")
+        for component, normal, long in (("cached", "0.05", "0.10"), ("write_short", "1.25", "2.50"),
+                                        ("write_long", "2.50", "5.00")):
+            self.assertEqual(token_rate(entry, component, 272000), Decimal(normal))
+            self.assertEqual(token_rate(entry, component, 272001), Decimal(long))
+        older = catalog | {"version": "earlier", "entries": [e for e in catalog["entries"] if model not in e["models"]]}
+        (self.root / "prior.json").write_text(json.dumps(older), encoding="utf-8")
+        config = (DIRECT + PRICE).replace(MODEL, model) + '\n[budget]\nprice_catalog="prior.json"\n'
+        self.write(config)
+        usage = {"input_tokens": 5000, "output_tokens": 100, "input_tokens_details": {
+            "cached_tokens": 2000, "cache_write_tokens": 1000,
+            "cache_write_tokens_details": {"ttl_30m_tokens": 600, "ttl_12h_tokens": 400}}}
+        def send(req, credential, *, timeout):
+            return {"receipt": "received", "http_status": 200, "raw_response": BODIES["openai"] | {"usage": usage},
+                    "raw_request": req["wire"], "transport_mode": "direct"}
+        with patch.object(CredentialStore, "read", return_value={"openai": "fixture-key"}):
+            self.cli("run", send)
+        folder = next(self.root.rglob("results.jsonl")).parent
+        self.assertIsNone(records(folder)[0]["cost_usd"])
+        with connect(folder, readonly=True) as db:
+            before = original_records(db)
+        never = Mock(side_effect=AssertionError("unexpected dispatch"))
+        with patch.object(CredentialStore, "read", side_effect=AssertionError("unexpected credential lookup")):
+            self.assertIn("1 changed attempt(s)", self.cli("reconcile", never, locator=folder))
+            self.assertIn("0 changed attempt(s)", self.cli("reconcile", never, locator=folder))
+        # Pinned operator rates for ordinary input and output are 2 and 4 USD per million.
+        row, = records(folder)
+        self.assertEqual(Decimal(row["cost_usd"]), Decimal("0.00625"))
+        self.assertEqual(row["accounting"]["reconciliation_history"][0]["rule_version"], "supplemental-prices/1")
+        with connect(folder, readonly=True) as db:
+            self.assertEqual(original_records(db), before)
+        never.assert_not_called()
+
     def test_model_price_provenance_in_campaign_and_terminal_model_error(self):
         self.write(DIRECT + PRICE)
         def rejection(req, credential, *, timeout):

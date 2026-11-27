@@ -6,8 +6,9 @@ import httpx
 import httpx2
 
 from ..auth.schema import require_key
+from ..request_policy import transport_deadlines
 from ..settings import ENDPOINTS
-from .evidence import is_error_response, received_error, response_metadata, successful
+from .evidence import is_error_response, received_error, response_metadata, successful, transport_error_fields
 from .redaction import sanitize
 from .reasoning_evidence import reasoning_record
 from .requests import OPERATIONS, PACKAGES, prepare
@@ -66,25 +67,31 @@ def collect(request, key, timeout, transport=None):
     provider = request["provider"]
     key = require_key(provider, key)
     endpoint, arguments = prepare(request)
+    deadlines = transport_deadlines(request, timeout)
+    timeout = deadlines["transport_seconds"]
     if provider == "xai":
         from .xai_rpc import RpcExchange
         fixture = transport is not None
         wire = RpcExchange(endpoint, request.get("wire"), key, timeout)
-        try:
-            wire.sample(arguments, transport)
-        except Exception:
-            pass
     else:
         lib = httpx if provider in ("openrouter", "mistral") else httpx2
-        boundary = transport if transport is not None else lib.HTTPTransport(retries=0, trust_env=False)
-        fixture = isinstance(boundary, (httpx.MockTransport, httpx2.MockTransport))
-        wire = Exchange(endpoint, boundary, request.get("wire"))
-        with lib.Client(transport=wire, trust_env=False, follow_redirects=False, timeout=timeout) as http:
-            try:
+        fixture = isinstance(transport, (httpx.MockTransport, httpx2.MockTransport))
+        wire = Exchange(endpoint, transport, request.get("wire"))
+    sdk_error = None
+    try:
+        if provider == "xai":
+            wire.sample(arguments, transport)
+        else:
+            if wire.transport is None:
+                wire.transport = lib.HTTPTransport(retries=0, trust_env=False)
+            with lib.Client(transport=wire, trust_env=False, follow_redirects=False, timeout=timeout) as http:
                 _send(provider, arguments, key, http, timeout)
-            except Exception:
-                # SDK parsing may discard valid provider error bodies.
-                pass
+    except Exception as exc:
+        # Keep the SDK diagnostic alongside any response the transport actually received.
+        sdk_error = {"type": type(exc).__name__, "message": str(exc)}
+        cause = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+        if cause is not None:
+            sdk_error["cause"] = {"type": type(cause).__name__, "message": str(cause)}
     package = PACKAGES[provider]
     body = wire.response
     receipt = {
@@ -92,6 +99,7 @@ def collect(request, key, timeout, transport=None):
         "operation": OPERATIONS[provider], "api_version": request["api_version"], "endpoint": endpoint,
         "requested_model": request["model"], "search_requested": request["web_search"],
         "transport_mode": "fake" if fixture else "direct",
+        "request_timeout": deadlines,
         "dispatched": wire.dispatched, "http_status": wire.status, "request_id": wire.request_id,
         "retry_after": wire.retry_after, "latency_seconds": wire.latency, "raw_format": getattr(wire, "raw_format", "http_json"),
         "started_at": wire.started_at, "ended_at": wire.ended_at,
@@ -100,6 +108,8 @@ def collect(request, key, timeout, transport=None):
         "billing_evidence": None, "cost_usd": None, "safe_to_retry": False,
         "answer": None, **response_metadata(provider, body),
     }
+    if sdk_error is not None:
+        receipt["sdk_error"] = sdk_error
     grpc_status = getattr(wire, "grpc_status", None)
     if provider == "xai":
         receipt["grpc_status"] = grpc_status
@@ -114,6 +124,7 @@ def collect(request, key, timeout, transport=None):
                            safe_to_retry=bool(wire.unsent_reason),
                            raw_issue=wire.unsent_reason or wire.raw_issue or "request did not reach the transport",
                            billing_evidence={"kind": "proven_unsent", "source": "transport boundary"}, cost_usd="0")
+        receipt.update(transport_error_fields(sdk_error, receipt["raw_issue"]))
     elif is_error_response(wire.status, body, grpc_status):
         receipt.update(received_error(provider, wire.status, body, search_requested=request["web_search"], grpc_status=grpc_status),
                        receipt="received_error")
