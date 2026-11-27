@@ -8,7 +8,7 @@ import math
 from .adapter import TransportReceipt
 from .campaign import verify_cell
 from .journal import encode
-from . import planner
+from . import planner, rate_limits
 from .planner import digest
 from .pricing import money
 from .providers.evidence import is_error_response, received_error, successful, transport_error_fields
@@ -83,6 +83,9 @@ def normalize(job, observed):
             mismatches = gateway_mismatches(req, body, upstream)
             if mismatches:
                 result.update(safe_to_retry=False, reason=", ".join(mismatches))
+        capacity_status = status in (429, 503, 529) or observed.get("grpc_status") in ("RESOURCE_EXHAUSTED", "UNAVAILABLE")
+        if capacity_status and not result.get("pressure_reason"):
+            result["safe_to_retry"] = False
         return result | {"observed": search["observed"] if search else "unknown", "search_evidence": search}
     return successful(job.provider, body, req["web_search"], request=req,
                       upstream=(observed.get("sdk_receipt") or {}).get("returned_upstream")) | {"safe_to_retry": False}
@@ -90,11 +93,6 @@ def normalize(job, observed):
 
 def latest(db, job_id):
     return db.execute("SELECT * FROM attempts WHERE job_id=? ORDER BY ordinal DESC LIMIT 1", (job_id,)).fetchone()
-
-
-def normal_count(db, job_id):
-    return db.execute("SELECT count(*) FROM attempts WHERE job_id=? AND resend_of_attempt_id IS NULL",
-                      (job_id,)).fetchone()[0]
 
 
 @dataclass(frozen=True)
@@ -118,7 +116,7 @@ def eligible(db, job, *, resend=False):
     if attempt["state"] != "finished":
         raise StudyError("Attempt recovery must finish before dispatch")
     outcome = json.loads(attempt["outcome"])
-    if outcome["safe_to_retry"] and normal_count(db, job.id) < job.normal_limit:
+    if outcome["safe_to_retry"] and attempt["ordinal"] < job.normal_limit and attempt["resend_of_attempt_id"] is None:
         return Work(job.id, "retry", attempt["retry_at"] or 0)
     kind = outcome["status"]
     uncertain_error = kind == "received_error" and outcome.get("error_class") == "transient" and not outcome.get("billing_evidence")
@@ -169,6 +167,10 @@ def finish(db, job, attempt, jitter, mode):
     result = normalize(job, observed)
     upstream = (observed.get("sdk_receipt") or {}).get("returned_upstream")
     result["reasoning"] = reasoning_record(job.cell.request, observed["delivery"], observed["body"], upstream=upstream)
+    pressure = result.get("pressure_reason")
+    issue = rate_limits.assess_rejection(job.cell.request, observed) if pressure else None
+    if issue and (result.get("billing_evidence") or {}).get("kind") == "documented_unbilled":
+        result.update(billing_evidence=None, safe_to_retry=False)
     evidence = result.get("billing_evidence")
     stored = db.execute("SELECT price_snapshot FROM exposures WHERE attempt_id=?", (attempt["attempt_id"],)).fetchone()
     if stored is None:
@@ -176,18 +178,30 @@ def finish(db, job, attempt, jitter, mode):
     prices = json.loads(stored[0]) if stored[0] else {}
     fixture = mode == "fake" or (observed.get("sdk_receipt") or {}).get("transport_mode") == "fake"
     exposure, cost, accounting = account(job.cell.request, prices, observed, result, fixture=fixture)
+    if pressure:
+        decision = rate_limits.bounded_retry(job.cell.request, prices, observed, result, accounting, exposure, issue)
+        result["retry_policy"] = {"classification": result["error_class"], "reason": pressure, "decision": decision}
     eligible_at = None
     now = attempt["observed_at"]
     minimum = retry_hint(observed, now)
     if result["safe_to_retry"] or result.get("error_class") == "transient":
         backoff = min(60, 2 ** min(6, attempt["ordinal"] - 1))
-        eligible_at = now + max(minimum, backoff) + jitter(0, min(1.0, backoff / 4))
+        delay = max(minimum, backoff) + jitter(0, min(1.0, backoff / 4))
+        if pressure:
+            delay = max(minimum, min(rate_limits.MAX_WAIT_SECONDS, delay))
+        eligible_at = now + delay
+        if pressure:
+            result["retry_policy"].update(wait_source="server delay" if minimum >= backoff else "exponential backoff",
+                                          delay_seconds=eligible_at - now, retry_at=eligible_at,
+                                          server_minimum_seconds=minimum,
+                                          defer_to_resume=minimum > rate_limits.MAX_WAIT_SECONDS)
     with db:
+        rate_limits.record_route(db, job.cell.request, result, now, eligible_at)
         db.execute("UPDATE attempts SET state='finished', outcome=?, retry_at=? WHERE attempt_id=?",
                    (encode(result), eligible_at, attempt["attempt_id"]))
         db.execute("UPDATE exposures SET state=?, cost_usd=?, evidence=?, accounting=? WHERE attempt_id=?",
                    (exposure, cost, encode(evidence) if evidence else None, encode(accounting), attempt["attempt_id"]))
-        if minimum and result.get("error_class") == "transient":
+        if minimum and not pressure and result.get("error_class") == "transient":
             db.execute("""INSERT INTO cooldowns VALUES (?, ?) ON CONFLICT(provider) DO UPDATE
                           SET until_time=max(until_time, excluded.until_time)""", (job.provider, now + minimum))
 

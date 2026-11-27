@@ -11,7 +11,9 @@ from tempfile import NamedTemporaryFile
 
 from .auth.protection import sync_directory
 from .campaign import locate, read_campaign
-from .export_schema import ATTEMPT_FIELDS, BLOCK_FIELDS, COLUMNS, OCCURRENCE_FIELDS, STRUCTS, project_fields
+from .export_schema import (
+    ATTEMPT_FIELDS, BLOCK_FIELDS, COLUMNS, EXPORT_SCHEMA_VERSION, OCCURRENCE_FIELDS, STRUCTS, project_fields,
+)
 from .export_xlsx import write_xlsx
 from .journal import FORMAT, check_directory, connect, encode, upgrade
 from .providers.evidence import response_metadata
@@ -95,6 +97,7 @@ def summary_row(result, attempts):
     signals = result["search"].get("signals")
     occurrences = result["search"].get("occurrences")
     return project_fields(result | {
+        "schema_version": EXPORT_SCHEMA_VERSION,
         "selected": selected, "attempts": history, "open_attempt_count": len(exposures),
         "reasoning_blocks": blocks, "reasoning_text": text or None,
         "search_signal_count": len(signals) if signals is not None else None,
