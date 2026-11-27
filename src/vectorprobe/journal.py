@@ -12,11 +12,13 @@ from .auth import protection
 from .schema import StudyError
 
 
-FORMAT = 3
+FORMAT = 4
+ROUTE_LIMITS = """CREATE TABLE IF NOT EXISTS route_limits (
+    route TEXT PRIMARY KEY, consecutive INTEGER NOT NULL, retry_at REAL NOT NULL, paused_until REAL NOT NULL)"""
 FINISHED_SDK_FIXTURE = """EXISTS (SELECT 1 FROM attempts a WHERE a.attempt_id=exposures.attempt_id
                           AND a.state='finished' AND json_extract(a.observation,'$.sdk_receipt.transport_mode')='fake')"""
 PROJECTIONS = ("results.jsonl", "study.snapshot.json", "attempts.jsonl")
-SCHEMA = """
+SCHEMA = ROUTE_LIMITS + ";\n" + """
 CREATE TABLE revisions (
     revision INTEGER PRIMARY KEY, spec_digest TEXT NOT NULL, manifest_digest TEXT NOT NULL, manifest TEXT NOT NULL
 );
@@ -117,10 +119,12 @@ def upgrade(db, mode):
         # fixture releases that hold while retaining the amount originally admitted.
         correction = """UPDATE exposures SET state='uncharged', cost_usd='0',
                         accounting=json_object('kind','fixture','token_counts',json_extract(accounting,'$.token_counts'))"""
-        if mode == "fake":
-            db.execute(correction + ", reservation_usd='0'")
-        else:
-            db.execute(correction + f" WHERE {FINISHED_SDK_FIXTURE}")
+        if version < 3:
+            if mode == "fake":
+                db.execute(correction + ", reservation_usd='0'")
+            else:
+                db.execute(correction + f" WHERE {FINISHED_SDK_FIXTURE}")
+        db.execute(ROUTE_LIMITS)
         db.execute(f"PRAGMA user_version={FORMAT}")
 
 
@@ -142,7 +146,7 @@ def connect(directory: Path, *, readonly=False, create=False):
                 raise StudyError("Existing projections have no usable journal. Use a new output directory or run key.")
             enable_wal(db)
             db.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA}\nPRAGMA user_version={FORMAT};\nCOMMIT;")
-        elif version not in (1, 2, FORMAT):
+        elif version not in (1, 2, 3, FORMAT):
             raise StudyError("Unsupported campaign journal format")
         yield db
     finally:

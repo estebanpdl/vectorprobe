@@ -207,7 +207,7 @@ class Quote:
     output_basis: str
 
 
-def quote(request, prices):
+def quote(request, prices, *, gateway_credits_confirmed=False):
     entry = prices["entry"] or {}
     provider = request["provider"]
     search = request["web_search"]
@@ -262,6 +262,8 @@ def quote(request, prices):
             subtotal = total_usd((subtotal, search_rate))
     if entry and maximum_in is not None and maximum_out is not None:
         rates = [token_rate(entry, k, maximum_in) for k in INPUT_RATES[provider]]
+        if provider == "openrouter" and entry.get("usd_per_million", {}).get("write_short") is not None:
+            rates.append(token_rate(entry, "write_short", maximum_in))
         out = token_rate(entry, "output", maximum_in)
         scheduled = entry.get("scheduled_rates", {}).get("usd_per_million", {})
         if scheduled:
@@ -280,7 +282,8 @@ def quote(request, prices):
                 else:
                     limits.append("no qualified combined bound for candidate output and dynamic thinking")
             bound = total_usd((priced_units(max(rates), maximum_in, per_million=True),
-                               priced_units(out, output_bound, per_million=True)))
+                               priced_units(out, output_bound, per_million=True),
+                               money(entry.get("usd_per_request")) or Decimal(0)))
     else:
         limits.append("missing model price or token limit")
     if search:
@@ -297,8 +300,10 @@ def quote(request, prices):
         if not limits:
             # Each search can feed another full context into the same response.
             bound = total_usd((priced_units(bound, uses + 1), priced_units(search_rate, uses)))
-    if provider == "openrouter":
+    if provider == "openrouter" and not gateway_credits_confirmed:
         limits.append("the pinned endpoint can use an externally billed upstream key")
+    elif provider == "openrouter" and money(entry.get("usd_per_request")) is None:
+        limits.append("missing gateway request price")
     if provider == "xai" and (request.get("wire") or {}).get("reasoning_effort") != "EFFORT_NONE":
         limits.append("visible output limit does not bound reasoning tokens")
     rate = token_rate(entry, "output", expected_in)

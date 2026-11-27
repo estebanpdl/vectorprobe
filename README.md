@@ -20,6 +20,21 @@ New campaigns default to the offline fixture transport. Every attempt in an offl
 
 Set `[budget].max_usd = "2.10"` to reserve a ceiling across attempts. An unpriced or unbounded component blocks capped dispatch. The current OpenAI and Gemini search mappings have no per-request search limit. Anthropic supports `[providers.anthropic.search].max_uses`. Change the cap with a compatible `run`, then `resume` pending work. Omitting the cap retains it. Setting `max_usd = "unlimited"` removes it.
 
+### Rate limits and retries
+
+The scheduler can retry a structured rate-limit or overload rejection received before any response content. It checks the serving route, usage, charge evidence and the original attempt's saved prices. For a pinned OpenRouter endpoint, the receipt must identify the requested upstream or endpoint and exclude fallback. An open gateway exposure also needs affirmative evidence that gateway credits funded the attempt. The maximum includes input, capped output, applicable request fees and every permitted tool invocation.
+
+| Received evidence | Automatic retry or explicit action |
+| --- | --- |
+| HTTP 429 with a temporary rate-limit reason, including an upstream shared-pool rejection | Automatic within the attempt limit when the evidence checks pass. A documented, wholly unbilled rejection retains its billing evidence. An unsettled rejection keeps its finite maximum open. |
+| HTTP 503/529 with a structured overload or busy reason, or an equivalent received gRPC status with a rate/busy reason | Same checks. A generic unavailable response alone cannot establish a bounded pre-content rejection. |
+| A charge, any usage counts, partial content, conflicting or missing gateway route evidence, or an unknown maximum | Requires operator action. An uncertain transient receipt can be selected with `resume --resend-unknown`. A settled charge needs a separately authorized request. |
+| Hard or daily quota, credit exhaustion, permission errors or HTTP 402 | Terminal. Resolve the cause before authorizing another request. |
+
+A retry uses the later of the server's delay and a backoff starting at one second, doubling with each attempt to 60 seconds. Jitter adds up to 25% of the backoff, capped at one second. At most 300 seconds of a rate-limit delay can be waited out in one invocation. A larger server minimum stays on disk for a later resume. The campaign retry window also applies. Three consecutive rate-limit or overload rejections pause the serving route for at least 300 seconds, or longer if the server requires it. The runner reports the pause and can continue on other routes. Resume after the recorded time to continue.
+
+Each ordinary attempt uses one of the cell's `max_attempts` slots across invocations. An explicitly selected replacement keeps its link to the previous attempt. Inspect `outcome.retry_policy`, `retry_at` and `wait_seconds` in `attempts.jsonl` for the classification, decision, scheduled delay and actual queue wait. An open bound is included in outstanding bounded USD and every cap check. Only confirmed charges enter settled USD. A gateway receipt can establish its own funding after the fact. A new gateway request still needs its own admissible reservation under a cap.
+
 ## Compare reasoning modes
 
 Add `reasoning = [false, true]` to `[run]` to schedule a disabled condition and a default-effort enabled condition for each search setting. Omitting the key uses one provider-default condition. A model with mandatory reasoning keeps its explicit off cell in the results with zero attempts. Use `validate` to see the reason for each unavailable mode.

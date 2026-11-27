@@ -1,6 +1,7 @@
 """Interpret direct-provider JSON while retaining the original receipt."""
 
 from ..adapter import Outcome, extract
+from ..rate_limits import error_tags, pressure_reason, receipt_conflict
 from . import route_evidence
 from .search_evidence import search_evidence
 
@@ -36,11 +37,16 @@ def received_error(provider, status, body, *, search_requested=False, grpc_statu
     elif provider == "openrouter" and type(error.get("code")) is int:
         code = str(error["code"])
     classification = "unclassified"
-    labels = ((code or "") + " " + (message or "")).lower()
-    hard_quota = any(term in labels for term in (
+    tags = error_tags(error if error else route_evidence.obj(body))
+    upstream_detail = route_evidence.obj(error.get("metadata")).get("raw")
+    labels = " ".join([code or "", message or "", *tags,
+                       upstream_detail if isinstance(upstream_detail, str) else ""]).lower()
+    hard_quota = bool({"day", "1d", "24h", "month"}.intersection(tags)) or any(term in labels for term in (
         "insufficient_quota", "billing_hard_limit", "billing_not_active", "billing disabled",
         "billing is disabled", "credit balance", "spend limit", "spending limit",
-        "daily quota", "perday", "per_day", "per day", "monthly", "hard limit",
+        "daily", "perday", "per_day", "per-day", "per day", "monthly", "hard limit",
+        "hard_quota", "quota_exceeded", "insufficient_credits", "insufficient credits",
+        "credits_exhausted", "out of credits", "billing limit",
     ))
     rate_window = any(term in labels for term in ("rate limit", "per minute", "per second"))
     if provider == "gemini" and isinstance(error.get("details"), list):
@@ -53,13 +59,21 @@ def received_error(provider, status, body, *, search_requested=False, grpc_statu
                     metric = str(violation.get("quotaId", "")).lower()
                     hard_quota |= "perday" in metric or str(violation.get("quotaValue")) == "0"
                     rate_window |= "perminute" in metric or "persecond" in metric
-    if hard_quota or status in (400, 401, 402, 403, 404, 405, 413, 422) or code in (
+    pressure = pressure_reason(status, grpc_status, tags)
+    if not pressure and (error or code) and (status == 429 or grpc_status == "RESOURCE_EXHAUSTED") and rate_window:
+        pressure = "rate limit or short quota window"
+    if (not pressure and (status in (503, 529) or grpc_status == "UNAVAILABLE") and (error or code)
+            and any(term in labels for term in ("temporarily overloaded", "model is overloaded", "provider is busy"))):
+        pressure = "provider reported overload"
+    terminal_codes = {
         "authentication_error", "permission_error", "invalid_request_error", "model_not_found",
-        "invalid_api_key", "INVALID_ARGUMENT", "PERMISSION_DENIED", "NOT_FOUND", "UNAUTHENTICATED",
-        "FAILED_PRECONDITION", "OUT_OF_RANGE", "UNIMPLEMENTED",
-    ):
+        "invalid_api_key", "invalid_argument", "permission_denied", "not_found", "unauthenticated",
+        "failed_precondition", "out_of_range", "unimplemented",
+    }
+    if (hard_quota or status in (400, 401, 402, 403, 404, 405, 413, 422)
+            or terminal_codes.intersection(tags + [(code or "").casefold()])):
         classification = "terminal"
-    elif status in (408, 409, 500, 502, 503, 504, 529) or code in (
+    elif pressure or status in (408, 409, 500, 502, 503, 504, 529) or code in (
         "slow_down", "server_is_overloaded", "timeout_error", "overloaded_error", "UNAVAILABLE", "DEADLINE_EXCEEDED", "ABORTED",
     ):
         classification = "transient"
@@ -78,10 +92,11 @@ def received_error(provider, status, body, *, search_requested=False, grpc_statu
         if credit_rejection or (status == 429 and code == "rate_limit_error"):
             billing = {"kind": "documented_unbilled", "scope": "confirmed direct API rejection",
                        "date": "2026-11-24", "source": ANTHROPIC_BILLING}
-    if search_requested:
+    if search_requested or (pressure and receipt_conflict(route_evidence.obj(body))):
         billing = None
     return {"status": "received_error", "error_code": code, "error_message": message,
             "error_class": classification, "billing_evidence": billing,
+            **({"pressure_reason": pressure} if pressure and classification == "transient" else {}),
             "safe_to_retry": classification == "transient" and billing is not None}
 
 

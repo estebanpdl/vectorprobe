@@ -24,7 +24,10 @@ def gateway_usage(body):
 
 
 def gateway_credits(body, usage):
-    flags = (usage.get("is_byok"), obj(body.get("openrouter_metadata")).get("is_byok"))
+    error_metadata = obj(obj(body.get("error")).get("metadata"))
+    flags = (usage.get("is_byok"), obj(body.get("usage")).get("is_byok"),
+             obj(error_metadata.get("usage")).get("is_byok"), error_metadata.get("is_byok"),
+             obj(body.get("openrouter_metadata")).get("is_byok"))
     return any(v is False for v in flags) and not any(v is True for v in flags)
 
 
@@ -62,9 +65,11 @@ def gateway_route(request, body, upstream=None):
     policy = obj(obj(request.get("wire")).get("provider"))
     metadata = obj(body.get("openrouter_metadata"))
     selected = next(iter(gateway_endpoints(body)), {})
-    error_provider = obj(obj(body.get("error")).get("metadata")).get("provider_name")
+    error_metadata = obj(obj(body.get("error")).get("metadata"))
+    error_provider = error_metadata.get("provider_name")
     providers = [selected.get("provider"), body.get("provider"), upstream, error_provider]
-    tag = selected.get("tag") or selected.get("endpoint_tag")
+    tag = (selected.get("tag") or selected.get("endpoint_tag")
+           or error_metadata.get("endpoint_tag") or body.get("endpoint_tag"))
     if not isinstance(tag, str):
         tag = next((p for p in providers if isinstance(p, str) and "/" in p), None)
     provider = next((p for p in providers if isinstance(p, str) and "/" not in p), None)
@@ -77,9 +82,9 @@ def gateway_route(request, body, upstream=None):
 
 def gateway_mismatches(request, body, header_upstream=None):
     metadata = obj(body.get("openrouter_metadata"))
-    error_upstream = obj(obj(body.get("error")).get("metadata")).get("provider_name")
-    reported = [body, *gateway_endpoints(body), *objects(metadata.get("attempts")),
-                {"provider": error_upstream}, {"provider": header_upstream}]
+    error_metadata = obj(obj(body.get("error")).get("metadata"))
+    reported = [body, error_metadata, *gateway_endpoints(body), *objects(metadata.get("attempts")),
+                {"provider": error_metadata.get("provider_name")}, {"provider": header_upstream}]
     mismatches = []
     only = obj(obj(request.get("wire")).get("provider")).get("only") or []
     route = (request.get("route") or (only[0] if len(only) == 1 else "")).casefold()
@@ -91,6 +96,9 @@ def gateway_mismatches(request, body, header_upstream=None):
             mismatches.append("returned model " + model)
         if isinstance(provider, str) and provider.casefold() not in (route, route.split("/", 1)[0], vendor):
             mismatches.append("returned upstream " + provider)
+        tag = information.get("endpoint_tag") or information.get("tag")
+        if isinstance(tag, str) and tag.casefold() != route:
+            mismatches.append("returned endpoint " + tag)
     evidence = gateway_route(request, body, header_upstream)
     tag = evidence["reported_endpoint"]
     if isinstance(tag, str) and tag.casefold() != route:

@@ -7,11 +7,11 @@ import random
 import sqlite3
 import time
 
-from . import attempts
+from . import attempts, rate_limits
 from .adapter import capture
 from .auth.commands import required_credentials
 from .campaign import admit, compare, locate, pin_legacy_prices, read_campaign, verify_cell
-from .journal import connect, enable_wal, upgrade, writer_lock
+from .journal import connect, enable_wal, timestamp, upgrade, writer_lock
 from .pricing import snapshot
 from .results import project
 from .schema import StudyError
@@ -74,6 +74,22 @@ class Scheduler:
         for row in rows:
             self.starts[campaign.jobs[row["job_id"]].provider].append(row["start"])
         self.cooldowns = dict(db.execute("SELECT provider, until_time FROM cooldowns"))
+        self.route_limits = {r["route"]: r for r in db.execute("SELECT * FROM route_limits")}
+        self.paused_routes = set()
+
+    def check_route(self, job, now):
+        key = rate_limits.route_key(job.cell.request)
+        if key in self.paused_routes:
+            return False
+        row = self.route_limits.get(key)
+        if row and row["paused_until"] > now:
+            self.paused_routes.add(key)
+            if self.on_stop:
+                route = job.cell.request.get("route") or job.cell.request["model"]
+                self.on_stop(job.id, f"Route paused | {job.provider}/{route} | consecutive rate limits | "
+                                     f"resume at or after {timestamp(row['paused_until'])}")
+            return False
+        return True
 
     def due(self, work, now):
         job = self.campaign.jobs[work.job_id]
@@ -81,7 +97,8 @@ class Scheduler:
         starts = self.starts[job.provider]
         while starts and starts[0] <= now - 60:
             starts.popleft()
-        due = max(work.due, self.cooldowns.get(job.provider, 0))
+        route = self.route_limits.get(rate_limits.route_key(job.cell.request))
+        due = max(work.due, self.cooldowns.get(job.provider, 0), route["retry_at"] if route else 0)
         if len(starts) >= limit["requests_per_minute"]:
             due = max(due, starts[-limit["requests_per_minute"]] + 60)
         return due
@@ -120,6 +137,11 @@ class Scheduler:
         self.active[job.provider] -= 1
         future.result()
         attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter, self.mode)
+        key = rate_limits.route_key(job.cell.request)
+        row = self.db.execute("SELECT * FROM route_limits WHERE route=?", (key,)).fetchone()
+        if row:
+            self.route_limits[key] = row
+            self.check_route(job, self.clock.now())
         cooldown = self.db.execute("SELECT until_time FROM cooldowns WHERE provider=?", (job.provider,)).fetchone()
         if cooldown:
             self.cooldowns[job.provider] = cooldown[0]
@@ -141,9 +163,15 @@ class Scheduler:
                     job = self.campaign.jobs[work.job_id]
                     limit = self.policy["providers"][job.provider]["max_in_flight"]
                     now = self.clock.now()
+                    if not self.check_route(job, now):
+                        continue
                     due = self.due(work, now)
                     delay = max(0.0, due - now)
-                    if ((work.reason != "initial" or self.cooldowns.get(job.provider, 0) > now)
+                    route = self.route_limits.get(rate_limits.route_key(job.cell.request))
+                    route_wait = max(0, route["retry_at"] - now) if route else 0
+                    if route_wait > rate_limits.MAX_WAIT_SECONDS:
+                        continue
+                    if ((work.reason != "initial" or self.cooldowns.get(job.provider, 0) > now or route_wait)
                             and self.clock.monotonic() + delay > self.deadline):
                         continue  # The saved attempt and its earliest retry survive this invocation.
                     if self.active[job.provider] >= limit or delay > 0:

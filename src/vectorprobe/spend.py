@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 import json
 
-from .journal import FINISHED_SDK_FIXTURE, FORMAT, encode
+from .journal import FINISHED_SDK_FIXTURE, encode
 from .pricing import load_catalog, money, quote, snapshot, total_usd, usd
 from .model_prices import with_overrides
 from .schema import StudyError
@@ -25,6 +25,9 @@ class Balance:
 def _open_amounts(row):
     reservation = money(row["reservation_usd"]) if "reservation_usd" in row.keys() else None
     details = json.loads(row["accounting"]) if "accounting" in row.keys() and row["accounting"] else {}
+    receipt_bound = money(details.get("retry_exposure_upper_usd"))
+    if receipt_bound is not None:
+        reservation = receipt_bound
     known = money(details.get("known_subtotal_usd")) or Decimal(0)
     upper = None if reservation is None or details.get("unbounded_exposure") else max(known, reservation)
     return upper, known
@@ -54,7 +57,7 @@ def balance(db, excluding=None):
         columns += ", reservation_usd, accounting"
     # A read-only preview can see an older journal before its first writer upgrades it.
     where = ""
-    if version < FORMAT:
+    if version < 3:
         saved = db.execute("""SELECT json_extract(manifest,'$.transport_mode') FROM revisions
                               ORDER BY revision DESC LIMIT 1""").fetchone()
         if saved and saved[0] == "fake":

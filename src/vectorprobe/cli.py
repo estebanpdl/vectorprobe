@@ -109,7 +109,10 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
     argv = sys.argv[1:] if argv is None else argv
     args = _parser(auth=argv[:1] == ["auth"]).parse_args(argv)
     def cap_stop(job_id, reason):
-        print(f"Cap stop | job {job_id} | {reason}", flush=True)
+        if reason.startswith("Route paused |"):
+            print(f"{reason} | job {job_id}", flush=True)
+        else:
+            print(f"Cap stop | job {job_id} | {reason}", flush=True)
     def report_balance(mode, current):
         print(f"{mode} campaign | {format_balance(current)}")
     try:
