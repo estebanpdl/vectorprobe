@@ -11,8 +11,8 @@ class StudyTests(StudyCase):
         self.assertEqual(study.search, (False, True))
         self.assertEqual(study.repetitions, 2)
         self.assertEqual(study.key, "default")
-        self.assertEqual(study.targets[0].generation, {"max_output_tokens": 2048, "reasoning_effort": "low"})
-        self.assertEqual(study.targets[1].generation, {"max_output_tokens": 2048, "temperature": 1.0})
+        self.assertEqual(study.targets[0].generation, {})
+        self.assertEqual(study.targets[1].generation, {"temperature": 1.0})
         self.assertEqual(study.queries[1].language, "es")
         self.assertEqual(study.output, self.root / "results")
 
@@ -42,15 +42,16 @@ price_catalog="prices.json"
         self.assertEqual(study.targets[0].generation, {"temperature": 0.0, "max_output_tokens": 55, "reasoning_effort": "none"})
         self.assertEqual((study.targets[0].requests_per_minute, study.targets[0].max_in_flight), (12, 1))
         self.assertEqual(asdict(study.operations), {"max_in_flight": 4, "max_attempts": 3,
-                                                   "request_timeout_seconds": 120, "retry_window_seconds": 180})
+                                                   "request_timeout_seconds": None, "retry_window_seconds": 180})
         self.assertEqual(study.budget.price_catalog, self.root / "prices.json")
         self.assertEqual(study.budget.max_usd, "2.75")
         self.assertEqual(self.study(BASE + ROW + '[budget]\nmax_usd="unlimited"').budget.max_usd, "unlimited")
 
     def test_anthropic_effective_bound(self):
         base = BASE.replace("providers.openai", "providers.anthropic") + ROW
+        from vectorprobe.planner import compile_plan
         with self.assertRaisesRegex(StudyError, "max_output_tokens"):
-            self.study(base)
+            compile_plan(self.study(base))
         for section in ("defaults", "providers.anthropic", "providers.anthropic.model_settings.gpt-6-luna"):
             with self.subTest(section=section):
                 study = self.study(f"{base}[{section}.generation]\nmax_output_tokens=25\n")

@@ -98,7 +98,13 @@ class Scheduler:
         transport = self.transport
         if self.mode == "direct":
             from .providers.campaign_transport import direct_transport
-            transport = direct_transport(job.cell.request, self.policy["operations"]["request_timeout_seconds"],
+            policy = job.cell.request.get("request_timeout")
+            if policy is None:
+                saved = self.db.execute("SELECT manifest FROM revisions WHERE revision=?", (job.active_revision,)).fetchone()
+                seconds = json.loads(saved[0])["policy"]["operations"]["request_timeout_seconds"]
+            else:
+                seconds = policy["seconds"]
+            transport = direct_transport(job.cell.request, seconds,
                                          self.dispatch, credential=self.credentials[job.provider])
         now = self.clock.now()
         attempts.mark_dispatched(self.db, attempt_id, now, max(0, self.clock.monotonic() - queued))
@@ -123,8 +129,6 @@ class Scheduler:
                 pending.append((retry, self.clock.monotonic()))
 
     def run(self, work_items):
-        for work in work_items:
-            verify_cell(self.campaign.jobs[work.job_id].cell, active=True)
         pending = deque((item, self.clock.monotonic()) for item in work_items)
         with ThreadPoolExecutor(max_workers=self.maximum) as pool:
             while pending or self.running:
@@ -168,6 +172,11 @@ def _work(db, campaign, ids, *, resend=False):
     return [work for job_id in ids if (work := attempts.eligible(db, campaign.jobs[job_id], resend=resend))]
 
 
+def _verify_work(campaign, selected):
+    for work in selected:
+        verify_cell(campaign.jobs[work.job_id].cell, active=True)
+
+
 def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=None, on_stop=None, on_balance=None):
     clock = clock or Clock()
     directory = plan.study.output / plan.run_id
@@ -185,6 +194,7 @@ def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=
         campaign = read_campaign(db, plan.run_id)
         attempts.recover(db, campaign, clock.now(), clock.jitter)
         work = _work(db, campaign, (c.admission.job_id for c in view.additions))
+        _verify_work(campaign, work)
         Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials).run(work)
         if on_balance:
             on_balance(campaign.manifest["transport_mode"], balance(db))
@@ -207,6 +217,7 @@ def resume(locator, transport, preflight, *, resend=False, clock=None, fault=no_
         uncertain = Counter(w.reason for w in candidates if w.resend_of is not None)
         preflight(campaign, uncertain, resend, outstanding(db))
         work = [w for w in candidates if w.resend_of is None or resend]
+        _verify_work(campaign, work)
         credentials = {}
         if campaign.manifest["transport_mode"] == "direct":
             credentials = required_credentials(campaign.jobs[item.job_id].provider for item in work)

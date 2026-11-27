@@ -6,8 +6,6 @@ from .schema import StudyError
 
 
 def check_anthropic_generation(model, values):
-    if "max_output_tokens" not in values:
-        raise StudyError("Anthropic requires a positive max_output_tokens")
     sampling = {"temperature", "top_p"} & values.keys()
     default_only = model.startswith(("claude-fable-5", "claude-mythos-5", "claude-mythos-preview", "claude-opus-5",
                                      "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-5", "claude-haiku-5"))
@@ -22,10 +20,16 @@ def check_anthropic_generation(model, values):
 def check_generation(provider, model, values):
     effort = values.get("reasoning_effort")
     sampling = {"temperature", "top_p"} & values.keys()
-    if effort is not None and provider not in {"openai", "xai", "openrouter"}:
+    if effort is not None and provider == "mistral":
+        from .reasoning_modes import model_modes
+        modes = model_modes(provider, model)
+        if (modes.visibility is None or effort not in {"none", "high"}
+                or (effort == "none" and modes.off == "unsupported")):
+            raise StudyError(f"No established reasoning_effort mapping for {model}")
+    elif effort is not None and provider not in {"openai", "xai", "openrouter"}:
         raise StudyError(f"No established reasoning_effort mapping for {provider}")
     thinking = {"thinking_level", "thinking_budget"} & values.keys()
-    if thinking and provider != "gemini":
+    if thinking and provider != "gemini" and not (provider == "anthropic" and thinking == {"thinking_budget"}):
         raise StudyError("thinking_level and thinking_budget apply only to Gemini")
     if provider == "anthropic":
         check_anthropic_generation(model, values)
@@ -56,7 +60,7 @@ def check_generation(provider, model, values):
     if level and model.startswith("gemini-2.5-"):
         raise StudyError(f"{model} uses thinking_budget")
     if budget is not None:
-        if model.startswith("gemini-4-"):
+        if model.startswith(("gemini-4-", "gemini-3-", "gemini-3.")):
             raise StudyError(f"{model} uses thinking_level")
         if model.startswith("gemini-2.5-pro") and budget != -1 and not 128 <= budget <= 32768:
             raise StudyError("Gemini 2.5 Pro thinking_budget must be -1 or between 128 and 32768")

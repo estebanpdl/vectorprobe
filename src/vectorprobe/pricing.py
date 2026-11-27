@@ -9,6 +9,7 @@ from pathlib import Path
 from .schema import StudyError
 from .settings import ENDPOINTS
 from .gateway_catalog import price_entry
+from .request_policy import effective_generation
 
 
 BUILTIN = Path(__file__).with_name("prices.json")
@@ -66,6 +67,15 @@ def load_catalog(path=None):
                 or not isinstance(catalog.get("entries"), list)):
             raise ValueError("expected version, USD currency and entries")
         calibrated = set()
+        scenario = catalog.get("reasoning_estimate")
+        if scenario is not None:
+            if (not isinstance(scenario, dict) or not isinstance(scenario.get("models"), list)
+                    or not all(isinstance(m, str) for m in scenario["models"])
+                    or not isinstance(scenario.get("source"), str)
+                    or any(type(scenario.get(k)) is not int or scenario[k] < 0
+                           for k in ("input_floor", "non_reasoning_output", "reasoning_on"))):
+                raise ValueError("invalid reasoning estimate assumptions")
+            date.fromisoformat(scenario["date"])
         allowances = catalog.get("input_allowances", [])
         if not isinstance(allowances, list):
             raise ValueError("expected an array of input allowances")
@@ -143,6 +153,9 @@ def snapshot(catalog, request, *, as_of=None):
     route = (request.get("endpoint"), request.get("api_version"))
     upstream = request.get("route") if provider == "openrouter" else "direct"
     result = {"version": catalog["version"], "entry": None}
+    scenario = catalog.get("reasoning_estimate") or {}
+    if request.get("reasoning", {}).get("requested") in ("on", "off") and request["model"] in scenario.get("models", []):
+        result["reasoning_estimate"] = {k: v for k, v in scenario.items() if k != "models"}
     if (route == ENDPOINTS.get(provider) and not request.get("region")
             and (provider == "openrouter" or not request.get("route"))):
         for row in catalog.get("input_allowances", []):
@@ -187,6 +200,11 @@ class Quote:
     missing: list[str]
     bound: Decimal | None
     limits: list[str]
+    expected_non_reasoning: int | None
+    expected_reasoning: int | None
+    non_reasoning_usd: Decimal | None
+    reasoning_usd: Decimal | None
+    output_basis: str
 
 
 def quote(request, prices):
@@ -206,10 +224,28 @@ def quote(request, prices):
                 overhead += 496  # Published auto-tool prompt overhead for Haiku 4.5.
     expected_in = (prompt_bytes + 3) // 4 + overhead
     maximum_in = entry.get("input_limit")
-    maximum_out = request["generation"].get("max_output_tokens", entry.get("output_limit"))
+    generation = effective_generation(request)
+    maximum_out = generation.get("max_output_tokens", entry.get("output_limit"))
     if maximum_out is not None and entry.get("output_limit") is not None:
         maximum_out = min(maximum_out, entry["output_limit"])
     expected_out = min(64, maximum_out) if maximum_out is not None else 64
+    policy = request.get("reasoning", {})
+    visible = thoughts = None
+    basis = "aggregate output heuristic; no evidenced split"
+    scenario = prices.get("reasoning_estimate")
+    if scenario:
+        expected_in = max(expected_in, scenario["input_floor"])
+        visible = scenario["non_reasoning_output"]
+        thoughts = scenario["reasoning_on"] if policy.get("requested") == "on" else 0
+        if maximum_out is not None:
+            visible = min(visible, maximum_out)
+            if provider in ("openai", "openrouter", "anthropic", "mistral"):
+                thoughts = min(thoughts, maximum_out - visible)
+        expected_out = visible + thoughts
+        basis = f"{scenario['source']} ({scenario['date']})"
+    elif policy.get("effective_enabled") is False:
+        visible, thoughts = expected_out, 0
+        basis = "disabled-mode estimate"
     missing, limits = [], []
     subtotal = money(entry.get("usd_per_request")) or Decimal(0)
     for name, count in (("input", expected_in), ("output", expected_out)):
@@ -236,8 +272,15 @@ def quote(request, prices):
             if None in rates and not missing:
                 missing.append("incomplete input/cache pricing")
         else:
+            output_bound = maximum_out
+            if provider == "gemini" and policy and policy.get("effective_enabled") is not False:
+                thinking = generation.get("thinking_budget")
+                if type(thinking) is int and thinking >= 0:
+                    output_bound += thinking
+                else:
+                    limits.append("no qualified combined bound for candidate output and dynamic thinking")
             bound = total_usd((priced_units(max(rates), maximum_in, per_million=True),
-                               priced_units(out, maximum_out, per_million=True)))
+                               priced_units(out, output_bound, per_million=True)))
     else:
         limits.append("missing model price or token limit")
     if search:
@@ -258,5 +301,10 @@ def quote(request, prices):
         limits.append("the pinned endpoint can use an externally billed upstream key")
     if provider == "xai" and (request.get("wire") or {}).get("reasoning_effort") != "EFFORT_NONE":
         limits.append("visible output limit does not bound reasoning tokens")
-    return Quote(expected_in, expected_out, maximum_out, int(search), search_rate if search else Decimal(0), subtotal, missing,
-                 None if limits else bound, limits)
+    rate = token_rate(entry, "output", expected_in)
+    def component(count):
+        if count == 0:
+            return Decimal(0)
+        return priced_units(rate, count, per_million=True) if rate is not None and count is not None else None
+    return Quote(expected_in, expected_out, maximum_out, int(search), search_rate if search else Decimal(0), subtotal,
+                 missing, None if limits else bound, limits, visible, thoughts, component(visible), component(thoughts), basis)

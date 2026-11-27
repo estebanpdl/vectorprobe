@@ -44,7 +44,7 @@ class LiveCampaignTests(StudyCase):
         sent = []
         def dispatch(req, credential, *, timeout):
             self.assertIn("New work: 6 calls", self.output.getvalue())
-            self.assertIn("unbounded calls 2", self.output.getvalue())
+            self.assertIn("unbounded calls 3", self.output.getvalue())
             def http(request):
                 raw = json.loads(request.read())
                 with connect(directory, readonly=True) as db:
@@ -81,7 +81,7 @@ class LiveCampaignTests(StudyCase):
         self.assertNotIn(self.key.value, (directory / "attempts.jsonl").read_text("utf-8"))
 
     def test_capped_matrix_sends_four_new_cells_and_cap_removal_sends_zero_until_resume(self):
-        cfg = LIVE + '[budget]\nmax_usd="4"\n'
+        cfg = LIVE.replace("gemini-3.5-flash-lite", "gemini-2.5-flash-lite") + '[budget]\nmax_usd="4"\n'
         self.write(cfg)
         calls = []
         def dispatch(req, credential, *, timeout):

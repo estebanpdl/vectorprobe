@@ -14,6 +14,7 @@ from .pricing import money
 from .providers.evidence import is_error_response, received_error, successful
 from .providers.route_evidence import gateway_mismatches
 from .providers.search_evidence import search_evidence
+from .providers.reasoning_evidence import reasoning_record
 from .schema import StudyError
 from .settings import ENDPOINTS
 from .spend import reserve
@@ -164,6 +165,8 @@ def receive(db, attempt_id, observation: TransportReceipt, now, latency, started
 def finish(db, job, attempt, jitter, mode):
     observed = json.loads(attempt["observation"])
     result = normalize(job, observed)
+    upstream = (observed.get("sdk_receipt") or {}).get("returned_upstream")
+    result["reasoning"] = reasoning_record(job.cell.request, observed["delivery"], observed["body"], upstream=upstream)
     evidence = result.get("billing_evidence")
     stored = db.execute("SELECT price_snapshot FROM exposures WHERE attempt_id=?", (attempt["attempt_id"],)).fetchone()
     if stored is None:
@@ -191,7 +194,7 @@ def recover(db, campaign, now, jitter):
     rows = db.execute("SELECT * FROM attempts WHERE state IN ('dispatched','received') ORDER BY rowid").fetchall()
     for attempt in rows:
         job = campaign.jobs[attempt["job_id"]]
-        verify_cell(job.cell, active=True)
+        verify_cell(job.cell, active=False)
         if attempt["active_revision"] != job.active_revision or attempt["wire"] != encode(job.cell.request["wire"]):
             raise StudyError("Recorded attempt differs from the saved request")
         if attempt["state"] == "dispatched":

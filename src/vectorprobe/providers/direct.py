@@ -8,6 +8,7 @@ import sys
 
 from ..auth.schema import Credential, require_key
 from ..schema import integer
+from ..request_policy import WORKER_GRACE
 from .redaction import sanitize
 from .requests import prepare
 
@@ -22,8 +23,10 @@ def worker_environment():
     return {name: os.environ[name] for name in allowed if name in os.environ}
 
 
-def dispatch_once(request: dict, credential: Credential, *, timeout: int = 120) -> dict:
+def dispatch_once(request: dict, credential: Credential, *, timeout: int | None = None) -> dict:
     endpoint, _ = prepare(request)
+    if timeout is None:
+        timeout = request.get("request_timeout", {}).get("seconds", 120)
     integer(timeout, "request_timeout_seconds")
     key = require_key(request["provider"], credential.value if credential.source == "store" else None)
     root = str(Path(__file__).resolve().parents[2])
@@ -36,7 +39,7 @@ def dispatch_once(request: dict, credential: Credential, *, timeout: int = 120) 
                "raw_issue": "adapter process did not return a reliable receipt"}
     try:
         child = subprocess.run(command, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               cwd=root, env=worker_environment(), timeout=timeout + 30, check=False)
+                               cwd=root, env=worker_environment(), timeout=timeout + WORKER_GRACE, check=False)
     except (OSError, subprocess.TimeoutExpired):
         # A pipe failure can occur after the worker has sent the POST.
         return unknown

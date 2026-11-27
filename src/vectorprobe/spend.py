@@ -83,7 +83,12 @@ def proposed_budget(plan, previous):
     budget = dict(previous)
     settings = plan.study.budget
     if settings.max_usd is not None:
-        budget["max_usd"] = None if settings.max_usd == "unlimited" else settings.max_usd
+        cap = None if settings.max_usd == "unlimited" else settings.max_usd
+        if "max_usd" not in budget or cap != budget["max_usd"] or "cap_origin" in budget:
+            budget["cap_origin"] = "explicit TOML"
+        budget["max_usd"] = cap
+    elif not previous:
+        budget["cap_origin"] = "omitted, uncapped"
     if settings.price_catalog is not None:
         budget["price_catalog"] = str(settings.price_catalog)
         budget["catalog"] = load_catalog(settings.price_catalog)

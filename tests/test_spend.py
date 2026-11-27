@@ -218,7 +218,8 @@ class SpendTests(StudyCase):
         first, = records(self.directory, "attempts.jsonl")
         self.assertEqual(Decimal(first["reservation_usd"]), 0)
         self.assertEqual(Decimal(first["cost_usd"]), 0)
-        del catalog["entries"][0]["usd_per_million"]["output"]
+        luna = next(entry for entry in catalog["entries"] if "gpt-6-luna" in entry["models"])
+        del luna["usd_per_million"]["output"]
         path.write_text(json.dumps(catalog), encoding="utf-8")
         self.assertEqual(self.run_plan(cfg, calls, runs=2), {"answered": 1, "pending": 1})
         calls.assert_called_once()
@@ -315,7 +316,7 @@ class SpendTests(StudyCase):
         self.assertEqual(records(self.directory)[0]["cost_usd"], "0.01")
 
     def test_unexpected_hidden_grounding_invalidates_original_search_off_bound(self):
-        cfg = CONFIG.replace("providers.openai", "providers.gemini").replace("gpt-6-luna", "gemini-3.5-flash-lite")
+        cfg = CONFIG.replace("providers.openai", "providers.gemini").replace("gpt-6-luna", "gemini-2.5-flash-lite")
         def grounded(wire):
             body = fake_transport(wire)
             body["candidates"][0]["groundingMetadata"] = {"webSearchQueries": ["observed query"]}
@@ -330,7 +331,7 @@ class SpendTests(StudyCase):
         self.assertIsNone(prior["upper_usd"])
 
     def test_answered_gemini_search_keeps_unbounded_exposure_for_later_search_off(self):
-        gemini = CONFIG.replace("providers.openai", "providers.gemini").replace("gpt-6-luna", "gemini-3.5-flash-lite")
+        gemini = CONFIG.replace("providers.openai", "providers.gemini").replace("gpt-6-luna", "gemini-2.5-flash-lite")
         def grounded(wire):
             body = fake_transport(wire)
             body["usageMetadata"] = {"promptTokenCount": 12, "candidatesTokenCount": 4}

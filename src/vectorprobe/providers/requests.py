@@ -5,6 +5,7 @@ import re
 from ..adapter import wire_request
 from ..schema import StudyError
 from ..family_rules import check_generation
+from ..request_policy import effective_generation
 from ..settings import ENDPOINTS, generation_settings, search_settings
 from .. import gateway_catalog
 from .capabilities import ANTHROPIC_SEARCH, assess
@@ -34,7 +35,10 @@ def prepare(request, *, check_matrix=True):
     prompt, system = request["prompt"], request["system_prompt"]
     if not isinstance(prompt, str) or not prompt.strip() or (system is not None and not isinstance(system, str)):
         raise StudyError("Invalid prompt")
-    generation = generation_settings(request["generation"], "generation")
+    generation = generation_settings(effective_generation(request), "generation")
+    reasoning = request.get("reasoning", {})
+    capture = reasoning.get("capture", {})
+    controls = reasoning.get("controls", {})
     check_generation(provider, model, generation)
     options = search_settings(request.get("search_options", {}), provider, "search")
     if check_matrix or provider in ("xai", "mistral", "openrouter"):
@@ -43,7 +47,7 @@ def prepare(request, *, check_matrix=True):
             raise StudyError(reason)
     if provider == "xai":
         from .xai_rpc import arguments
-        return endpoint, arguments(model, prompt, system, generation, search)
+        return endpoint, arguments(model, prompt, system, generation, search) | capture
     if provider == "mistral":
         completion = generation.copy()
         if "max_output_tokens" in completion:
@@ -61,6 +65,10 @@ def prepare(request, *, check_matrix=True):
             routing["zdr"] = True
         if "reasoning_effort" in generation:
             generation["reasoning"] = {"effort": generation.pop("reasoning_effort")}
+        if "reasoning.enabled" in controls:
+            generation["reasoning"] = {"enabled": controls["reasoning.enabled"]}
+        if "reasoning.summary" in capture:
+            generation.setdefault("reasoning", {})["summary"] = capture["reasoning.summary"]
         return endpoint, {"input": prompt, "model": model, "service_tier": "default", **generation,
                           "provider": routing,
                           "plugins": [{"id": "web", "enabled": False}],
@@ -69,11 +77,24 @@ def prepare(request, *, check_matrix=True):
                                          "parameters": {"engine": gateway_catalog.SEARCH_ENGINE, "mode": "fast", "max_uses": 1, "max_results": 1}}],
                               "tool_choice": "auto", "max_tool_calls": 1} if search else {})}
     if provider == "openai":
-        return endpoint, wire_request(request | {"generation": generation, "search_options": options}) | {"service_tier": "default"}
+        args = wire_request(request | {"generation": generation, "search_options": options}) | {"service_tier": "default"}
+        if capture:
+            args.setdefault("reasoning", {})["summary"] = capture["reasoning.summary"]
+            args.setdefault("include", []).extend(capture["include"])
+        return endpoint, args
     if "reasoning_effort" in generation:
         raise StudyError("Unsupported reasoning setting for this adapter")
     if provider == "anthropic":
+        if "max_output_tokens" not in generation:
+            raise StudyError(f"{model}: Messages requires max_tokens. Set generation.max_output_tokens.")
         generation["max_tokens"] = generation.pop("max_output_tokens")
+        if "thinking.type" in controls:
+            thinking = {"type": controls["thinking.type"]}
+            if "thinking_budget" in generation:
+                thinking["budget_tokens"] = generation.pop("thinking_budget")
+            if "thinking.display" in capture:
+                thinking["display"] = capture["thinking.display"]
+            generation["thinking"] = thinking
         # SDK 2.x removed typed sampling arguments. The pinned legacy API still
         # accepts these fields for the qualified model.
         sampling = {key: generation.pop(key) for key in ("temperature", "top_p") if key in generation}
@@ -92,6 +113,8 @@ def prepare(request, *, check_matrix=True):
         thinking["thinkingLevel"] = generation.pop("thinking_level").upper()
     if "thinking_budget" in generation:
         thinking["thinkingBudget"] = generation.pop("thinking_budget")
+    if capture:
+        thinking["includeThoughts"] = capture["thinkingConfig.includeThoughts"]
     # google-genai 3.6 serializes typed nested thinking fields in snake_case.
     # Supply the canonical v1beta REST field names through its per-call body option.
     if thinking:

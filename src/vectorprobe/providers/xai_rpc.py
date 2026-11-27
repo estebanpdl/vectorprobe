@@ -18,8 +18,6 @@ def arguments(model, prompt, system, generation, search):
     settings = generation.copy()
     if "reasoning_effort" in settings:
         settings["reasoning_effort"] = "EFFORT_" + settings["reasoning_effort"].upper()
-    elif model == "grok-4.3":
-        settings["reasoning_effort"] = "EFFORT_NONE"
     if "max_output_tokens" in settings:
         settings["max_tokens"] = settings.pop("max_output_tokens")
     if search:
