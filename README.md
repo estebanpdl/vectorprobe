@@ -96,6 +96,16 @@ An ad-hoc query replaces the inputs for this invocation. Its ID uses the SHA-256
 
 ## Read the output
 
+Export a campaign by passing its study TOML or its journal directory and a destination file. The suffix selects the format.
+
+```sh
+vectorprobe export examples/study.toml summary.csv
+vectorprobe export examples/study.toml summary.xlsx
+vectorprobe export examples/study.toml summary.parquet
+```
+
+Each export keeps one row per admitted cell, including unfinished work and unsupported conditions. Use `job_id` to join the result and `attempt_id` to inspect the selected receipt. The workbook names a companion file on its Overflow sheet if any value exceeds Excel's limits. [Export data dictionary](docs/export-data-dictionary.md)
+
 Each campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. Offline attempts carry `cost_kind = "fixture"`.
 
 `run`, `resume` and `estimate` show settled spend, the known subtotal and outstanding exposure. The known subtotal includes the priced portions of open receipts. A Gemini search-on receipt can leave an unbounded charge even when it contains usage and zero visible queries.

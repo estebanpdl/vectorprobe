@@ -152,27 +152,37 @@ def _result(campaign, job, attempts, revisions, exposures):
     }
 
 
+def revision_digests(db):
+    return dict(db.execute("SELECT revision, spec_digest FROM revisions ORDER BY revision"))
+
+
+def cell_records(db, campaign, revisions):
+    """Yield the result and its ordered attempt ledger from the same journal view."""
+    order = {row[0]: i for i, row in enumerate(db.execute(
+        "SELECT attempt_id FROM attempts WHERE dispatched_at IS NOT NULL ORDER BY dispatched_at, rowid"), 1)}
+    for position, job in enumerate(campaign.jobs.values(), 1):
+        rows = db.execute("""SELECT a.*, e.state AS exposure, e.cost_usd, e.evidence, e.reservation_usd,
+                                    e.price_snapshot, e.pricing_revision, e.accounting
+                             FROM attempts a JOIN exposures e USING(attempt_id)
+                             WHERE a.job_id=? ORDER BY ordinal""", (job.id,))
+        attempts = [_attempt_record(row, job, campaign.manifest["transport_mode"], order.get(row["attempt_id"]))
+                    for row in rows]
+        result = _result(campaign, job, attempts, revisions, outstanding(db, job.id))
+        result["planned_order"] = position
+        yield result, attempts
+
+
 def project(db, directory, campaign, fault):
-    revisions = {row[0]: row[1] for row in db.execute("SELECT revision, spec_digest FROM revisions ORDER BY revision")}
+    revisions = revision_digests(db)
     counts = Counter()
     snapshot = campaign.manifest | {"revision": campaign.revision, "spec_digest": revisions[campaign.revision],
                                     "revisions": [{"revision": k, "spec_digest": v} for k, v in revisions.items()]}
     with _projection(directory, "study.snapshot.json", fault) as stream:
         stream.write(encode(snapshot) + "\n")
     with _projection(directory, "results.jsonl", fault) as results, _projection(directory, "attempts.jsonl", fault) as ledger:
-        order = {row[0]: i for i, row in enumerate(db.execute(
-            "SELECT attempt_id FROM attempts WHERE dispatched_at IS NOT NULL ORDER BY dispatched_at, rowid"), 1)}
-        for position, job in enumerate(campaign.jobs.values(), 1):
-            rows = db.execute("""SELECT a.*, e.state AS exposure, e.cost_usd, e.evidence, e.reservation_usd,
-                                        e.price_snapshot, e.pricing_revision, e.accounting
-                                 FROM attempts a JOIN exposures e USING(attempt_id)
-                                 WHERE a.job_id=? ORDER BY ordinal""", (job.id,))
-            attempts = [_attempt_record(row, job, campaign.manifest["transport_mode"], order.get(row["attempt_id"])) for row in rows]
+        for result, attempts in cell_records(db, campaign, revisions):
             for record in attempts:
                 ledger.write(encode(record) + "\n")
-            exposures = outstanding(db, job.id)
-            result = _result(campaign, job, attempts, revisions, exposures)
-            result["planned_order"] = position
             results.write(encode(result) + "\n")
             counts[result["status"]] += 1
     sync_directory(directory)
