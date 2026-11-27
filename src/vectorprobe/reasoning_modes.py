@@ -5,14 +5,16 @@ import re
 
 
 SOURCES = {
-    "openai": "https://developers.openai.com/api/docs/guides/reasoning",
-    "anthropic": "https://platform.claude.com/docs/en/build-with-claude/thinking",
-    "gemini": "https://aistudio.google.com/docs/thinking",
+    "openai": "https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort",
+    "anthropic": "https://platform.claude.com/docs/en/build-with-claude/thinking#configuring-thinking",
+    "gemini": "https://aistudio.google.com/docs/thinking#thinking-levels",
     "xai": "https://docs.x.ai/developers/model-capabilities/text/reasoning",
     "mistral": "https://docs.mistral.ai/inference/conversations/reasoning",
-    "openrouter": "https://openrouter.ai/docs/guides/best-practices/reasoning-tokens",
+    "openrouter": "https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#discovering-per-model-reasoning-options",
 }
-DATE = "2026-11-26"
+DATE = "2026-11-27"
+CLAUDE_EFFORT = "https://platform.claude.com/docs/en/build-with-claude/effort"
+MISTRAL_MEDIUM_EFFORT = "https://docs.mistral.ai/resources/cookbooks/mistral-reasoning#reasoning-modes"
 
 
 @dataclass(frozen=True)
@@ -22,6 +24,7 @@ class Modes:
     on: str = "unverified"
     off: str = "unverified"
     visibility: str | None = None
+    default_source: str | None = None
 
 
 def gateway_modes(facts):
@@ -31,7 +34,8 @@ def gateway_modes(facts):
     default = meta.get("default_enabled")
     mandatory = meta.get("mandatory")
     effort = meta.get("default_effort")
-    efforts = meta.get("supported_efforts") or []
+    # An omitted list means there is no effort selector. JSON null permits every effort.
+    efforts = meta.get("supported_efforts", [])
     parameters = set(facts.get("parameters", ()))
     switch = bool(parameters & {"reasoning", "reasoning_effort"})
     if mandatory is True:
@@ -41,14 +45,16 @@ def gateway_modes(facts):
         on = "gateway_enabled" if "reasoning" in parameters else "unverified"
     off = "unsupported" if mandatory is True else "unverified"
     if mandatory is False:
-        if "none" in efforts and switch:
+        if switch and (efforts is None or isinstance(efforts, list) and "none" in efforts):
             off = "none"
         elif default is False:
             off = "omit"
+        elif default is True and "reasoning" in parameters and "supported_efforts" not in meta:
+            off = "gateway_disabled"
     return Modes(default if type(default) is bool else None, effort, on, off, "gateway")
 
 
-def model_modes(provider, model, facts=None):
+def model_modes(provider, model, facts=None, *, web_search=False):
     if provider == "openrouter":
         return gateway_modes(facts or {})
     if provider == "openai":
@@ -63,6 +69,14 @@ def model_modes(provider, model, facts=None):
         if re.match(r"^(o[134](?:-|$)|gpt-5(?:$|-(?:mini|nano|pro|20)))", model):
             return Modes(True, None, "omit", "unsupported", "responses")
     if provider == "anthropic":
+        if model == "claude-haiku-5-5":
+            return Modes(True, "medium", "adaptive", "disabled", "anthropic", CLAUDE_EFFORT)
+        if model == "claude-sonnet-5-5":
+            # A single Messages turn without tools has no opportunity for inter-tool thinking.
+            off = "unsupported" if web_search else "between_tools"
+            return Modes(True, "high", "adaptive", off, "anthropic", CLAUDE_EFFORT)
+        if model == "claude-opus-5-5":
+            return Modes(True, "medium", "adaptive", "unsupported", "anthropic", CLAUDE_EFFORT)
         if model.startswith(("claude-opus-4-7", "claude-opus-4-8", "claude-opus-5",
                              "claude-fable-5", "claude-mythos-", "claude-sonnet-5", "claude-haiku-5")):
             return Modes(True, None, "adaptive", "unsupported", "anthropic")
@@ -71,6 +85,10 @@ def model_modes(provider, model, facts=None):
         if model.startswith(("claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-5", "claude-3-7-sonnet")):
             return Modes(False, None, "manual", "disabled", "anthropic")
     if provider == "gemini":
+        if model in ("gemini-4-neon", "gemini-4-hydrogen"):
+            return Modes(True, "high", "omit", "unsupported", "gemini")
+        if model == "gemini-4-argon":
+            return Modes(True, "medium", "omit", "unsupported", "gemini")
         if model.startswith("gemini-2.5-flash"):
             lite = model.startswith("gemini-2.5-flash-lite")
             return Modes(not lite, None, "dynamic", "zero", "gemini")
@@ -87,6 +105,8 @@ def model_modes(provider, model, facts=None):
     if provider == "mistral":
         if model.startswith("mistral-large-4"):
             return Modes(True, "high", "omit", "unsupported", "automatic")
-        if model.startswith(("mistral-small-2603", "mistral-small-4", "mistral-medium-3.5")):
+        if model == "mistral-medium-3-5":
+            return Modes(False, "none", "unsupported", "none", "automatic", MISTRAL_MEDIUM_EFFORT)
+        if model.startswith(("mistral-small-2603", "mistral-small-4")):
             return Modes(False, "none", "unsupported", "none", "automatic")
     return Modes()
