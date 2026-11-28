@@ -183,11 +183,13 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         self.assertFalse(app.exception)
         frame = app.dataframe[0].value
         self.assertEqual(len(frame), 2)
-        self.assertIn("precision unknown", frame.iloc[0]["Model / route"])
-        self.assertIn("–", frame.iloc[0]["EN S+ R+"])
-        self.assertIn("● +1 †", frame.iloc[1]["EN S+ R+"])
-        self.assertIn("◐", frame.iloc[1]["ES S+ R+"])
-        self.assertIn("·", frame.iloc[1]["EN S− R−"])
+        self.assertEqual(frame.iloc[0]["Model / route"], "sample/model @ example/no-tag")
+        self.assertEqual(frame.iloc[0]["Precision"], "unknown")
+        self.assertEqual(frame.iloc[1]["Precision"], "fp8")
+        self.assertIn("–", frame.iloc[0]["EN +/+"])
+        self.assertIn("● +1 †", frame.iloc[1]["EN +/+"])
+        self.assertIn("◐", frame.iloc[1]["ES +/+"])
+        self.assertIn("·", frame.iloc[1]["EN −/−"])
         self.assertIn("3 cells · 1 answered · 1 incomplete · 0 errors", self._count_line(app))
         with sitecustomize.loopback_tcp():
             app.sidebar.multiselect[0].set_value(["openrouter:sample/model@sample/fp8"]).run()
@@ -214,9 +216,12 @@ show(load_study(Path({path!r})), lambda link: None, True)
         self.assertFalse(coverage.exception)
         self.assertEqual(self._count_line(coverage), expected)
         ledger = coverage.dataframe[0].value
-        self.assertEqual(ledger.shape, (27, 9))
-        self.assertEqual(ledger["Model / route"].str.contains("precision unknown").sum(), 10)
+        self.assertEqual(ledger.shape, (27, 10))
+        self.assertEqual(ledger["Precision"].eq("unknown").sum(), 10)
+        self.assertEqual(ledger["Precision"].eq("").sum(), 13)
+        self.assertEqual(ledger.loc[ledger["Model / route"].str.endswith("@ baseten/fp32"), "Precision"].tolist(),
+                         ["fp32"])
         glyphs = "●◐✕?–"
-        for column in ledger.columns[1:]:
+        for column in ledger.columns[2:]:
             for value in ledger[column]:
                 self.assertEqual(sum(char in glyphs for char in value), 3)

@@ -1,5 +1,6 @@
 """Ledger of model routes, conditions and repetitions, linked to Read."""
 
+from collections import defaultdict
 from collections.abc import Callable
 from functools import lru_cache
 from itertools import product
@@ -18,8 +19,9 @@ from ..presentation import OTHER_OUTCOME, OUTCOMES, counts_line, is_visible, que
 
 
 LEDGER_ROW_HEIGHT = 35
-LEDGER_MODEL_WIDTH = 390
-LEDGER_CONDITION_WIDTH = 72
+LEDGER_MODEL_WIDTH = 340
+LEDGER_PRECISION_WIDTH = 76
+LEDGER_CONDITION_WIDTH = 70
 
 
 class Condition(NamedTuple):
@@ -30,7 +32,7 @@ class Condition(NamedTuple):
     def heading(self) -> str:
         search = "+" if self.search else "−"
         arm = {"on": "+", "off": "−"}.get(self.reasoning, self.reasoning)
-        return f"{self.query.language.upper()} S{search} R{arm}"
+        return f"{self.query.language.upper()} {search}/{arm}"
 
     def description(self) -> str:
         return f"{language_name(self.query.language)} · Search {search_name(self.search)} · Reasoning {reasoning_name(self.reasoning)}"
@@ -50,11 +52,23 @@ def _style_for(outcome, palette):
     return f"color: {palette[outcome.color + 'TextColor']}; background-color: {palette[outcome.color + 'BackgroundColor']}"
 
 
-def _route_details(study, question):
-    return {
-        ModelRoute.from_coordinate(coord) for coord in question.coordinates
-        if coord.route and study.takes[coord][0].cell.get("listed_route_precision") is None
-    }
+def _route_precisions(study, question):
+    tags_by_route = defaultdict(set)
+    for coord in question.coordinates:
+        if coord.route:
+            tags_by_route[ModelRoute.from_coordinate(coord)].add(
+                study.takes[coord][0].cell.get("listed_route_precision")
+            )
+
+    labels = {}
+    for route, tags in tags_by_route.items():
+        if None in tags:
+            labels[route] = "unknown"
+        elif len(tags) == 1:
+            labels[route] = next(iter(tags))
+        else:
+            labels[route] = "mixed"
+    return labels
 
 
 def _ledger_slot(study, question, route, condition, reps, show_not_sent):
@@ -112,7 +126,8 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
         help="Each ledger cell lists repetitions in order. Selecting a cell opens this repetition in Read.",
     )
     rep_order = ", ".join(f"{value:,}" for value in reps)
-    st.caption(f"Repetitions left to right · {rep_order}. S = search, R = reasoning. +n = additional takes.")
+    st.caption(f"Columns show language, search, then reasoning (+/−). Repetitions left to right · {rep_order}. "
+               "+n = additional takes.")
     st.caption(" · ".join(f"{outcome.glyph} {outcome.label}" for outcome in (*OUTCOMES.values(), OTHER_OUTCOME))
                + ' · † Provider default · “·” no visible row')
 
@@ -121,16 +136,16 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
     conditions = [Condition(*values) for values in product(queries, (False, True), arms)]
     columns = {condition.heading(): condition for condition in conditions}
     model_column = "Model / route"
-    unknown_precision = _route_details(study, question)
+    precision_column = "Precision"
+    precisions = _route_precisions(study, question)
     palette = _themes().get(st.context.theme.type or "light", _themes()["light"])
     visible_routes = [route for route in routes if route in selected_set]
     rows, styles = [], []
     for route in visible_routes:
-        model_route = route.label()
-        if route in unknown_precision:
-            model_route += " · precision unknown"
-        row = {model_column: model_route}
-        style = {}
+        model_route = f"{route.model} @ {route.route}" if route.route else route.label()
+        precision = precisions.get(route, "")
+        row = {model_column: model_route, precision_column: precision}
+        style = {precision_column: f"color: {palette['grayTextColor']}"} if precision == "unknown" else {}
         for heading, condition in columns.items():
             row[heading], outcome = _ledger_slot(study, question, route, condition, reps, show_not_sent)
             style[heading] = _style_for(outcome, palette)
@@ -142,6 +157,7 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
     styled = frame.style.apply(lambda _: css, axis=None)
     config = {
         model_column: st.column_config.TextColumn(width=LEDGER_MODEL_WIDTH, pinned=True),
+        precision_column: st.column_config.TextColumn(width=LEDGER_PRECISION_WIDTH, pinned=True),
         **{heading: st.column_config.TextColumn(width=LEDGER_CONDITION_WIDTH, help=condition.description())
            for heading, condition in columns.items()},
     }

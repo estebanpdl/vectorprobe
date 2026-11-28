@@ -151,7 +151,7 @@ def show_cell(
     selected = _select_take(study.study_id, coordinate, takes) if takes and is_visible(takes[0], show_not_sent) else None
 
     provider_route = f"{route.provider} / {route.route}" if route.route else route.provider
-    parts = [route.model, provider_route]
+    parts = [provider_route] if heading == route.model else [route.model, provider_route]
     if route.route and takes and takes[0].cell.get("listed_route_precision") is None:
         parts.append("precision unknown")
     if selected:
