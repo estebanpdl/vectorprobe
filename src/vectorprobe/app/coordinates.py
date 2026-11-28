@@ -1,6 +1,7 @@
 """Study order, question coordinates and cell links for the reader."""
 
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -39,7 +40,14 @@ class Question:
     coordinates: tuple[Coordinate, ...]
 
     def label(self) -> str:
-        query_ids = " / ".join(f"{query.language.upper()} {query.query_id}" for query in self.prompts)
+        return self._label(self.prompts)
+
+    def legacy_label(self) -> str:
+        queries = sorted(self.prompts, key=lambda query: (0 if query.language == "en" else 1, query))
+        return self._label(queries)
+
+    def _label(self, queries: Iterable[Query]) -> str:
+        query_ids = " / ".join(f"{query.language.upper()} {query.query_id}" for query in queries)
         return " · ".join(part for part in (self.narrative, self.variant, query_ids) if part)
 
     def routes(self) -> tuple[ModelRoute, ...]:
@@ -129,6 +137,15 @@ def select_question(questions: list[Question], key: str, *, bind: bool = False) 
     if len(questions) == 1:
         return questions[0]
     options = {question.label(): question for question in questions}
+    if bind:
+        linked = st.query_params.get(key)
+        if linked and linked not in options:
+            # Earlier cell links encoded a label with English first and other languages sorted.
+            matches = [label for label, question in options.items() if question.legacy_label() == linked]
+            if len(matches) == 1:
+                st.query_params[key] = matches[0]
+                # Bound widgets read a snapshot of the query string from the start of the run.
+                st.rerun()
     label = st.selectbox("Question", options, key=key, bind="query-params" if bind else None)
     return options[label]
 

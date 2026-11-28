@@ -342,6 +342,26 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         self.assertEqual(fallback.pills(key="rep").value, [1])
         self.assertEqual(self._headings(fallback), ["English", "fr"])
 
+    def test_saved_question_link_accepts_the_previous_label_order(self):
+        write_pair(self.study, "study-saved-link", [
+            self._question_cell("en", "initial", narrative="First question", planned_order=1,
+                                answer="An unrelated answer."),
+            self._question_cell("es", "target-es", narrative="Target question", planned_order=2,
+                                answer="The saved Spanish answer.", repetition_index=2),
+            self._question_cell("en", "target-en", narrative="Target question", planned_order=3,
+                                answer="The saved English answer.", repetition_index=2),
+        ])
+        saved = "Target question · EN question-en / ES question-es"
+        current = "Target question · ES question-es / EN question-en"
+        app = self._read([str(self.study)], {"question": saved, "axis": "language", "rep": "2"})
+        for _ in range(2):
+            self.assertEqual(app.selectbox(key="question").value, current)
+            self.assertEqual(self._headings(app), ["Spanish", "English"])
+            self.assertEqual(app.pills(key="rep").value, [2])
+            self.assertEqual([item.value for item in app.markdown if item.value.startswith("The saved")],
+                             ["The saved Spanish answer.", "The saved English answer."])
+            self._run_reader(app)
+
     def test_coverage_uses_only_observed_search_values(self):
         from streamlit.testing.v1 import AppTest
 
