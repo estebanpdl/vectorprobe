@@ -39,7 +39,7 @@ ATTEMPT_FIELDS = (
     Column("echoed_effort"), Column("echoed_effort_path"),
 )
 
-EXPORT_SCHEMA_VERSION = 3
+EXPORT_SCHEMA_VERSION = 4
 
 COLUMNS = (
     # Researcher view
@@ -102,6 +102,8 @@ COLUMNS = (
     Column("zdr_reported", "bool", "gateway_route.zdr_reported"), Column("search_sent", "bool", "search.sent"),
     Column("search_scope", source="search.scope"), Column("search_mechanism", source="search.mechanism"),
     Column("search_version", source="search.version"),
+    Column("openrouter_search_settings", "json", "search.settings"),
+    Column("reported_search_engines", "strings", "search.reported_engines"),
     Column("search_off_condition_evidence", "bool", "search.off_condition_evidence"),
     Column("search_signal_count", "int"), Column("search_occurrence_count", "int"),
     Column("search_occurrences", "occurrences"),

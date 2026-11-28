@@ -51,6 +51,9 @@ def show_costs(items, *, label):
           " Without a measured allowance the estimate uses 16 framing tokens plus applicable tool overhead."
           " Aggregate output estimate: up to 64 tokens unless a dated comparison scenario applies. Each search-on estimate assumes one search."
           " Direct reservations use published model limits. Retrieved text and actual output can change costs.")
+    if any(provider == "openrouter" and search for _, provider, _, search, _ in groups):
+        print("Gateway search assumes the standard engine policy on unpinned requests. Workspace overrides can change the fee."
+              " Exa assumes the configured result count or the documented default of five.")
     for (reason, provider, model, search, reasoning), quotes in groups.items():
         subtotal = total_usd(q.subtotal for q in quotes)
         caps = [q.bound for q in quotes]
@@ -66,6 +69,9 @@ def show_costs(items, *, label):
               f" | maximum output per call {out_range or 'unknown'}"
               f" | assumed tool units {sum(q.expected_searches for q in quotes)}, USD {tool_cost}"
               f" | estimated subtotal USD {usd(subtotal)} | upper USD {_display(upper)}{price_note}")
+        if provider == "openrouter" and search:
+            engines = sorted({q.assumed_search_engine or "unknown" for q in quotes})
+            print("    Estimated search engine: " + ", ".join(engines))
         for component, tokens, cost in (("non-reasoning output", "expected_non_reasoning", "non_reasoning_usd"),
                                     ("reasoning", "expected_reasoning", "reasoning_usd")):
             counts = [getattr(q, tokens) for q in quotes]

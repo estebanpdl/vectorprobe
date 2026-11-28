@@ -98,8 +98,8 @@ class RateLimitTests(StudyCase):
         prices = prices | {"entry": entry}
         single = quote(req, prices, gateway_credits_confirmed=True).bound
         self.assertEqual(single, Decimal("0.2179648"))
-        params = {"engine": entry["search_engine"], "max_uses": 2}
-        req = req | {"web_search": True, "wire": req["wire"] | {"tools": [{"parameters": params}]}}
+        params = {"engine": "exa", "max_uses": 2, "max_results": 5}
+        req = req | {"web_search": True, "wire": req["wire"] | {"tools": [{"type": "openrouter:web_search", "parameters": params}]}}
         self.assertEqual(quote(req, prices, gateway_credits_confirmed=True).bound, 3 * single + Decimal("0.014"))
         del params["max_uses"]
         self.assertIsNone(quote(req, prices, gateway_credits_confirmed=True).bound)

@@ -29,13 +29,13 @@ Excel calculates with about 15 significant digits. If a numeric cell needs more 
 
 ## Researcher view
 
-Export schema version 3 places the question, models, reasoning text and final answer first. Source counts and ordered lists follow the conditions and outcome. Usage, costs, join keys and receipt provenance appear later. CSV, XLSX and Parquet use the same ordered fields and retain the original admission order.
+Export schema version 4 adds the OpenRouter search settings from the saved request and the engines reported in the receipt. Source counts and ordered lists follow the conditions and outcome. CSV, XLSX and Parquet use the same ordered fields and retain the original admission order.
 
 ### Questions and answers
 
 | Columns in file order | Type | Meaning and source |
 | --- | --- | --- |
-| `schema_version` | Integer | Version 3 of the analytical export. The journal and JSONL projections retain their own versions. |
+| `schema_version` | Integer | Version 4 of the analytical export. The journal and JSONL projections retain their own versions. |
 | `study_id`, `query_id`, `language`, `narrative` | Text | Study and query identifiers, language, and the study-supplied narrative label. Pair translations using the study's intended prompt mapping. |
 | `prompt`, `system_prompt` | Text | Frozen user and optional system instructions from the effective request. |
 | `provider`, `requested_model`, `returned_model`, `returned_model_version` | Text | Assigned adapter and model, followed by the model and version the provider actually reported. Either returned field can be absent. |
@@ -118,6 +118,8 @@ Media fields and the Brave image proxy identify image assets. An unrecognized fi
 | `requested_route`, `returned_upstream`, `reported_provider`, `endpoint_model`, `served_tag`, `route_evidence` | Text | Requested endpoint pin, returned upstream, reported provider, endpoint model, served tag and evidence quality. A provider name alone cannot establish the served tag. |
 | `allow_fallbacks`, `zdr_required`, `zdr_reported` | Flag | Routing policy, required zero-data retention and explicit receipt evidence. |
 | `search_sent`, `search_scope`, `search_mechanism`, `search_version`, `search_off_condition_evidence` | Flag, text, text, text, flag | Evidence the tool definition was sent, its scope, mechanism, version and any evidence on an off condition. |
+| `openrouter_search_settings` | JSON | Engine, mode, max_results, max_uses and max_tool_calls in the saved gateway request. An omitted field reads `provider default`. A null means that the saved request contains no gateway search tool. Check `search_sent` separately for delivery. |
+| `reported_search_engines` | String list | Engine labels observed in the gateway receipt, in order. An empty list means the receipt supplied no labels. |
 | `search_signal_count`, `search_occurrence_count`, `search_occurrences` | Integers, list | Lengths of normalized signals and occurrences, then ordered occurrences with their original kind, path, URL, title and derived `source_kind`. Repeated and non-source occurrences are retained. Raw records, attachment spans and signals are accessible by job and attempt. |
 | `reasoning_effective_enabled`, `reasoning_provider_default` | Flag, JSON | Resolved enablement and dated model or endpoint default. |
 | `reasoning_controls`, `reasoning_control_origins`, `reasoning_controls_sent` | JSON | Saved settings, origins and controls evidenced as sent. An empty sent object records omission in a delivered request. Null indicates missing evidence. |

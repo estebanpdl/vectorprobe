@@ -9,6 +9,8 @@ from pathlib import Path
 from .schema import StudyError
 from .settings import ENDPOINTS
 from .gateway_catalog import price_entry
+from .gateway_search import EXA_MODES
+from .gateway_search_prices import search_price
 from .request_policy import effective_generation
 
 
@@ -66,6 +68,17 @@ def load_catalog(path=None):
                 or not isinstance(catalog.get("version"), str) or not catalog["version"]
                 or not isinstance(catalog.get("entries"), list)):
             raise ValueError("expected version, USD currency and entries")
+        tariff = catalog.get("openrouter_search")
+        if tariff is not None:
+            if (not isinstance(tariff, dict) or not isinstance(tariff.get("exa_usd_per_call"), dict)
+                    or set(tariff["exa_usd_per_call"]) != EXA_MODES
+                    or any(money(v) is None for v in tariff["exa_usd_per_call"].values())
+                    or money(tariff.get("usd_per_extra_result")) is None
+                    or not isinstance(tariff.get("source"), str) or not tariff["source"].startswith("https://")
+                    or any(type(tariff.get(k)) is not int or not 1 <= tariff[k] <= 25
+                           for k in ("included_results", "default_results"))):
+                raise ValueError("invalid OpenRouter search tariff")
+            date.fromisoformat(tariff["date"])
         calibrated = set()
         scenario = catalog.get("reasoning_estimate")
         if scenario is not None:
@@ -165,13 +178,15 @@ def snapshot(catalog, request, *, as_of=None):
         facts = request.get("gateway_endpoint")
         if (provider == "openrouter" and catalog.get("openrouter_endpoint_prices") is True and facts
                 and facts["model"] == request["model"] and facts["tag"] == upstream):
-            return result | {"entry": price_entry(facts)}
+            return result | {"entry": price_entry(facts, catalog.get("openrouter_search"))}
         for entry in catalog["entries"]:
             if (entry["provider"] == provider and request["model"] in entry["models"]
                     and (entry["tier"], entry["region"], entry["route"]) == ("standard", "global", upstream)):
                 scheduled = entry.get("scheduled_rates")
                 if scheduled and (as_of or datetime.now(timezone.utc).date().isoformat()) >= scheduled["effective"]:
                     entry = entry | scheduled
+                if provider == "openrouter" and catalog.get("openrouter_search"):
+                    entry = entry | {"openrouter_search": catalog["openrouter_search"]}
                 return result | {"entry": entry}
     return result
 
@@ -205,6 +220,7 @@ class Quote:
     non_reasoning_usd: Decimal | None
     reasoning_usd: Decimal | None
     output_basis: str
+    assumed_search_engine: str | None = None
 
 
 def quote(request, prices, *, gateway_credits_confirmed=False):
@@ -254,7 +270,10 @@ def quote(request, prices, *, gateway_credits_confirmed=False):
             missing.append(f"missing {name} price")
         else:
             subtotal = total_usd((subtotal, priced_units(rate, count, per_million=True)))
-    search_rate = money(entry.get("usd_per_search"))
+    gateway = search_price(request, entry) if search and provider == "openrouter" else None
+    search_rate = money(gateway.base_usd if gateway else entry.get("usd_per_search"))
+    if gateway and search_rate is not None and gateway.extra_results:
+        search_rate = total_usd((search_rate, priced_units(money(gateway.extra_usd), gateway.extra_results)))
     if search:
         if search_rate is None:
             missing.append("missing search price")
@@ -289,11 +308,10 @@ def quote(request, prices, *, gateway_credits_confirmed=False):
     if search:
         tools = (request.get("wire") or {}).get("tools", [])
         uses = tools[0].get("max_uses") if provider == "anthropic" and tools else None
-        if provider == "openrouter" and tools:
-            parameters = tools[0].get("parameters", {})
-            if entry.get("search_engine") == parameters.get("engine") and entry.get("enforced_search_unit") == "invocation":
-                uses = parameters.get("max_uses")
-        if type(uses) is not int or uses < 1:
+        if gateway:
+            uses = gateway.uses
+            limits.extend(gateway.issues)
+        elif type(uses) is not int or uses < 1:
             limits.append("search has no enforced invocation limit")
         if search_rate is None:
             limits.append("missing search price")
@@ -312,4 +330,5 @@ def quote(request, prices, *, gateway_credits_confirmed=False):
             return Decimal(0)
         return priced_units(rate, count, per_million=True) if rate is not None and count is not None else None
     return Quote(expected_in, expected_out, maximum_out, int(search), search_rate if search else Decimal(0), subtotal,
-                 missing, None if limits else bound, limits, visible, thoughts, component(visible), component(thoughts), basis)
+                 missing, None if limits else bound, limits, visible, thoughts, component(visible), component(thoughts),
+                 basis, gateway.engine if gateway else None)

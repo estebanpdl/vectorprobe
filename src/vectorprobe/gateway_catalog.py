@@ -12,13 +12,12 @@ from urllib.request import Request, urlopen
 
 from .schema import StudyError
 from .reasoning_modes import gateway_modes
+from . import gateway_search
 
 
 ROOT = "https://openrouter.ai/api/v1"
 BUNDLED = Path(__file__).with_name("openrouter-models.json")
 LITERAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*(?::[a-z0-9_-]+)?")
-SEARCH_ENGINE = "exa"
-SEARCH_PRICE = "0.007"
 SEARCH_SOURCE = "https://openrouter.ai/docs/guides/features/server-tools/web-search"
 
 
@@ -123,6 +122,9 @@ def refresh(study_path, models, *, fetch=public_json):
                     "per_request": _rate(prices.get("request", "0")),
                     "published_prices": prices,
                 })
+                native = row.get("native_tools")
+                if isinstance(native, dict):
+                    endpoints[-1]["native_web_search"] = gateway_search.TOOL in native
                 validate_endpoint(endpoints[-1], {}, False, False)
             if not endpoints:
                 raise StudyError(f"No public OpenRouter endpoints for {model}")
@@ -154,6 +156,8 @@ def validate_endpoint(facts, generation, search, zdr):
     if (type(facts["zdr"]) is not bool or type(facts["auto_tools"]) is not bool
             or not isinstance(facts["parameters"], list) or not all(isinstance(p, str) for p in facts["parameters"])):
         raise StudyError("invalid endpoint capabilities")
+    if "native_web_search" in facts and type(facts["native_web_search"]) is not bool:
+        raise StudyError("invalid native web search capability")
     if any(n is not None and (type(n) is not int or n < 1) for n in (facts["context"], facts["max_output"])):
         raise StudyError("invalid endpoint token limits")
     if any(v is not None and _rate(v) is None for v in (*facts["prices"].values(), facts["per_request"])):
@@ -186,7 +190,7 @@ def validate_endpoint(facts, generation, search, zdr):
         raise StudyError("endpoint cannot use automatic OpenRouter web search")
 
 
-def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning=(None,), searches=None):
+def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning=(None,), searches=None, options=None):
     if model not in catalog["models"]:
         raise StudyError(f"OpenRouter model {model} is absent from the snapshot. Use refresh-models STUDY.toml")
     try:
@@ -205,6 +209,8 @@ def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning
                 continue
             try:
                 validate_endpoint(row, generation, search if reasoning == (None,) else False, zdr)
+                if search and reasoning == (None,):
+                    gateway_search.check_native(row, model, options or {})
             except StudyError as exc:
                 issues.append(f"{tag}: {exc}")
                 continue
@@ -217,7 +223,8 @@ def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning
             modes = gateway_modes(row)
             modes_ok = sum(choice is None or (modes.on if choice else modes.off) not in {"unsupported", "unverified"}
                            for choice in reasoning)
-            search_ok = sum(not use or (row["auto_tools"] and {"tools", "tool_choice"} <= set(row["parameters"]))
+            native_ok = (options or {}).get("engine") != "native" or gateway_search.native_support(row, model) is True
+            search_ok = sum(not use or (native_ok and row["auto_tools"] and {"tools", "tool_choice"} <= set(row["parameters"]))
                             for use in (searches or (search,)))
             return (-modes_ok * search_ok, -modes_ok, -search_ok, Decimal(prices["prompt"] or "Infinity"),
                     Decimal(prices["completion"] or "Infinity"), row["tag"])
@@ -230,15 +237,19 @@ def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning
         raise StudyError(f"Invalid OpenRouter endpoint facts for {model}: {exc}") from exc
 
 
-def price_entry(facts):
+def price_entry(facts, tariff=None):
     rates = facts["prices"]
+    # Historical catalogs priced only the Exa fast request in their saved wire.
+    search = ({"usd_per_search": None, "openrouter_search": tariff,
+               "search_unit": "Server-tool search priced by engine, mode and returned results."} if tariff else
+              {"usd_per_search": "0.007", "search_unit": "Exa fast search invocation",
+               "search_engine": "exa", "enforced_search_unit": "invocation"})
     return {"provider": "openrouter", "models": [facts["model"]], "tier": "standard", "region": "global",
             "route": facts["tag"], "retrieved": facts["retrieved_at"][:10], "effective": None,
             "snapshot_at": facts["retrieved_at"], "sources": [facts["source"], SEARCH_SOURCE],
             "usd_per_million": {"input": rates["prompt"], "output": rates["completion"],
                                 "cached": rates["input_cache_read"], "write_short": rates["input_cache_write"]},
-            "usd_per_request": facts["per_request"], "usd_per_search": SEARCH_PRICE,
-            "search_unit": "Exa fast search invocation", "search_engine": SEARCH_ENGINE, "enforced_search_unit": "invocation",
+            "usd_per_request": facts["per_request"], **search,
             "input_limit": facts["context"], "output_limit": facts["max_output"],
             "token_rules": "Rates apply to the selected upstream. A separate upstream account can fund inference."}
 
@@ -248,8 +259,10 @@ def request_endpoint(request):
     zdr = request.get("gateway_zdr", False) or (request.get("wire") or {}).get("provider", {}).get("zdr", False)
     if facts is None:
         return select_endpoint(read_snapshot(BUNDLED), request["model"], request.get("route"), zdr,
-                               request["generation"], request["web_search"])
+                               request["generation"], request["web_search"], options=request.get("search_options"))
     if facts["model"] != request["model"] or facts["tag"] != request.get("route"):
         raise StudyError("Saved OpenRouter endpoint differs from the requested model or route")
     validate_endpoint(facts, request["generation"], request["web_search"], zdr)
+    if request["web_search"]:
+        gateway_search.check_native(facts, request["model"], request.get("search_options", {}))
     return facts

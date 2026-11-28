@@ -3,6 +3,8 @@
 from decimal import Decimal
 
 from .mistral_billing import cache_usage
+from .gateway_search import saved_options
+from .gateway_search_prices import search_price
 from .pricing import money, priced_units, token_rate, total_usd, usd
 from .providers.capabilities import sent_tool
 from .providers.search_evidence import complete_openai_output
@@ -231,6 +233,15 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
     tool_entry = (prices.get("entry") or {}) if external and not route_mismatch else entry
     rate = money(tool_entry.get("usd_per_search"))
     tool_charge = money(_object(usage.get("cost_details")).get("server_tool_cost")) if provider == "openrouter" else None
+    if provider == "openrouter" and tool_count and tool_charge is None:
+        signals = (outcome.get("search_evidence") or {}).get("signals", [])
+        engines = {s["raw"] for s in signals if s["type"] == "returned_search_engine" and isinstance(s["raw"], str)}
+        options = saved_options(request.get("wire")) or {}
+        engine = next(iter(engines)) if len(engines) == 1 else options.get("engine")
+        tariff = search_price(request, tool_entry, reported_engine=engine)
+        rate = money(tariff.base_usd) if engine and len(engines) <= 1 else None
+        if rate is not None and tariff.extra_results:
+            missing.append("number of billable extra search results")
     connector = (mistral_billing or {}).get("connector_charge_usd")
     if connector is not None:
         costs["connector"] = connector["value"]
@@ -265,6 +276,11 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
         for tool in (request.get("wire") or {}).get("tools", []):
             if tool.get("name") == "web_search" and "max_uses" in tool and tool_count > tool["max_uses"]:
                 outside_request = True
+    if provider == "openrouter" and tool_count:
+        options = saved_options(request.get("wire")) or {}
+        if options.get("engine") == "exa" and "max_uses" in options and tool_count > options["max_uses"]:
+            outside_request = True
+            missing.append("reported search count exceeds the saved invocation limit")
     subtotal = total_usd(Decimal(value) for value in costs.values())
     calculated = None if missing else usd(subtotal)
     details = {"catalog_version": prices.get("version"), "counts": counts, "token_counts": token_counts,

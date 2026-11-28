@@ -262,6 +262,11 @@ class ExtendedCampaignTests(StudyCase):
         body["usage"]["is_byok"] = True
         outcome = successful("openrouter", body, True, request=gateway)
         state, cost, info = account(gateway, snapshot(catalog, gateway), {"body": body}, outcome)
+        self.assertIn("search price", info["missing"])
+        self.assertEqual((state, cost, Decimal(info["known_subtotal_usd"])), ("unpriced", None, Decimal(0)))
+        body["output"][0]["action"]["engine"] = "exa"
+        outcome = successful("openrouter", body, True, request=gateway)
+        state, cost, info = account(gateway, snapshot(catalog, gateway), {"body": body}, outcome)
         self.assertEqual((state, cost, Decimal(info["known_subtotal_usd"])), ("unpriced", None, Decimal("0.007")))
         body["usage"].update(cost=0, is_byok=False)
         self.assertIsNone(reported_charge("openrouter", body, search=True))

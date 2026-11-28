@@ -7,7 +7,7 @@ from ..schema import StudyError
 from ..family_rules import check_generation
 from ..request_policy import effective_generation
 from ..settings import ENDPOINTS, generation_settings, search_settings
-from .. import gateway_catalog
+from .. import gateway_catalog, gateway_search
 from .capabilities import ANTHROPIC_SEARCH, assess
 
 PACKAGES = {"openai": "openai", "anthropic": "anthropic", "gemini": "google-genai",
@@ -73,9 +73,7 @@ def prepare(request, *, check_matrix=True):
                           "provider": routing,
                           "plugins": [{"id": "web", "enabled": False}],
                           **({"instructions": system} if system is not None else {}),
-                          **({"tools": [{"type": "openrouter:web_search",
-                                         "parameters": {"engine": gateway_catalog.SEARCH_ENGINE, "mode": "fast", "max_uses": 1, "max_results": 1}}],
-                              "tool_choice": "auto", "max_tool_calls": 1} if search else {})}
+                          **(gateway_search.wire_fields(options) if search else {})}
     if provider == "openai":
         args = wire_request(request | {"generation": generation, "search_options": options}) | {"service_tier": "default"}
         if capture:

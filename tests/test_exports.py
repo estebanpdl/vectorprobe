@@ -42,7 +42,7 @@ admission_capability capability capability_reason generation generation_policy
 request_timeout_seconds transport_timeout_seconds worker_timeout_seconds timeout_basis endpoint
 api_version requested_region served_region requested_route returned_upstream reported_provider
 endpoint_model served_tag route_evidence allow_fallbacks zdr_required zdr_reported search_sent
-search_scope search_mechanism search_version search_off_condition_evidence search_signal_count
+search_scope search_mechanism search_version openrouter_search_settings reported_search_engines search_off_condition_evidence search_signal_count
 search_occurrence_count search_occurrences reasoning_effective_enabled reasoning_provider_default
 reasoning_controls reasoning_control_origins reasoning_controls_sent reasoning_capture
 reasoning_capture_origin reasoning_capture_sent reasoning_kind reasoning_blocks has_readable_text
@@ -134,7 +134,7 @@ class ExportTests(StudyCase):
             self.assertNotIn(marker, str(rows))
             for row, raw in zip(rows, expected):
                 attempt_id = row["attempt_id"] if row["attempt_id"] != CSV_NULL else None
-                self.assertEqual(int(row["schema_version"]), 3)
+                self.assertEqual(int(row["schema_version"]), 4)
                 self.assertEqual(raw["schema_version"], 1)
                 self.assertEqual(row["run_id"], raw["run_id"])
                 self.assertEqual((attempt_id, row["status"]), (raw["attempt_id"], raw["status"]))
