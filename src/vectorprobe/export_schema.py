@@ -55,7 +55,8 @@ COLUMNS = (
     Column("echoed_effort", source="selected.echoed_effort"),
     Column("reasoning_observed", source="reasoning.observed"), Column("status"), Column("finish_reason"),
     Column("reason"), Column("error_class"),
-    Column("source_count", "int"), Column("source_domains"), Column("source_urls"), Column("source_titles"),
+    Column("source_count", "int"), Column("cited_count", "int"), Column("media_count", "int"),
+    Column("source_domains"), Column("source_urls"), Column("source_kinds"), Column("source_titles"),
     # Token and search usage
     Column("input_tokens", "int", "token_counts.input"), Column("output_tokens", "int", "token_counts.output"),
     Column("reasoning_tokens", "int", "token_counts.reasoning"),

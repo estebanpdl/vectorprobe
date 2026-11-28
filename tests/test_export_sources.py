@@ -31,8 +31,8 @@ class SourceClassificationTests(TestCase):
         alternate = "https://www.google.com/url?x=other"
         body = {"candidates": [
             {"groundingMetadata": {"groundingChunks": [{"web": {"uri": alternate, "title": "First article"}}]}},
-            {"groundingMetadata": {"groundingChunks": [{"web": {"uri": link, "title": "News.Example"}},
-                                                       {"web": {"uri": alternate, "domain": "other.example",
+            {"groundingMetadata": {"groundingChunks": [{"web": {"uri": link, "title": "WWW.News.Example"}},
+                                                       {"web": {"uri": alternate, "domain": "www.other.example",
                                                                 "title": "Other article"}}],
                                    "groundingSupports": [{"groundingChunkIndices": [0, 0], "segment": {"text": "A"}}],
                                    "searchEntryPoint": {"renderedContent": "https://www.google.com/search?q=widget"}}}
@@ -40,7 +40,8 @@ class SourceClassificationTests(TestCase):
         fields, rows = from_body("gemini", body)
         self.assertEqual([(r["url"], r["kind"], r["domain"]) for r in rows],
                          [(alternate, "search_result", "other.example"), (link, "cited", "news.example")])
-        self.assertEqual(rows[1]["title"], "News.Example")
+        self.assertEqual(rows[1]["title"], "WWW.News.Example")
+        self.assertEqual(fields["source_domains"], "other.example\nnews.example")
         self.assertEqual(rows[1]["path"], "$.candidates[1].groundingMetadata.groundingSupports[0].groundingChunkIndices[0]")
         self.assertEqual([r["rank"] for r in rows], [1, 2])
         self.assertEqual(fields["source_count"], 2)
@@ -49,7 +50,7 @@ class SourceClassificationTests(TestCase):
         self.assertEqual(fields["search_occurrences"][1]["source_kind"], "unknown")
 
     def test_provider_annotations_require_answer_evidence(self):
-        article, other = "https://news.example/a", "https://news.example/b"
+        article, other = "https://www.news.example/a", "https://news.example/b"
         for provider in ("openrouter", "openai"):
             annotations = [{"type": "url_citation", "url": article, "start_index": 1, "end_index": 3}]
             if provider == "openrouter":
@@ -61,6 +62,9 @@ class SourceClassificationTests(TestCase):
             self.assertEqual([r["kind"] for r in rows], ["cited", "search_result"])
             self.assertIn("annotations", rows[0]["path"])
             self.assertEqual(fields["source_domains"], "news.example")
+            self.assertEqual(fields["source_urls"].splitlines(), [article, other])
+            self.assertEqual(fields["source_kinds"].splitlines(), ["cited", "search_result"])
+            self.assertEqual((fields["source_count"], fields["cited_count"], fields["media_count"]), (2, 1, 0))
         body = {"content": [{"type": "web_search_tool_result", "content": [{"type": "web_search_result", "url": article}]},
                             {"type": "text", "text": "Result", "citations": [{"type": "web_search_result_location",
                                                                              "url": article, "title": "Article"}]}]}
@@ -87,22 +91,30 @@ class SourceClassificationTests(TestCase):
                             separators=(",", ":"))
         body = {"outputs": [{"type": "tool.execution", "name": "web_search", "info": {"result": result}},
                             {"type": "message.output", "content": [{"type": "tool_reference", "url": article}]}]}
-        _, rows = from_body("mistral", body)
+        fields, rows = from_body("mistral", body)
         self.assertEqual([(r["url"], r["kind"], r["title"]) for r in rows],
                          [(article, "cited", "Article"), (image, "media", None), (thumbnail, "media", "Article")])
+        self.assertEqual((fields["source_count"], fields["cited_count"], fields["media_count"]), (3, 1, 2))
+        self.assertEqual(fields["source_kinds"].splitlines(), ["cited", "media", "media"])
+        self.assertEqual(fields["source_domains"].splitlines(), ["publisher.example", "cdn.example", "imgs.search.brave.com"])
 
     def test_missing_and_empty_evidence_and_unknown_fields(self):
         result = {"provider": "openrouter", "search": {}}
         fields, rows = source_projection(result)
-        self.assertIsNone(fields["source_count"])
+        counts = ("source_count", "cited_count", "media_count")
+        self.assertEqual([fields[key] for key in counts], [None, None, None])
+        self.assertIsNone(fields["source_kinds"])
         self.assertEqual(rows, [])
         result["search"]["occurrences"] = []
-        self.assertEqual(source_projection(result)[0]["source_count"], 0)
+        fields, rows = source_projection(result)
+        self.assertEqual([fields[key] for key in counts], [0, 0, 0])
+        self.assertIsNone(fields["source_kinds"])
         result["search"]["occurrences"] = [{"kind": "source", "path": "$.future", "url": "https://new.example/a"},
                                              {"kind": "source", "path": "$.broken", "url": "https://[broken"}]
         fields, rows = source_projection(result)
         self.assertEqual(len(fields["search_occurrences"]), 2)
         self.assertEqual([(r["kind"], r["domain"]) for r in rows], [("unknown", "new.example")])
+        self.assertEqual(fields["source_kinds"], "unknown")
 
 
 class SourceFileTests(StudyCase):
@@ -149,6 +161,10 @@ class SourceFileTests(StudyCase):
                 rows = read(companion)
                 self.assertEqual(int(summary["source_count"]), len(rows))
                 self.assertEqual(summary["source_urls"].splitlines(), [r["url"] for r in rows])
+                kinds = [r["kind"] for r in rows]
+                self.assertEqual(summary["source_kinds"].splitlines(), kinds)
+                self.assertEqual(int(summary["cited_count"]), kinds.count("cited"))
+                self.assertEqual(int(summary["media_count"]), kinds.count("media"))
                 for actual, source in zip(rows, expected, strict=True):
                     self.assertEqual(list(actual), text_keys)
                     for field in SOURCE_COLUMNS:

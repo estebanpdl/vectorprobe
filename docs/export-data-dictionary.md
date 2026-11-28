@@ -29,7 +29,7 @@ Excel calculates with about 15 significant digits. If a numeric cell needs more 
 
 ## Researcher view
 
-Export schema version 3 places the question, models, reasoning text and final answer first. The conditions and outcome are followed by the source count, domains, URLs and titles, then usage and costs. Join keys and receipt provenance appear at the end. CSV, XLSX and Parquet use the same ordered fields and retain the original admission order.
+Export schema version 3 places the question, models, reasoning text and final answer first. Source counts and ordered lists follow the conditions and outcome. Usage, costs, join keys and receipt provenance appear later. CSV, XLSX and Parquet use the same ordered fields and retain the original admission order.
 
 ### Questions and answers
 
@@ -56,9 +56,10 @@ Export schema version 3 places the question, models, reasoning text and final an
 
 | Columns in file order | Type | Meaning |
 | --- | --- | --- |
-| `source_count` | Integer | Distinct HTTP(S) URLs recorded for the selected attempt. A measured empty list yields zero. Missing occurrence evidence yields null. |
-| `source_domains` | Text | Unique hostnames in first-source order, one per line. Includes subdomains. |
+| `source_count`, `cited_count`, `media_count` | Integer | Total distinct HTTP(S) URLs across all kinds, the subset cited in the answer, and the subset classified as media. Each count is zero for a recorded empty list and null when occurrence evidence is missing. |
+| `source_domains` | Text | Unique source hostnames in first-source order, one per line. Both this field and the sources file's `domain` strip one leading `www.` and preserve other subdomains. |
 | `source_urls` | Text | Verbatim URLs, one per line in first-occurrence order. Query strings, fragments and redirect URLs are preserved. |
+| `source_kinds` | Text | One kind per line, aligned with `source_urls` and the ranks in the sources file. Media URLs are included and counted separately in `media_count`. |
 | `source_titles` | Text | Same order as URLs. A blank line represents a missing title. An entirely untitled group is null. Internal title line breaks become spaces here. The sources file preserves the supplied title. |
 
 ### Sources file
@@ -73,6 +74,8 @@ Each row represents one exact URL in one selected attempt. Repeated mentions of 
 | `rank`, `kind`, `title`, `url`, `domain`, `path` | One-based order of first appearance, best supported classification, first available title, original URL, source hostname and the provider field that supports the classification. |
 
 The four kinds are `cited`, `search_result`, `media` and `unknown`. An explicit media classification takes priority for image assets. For other URLs, answer evidence takes priority over a returned result, and a recognized result takes priority over unknown evidence. Each occurrence retains its own raw kind and path in `search_occurrences`. The sources file also has headers and fixed types for campaigns with zero sources. Its Excel sheets are named `Sources 1`, `Sources 2` and so on.
+
+The evidence for `cited` differs by provider, so cited shares cannot be compared directly across providers.
 
 | Provider | Evidence used to classify URLs |
 | --- | --- |

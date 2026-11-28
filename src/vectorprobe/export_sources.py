@@ -148,7 +148,8 @@ def _source_kind(provider, occurrence, path, host, body):
 def source_projection(result):
     """Preserve individual evidence and group exact URLs in their first recorded order."""
     occurrences = (result.get("search") or {}).get("occurrences")
-    columns = dict.fromkeys(("source_count", "source_domains", "source_urls", "source_titles", "search_occurrences"))
+    columns = dict.fromkeys(("source_count", "cited_count", "media_count", "source_domains", "source_urls",
+                             "source_kinds", "source_titles", "search_occurrences"))
     if occurrences is None:
         return columns, []
     provider = result["provider"]
@@ -180,20 +181,24 @@ def source_projection(result):
             domain = domain or _domain_hint(_object(occurrence.get("raw")).get("domain"))
         if provider == "gemini" and _CANDIDATE.match(path):
             domain = domain or _domain_hint(title)
+        publisher = (domain or host).removeprefix("www.")
         current = sources.get(url)
         if current is None:
             sources[url] = {"rank": len(sources) + 1, "kind": kind, "title": title, "url": url,
-                            "domain": domain or host, "path": path}
+                            "domain": publisher, "path": path}
         else:
             if _PRIORITY[kind] > _PRIORITY[current["kind"]]:
                 current.update(kind=kind, path=path)
             current["title"] = current["title"] or title
-            current["domain"] = domain or current["domain"]
+            if domain:
+                current["domain"] = publisher
     ordered = list(sources.values())
-    columns.update(source_count=len(ordered), search_occurrences=annotated)
+    kinds = [row["kind"] for row in ordered]
+    columns.update(source_count=len(ordered), cited_count=kinds.count("cited"), media_count=kinds.count("media"),
+                   search_occurrences=annotated)
     if ordered:
         columns.update(source_domains="\n".join(dict.fromkeys(row["domain"] for row in ordered)),
-                       source_urls="\n".join(row["url"] for row in ordered))
+                       source_urls="\n".join(row["url"] for row in ordered), source_kinds="\n".join(kinds))
         if any(row["title"] for row in ordered):
             columns["source_titles"] = "\n".join(" ".join((row["title"] or "").splitlines()) for row in ordered)
     keys = project_fields(result, SOURCE_KEYS)
