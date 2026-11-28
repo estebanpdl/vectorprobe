@@ -4,4 +4,38 @@
   line-height: 1.6;
   max-width: 68ch;
   hyphens: auto;
+  overflow-wrap: anywhere;
+}
+
+[class*="st-key-gap-"] {
+  border-style: dashed;
+}
+
+[class*="st-key-gap-"] pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+[class*="st-key-source-footnotes-"] pre {
+  font-family: "Commissioner", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+[class*="st-key-study-counts"] p,
+[class*="st-key-route-caption-"] p {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 14px;
+}
+
+:is(.st-key-axis, .st-key-search, .st-key-reasoning) button {
+  text-transform: capitalize;
+}
+
+.st-key-model-route-selectors input {
+  font-size: 13px;
+}
+
+.st-key-lang button {
+  text-transform: uppercase;
 }
