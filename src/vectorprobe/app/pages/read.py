@@ -6,7 +6,7 @@ from ..coordinates import (
     Question, comparable_axes, language_name, reasoning_name, search_name, select_question, study_questions,
 )
 from ..data import Coordinate, StudyData
-from ..presentation import counts_line, is_visible, question_panel
+from ..presentation import counts_line, is_visible, question_panel, secondary_text
 from ..text import inline_text
 from .cell import show_cell, show_comparison
 
@@ -84,7 +84,7 @@ def _side_controls(values: dict[str, tuple[str, ...]], axis: str | None) -> tupl
         with column:
             if len(choices) == 1 or name == axis:
                 left[name] = choices[0]
-                st.caption(_picker_label(name))
+                st.markdown(f":small[{_picker_label(name)}]")
                 st.markdown(inline_text(" · ".join(_value_label(name, value) for value in choices)))
                 if name == axis:
                     other = choices[1]
@@ -122,12 +122,12 @@ def _controls(question: Question):
                             key="rep", **BIND)
         sides = _side_controls(values, axis)
         if not axes:
-            st.caption("Nothing to compare: this question has one value on every axis.")
+            secondary_text("Nothing to compare: this question has one value on every axis.")
         else:
             singletons = [f"{AXIS_LABELS[name]} ({_value_label(name, choices[0])} only)"
                           for name, choices in values.items() if len(choices) == 1]
             if singletons:
-                st.caption("Not comparable here: " + inline_text(", ".join(singletons)))
+                secondary_text("Not comparable here: " + inline_text(", ".join(singletons)))
     return axis, sides, reps
 
 

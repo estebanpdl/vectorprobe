@@ -75,6 +75,11 @@ class ReaderViewTests(TestCase):
     def _headings(self, app):
         return [item.value.removeprefix("### ") for item in app.markdown if item.value.startswith("### ")]
 
+    def _secondary_notes(self, app):
+        prefix = ":small[:gray["
+        return [item.value.removeprefix(prefix).removesuffix("]]")
+                for item in app.markdown if item.value.startswith(prefix)]
+
     def _count_line(self, app):
         line = next(item.value for item in app.markdown if "\u00a0cells · " in item.value)
         self.assertTrue(all(" " not in part for part in line.split(" · ")))
@@ -179,8 +184,9 @@ class ReaderViewTests(TestCase):
         self.assertEqual(link["axis"], "search")
         app = self._read([str(self.study)], link)
         self.assertEqual(app.selectbox(key="model").value, link["model"])
-        self.assertTrue(any("precision unknown" in item.value for item in app.caption))
-        self.assertTrue(any(item.value.startswith("Repetition 3") for item in app.caption))
+        notes = self._secondary_notes(app)
+        self.assertTrue(any("precision unknown" in note for note in notes))
+        self.assertTrue(any(note.startswith("Repetition 3") for note in notes))
         self.assertIn(gap["reason"], [item.value for item in app.text])
 
     def test_coverage_keeps_distinct_routes_severity_and_additional_takes(self):
@@ -217,7 +223,7 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
             app.sidebar.multiselect[0].set_value(["openrouter:sample/model@sample/fp8"]).run()
         self.assertFalse(app.exception)
         self.assertIn("3 cells · 1 answered · 1 incomplete · 0 errors", self._count_line(app))
-        self.assertTrue(any("1 cell hidden by this filter" in item.value for item in app.caption))
+        self.assertIn("1 cell hidden by this filter.", self._secondary_notes(app))
 
     def test_one_language_compares_search_in_study_order(self):
         write_pair(self.study, "study-order", [
@@ -229,8 +235,8 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         self.assertEqual(compare.options, ["search"])
         self.assertEqual(compare.value, "search")
         self.assertEqual(self._headings(app), ["Search on", "Search off"])
-        self.assertTrue(any(item.value.startswith("Not comparable here: Language (Spanish only)")
-                            for item in app.caption))
+        self.assertTrue(any(note.startswith("Not comparable here: Language (Spanish only)")
+                            for note in self._secondary_notes(app)))
 
     def test_three_languages_use_bound_distinct_sides_in_study_order(self):
         write_pair(self.study, "study-first", [
@@ -288,9 +294,9 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         self.assertFalse(app.segmented_control)
         self.assertEqual(self._headings(app), ["English"])
         self.assertIn("The only answer.", [item.value for item in app.markdown])
-        self.assertIn("Nothing to compare: this question has one value on every axis.",
-                      [item.value for item in app.caption])
-        self.assertFalse(any("No comparison" in item.value for item in app.caption))
+        notes = self._secondary_notes(app)
+        self.assertIn("Nothing to compare: this question has one value on every axis.", notes)
+        self.assertFalse(any("No comparison" in note for note in notes))
 
     def test_first_admission_sets_question_language_and_route_defaults(self):
         write_pair(self.study, "study-questions", [
@@ -363,6 +369,7 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         read = self._read([path])
         self.assertEqual(self._count_line(read), expected)
         self.assertEqual(self._headings(read), ["English", "Spanish"])
+        self.assertIn(":small[Language]", [item.value for item in read.markdown])
         self.assertEqual(read.selectbox(key="model").value, "anthropic:claude-haiku-5-5")
         self.assertEqual(read.segmented_control(key="search").value, "off")
         self.assertEqual(read.segmented_control(key="reasoning").value, "off")

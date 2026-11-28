@@ -9,7 +9,7 @@ import streamlit as st
 
 from ..coordinates import ModelRoute
 from ..data import Coordinate, StudyData, Take
-from ..presentation import NOT_SENT, OTHER_OUTCOME, OUTCOMES, is_visible
+from ..presentation import NOT_SENT, OTHER_OUTCOME, OUTCOMES, is_visible, secondary_text
 from ..text import inline_text, neutralize_markdown
 
 
@@ -41,7 +41,7 @@ def _reasoning(cell, key):
     text = cell.get("reasoning_text")
     opaque = cell.get("has_opaque_content")
     if not text:
-        st.caption("Provider reasoning: opaque only" if opaque else "No provider reasoning in the export")
+        secondary_text("Provider reasoning: opaque only" if opaque else "No provider reasoning in the export")
         return
     label = f"Provider reasoning · {len(text.split()):,} words · not part of the answer"
     if opaque:
@@ -60,12 +60,12 @@ def _footnote(source):
 
 def _sources(sources, key):
     if not sources:
-        st.caption("No source URLs were exported for this take.")
+        secondary_text("No source URLs were exported for this take.")
         return
     cited = sorted((source for source in sources if source["kind"] == "cited"), key=lambda source: source["rank"])
     if cited:
         with st.container(key=f"source-footnotes-{key}"):
-            st.caption("Cited sources")
+            secondary_text("Cited sources")
             st.text("\n".join(map(_footnote, cited)))
 
     ordered = sorted(sources, key=lambda source: (source["kind"] != "cited", source["rank"]))
@@ -83,7 +83,7 @@ def _sources(sources, key):
             glyph, name = mark.split(" ", 1)
             label.append(f"{glyph} {counts[mark]:,} {name.lower()}")
     with st.expander(" · ".join(label)):
-        st.caption(SOURCE_CAVEAT)
+        secondary_text(SOURCE_CAVEAT)
         st.dataframe(
             rows, hide_index=True, alt="Source URLs and evidence for this take",
             column_config={column: st.column_config.TextColumn(column) for column in ("Domain", "URL", "Title")},
@@ -109,7 +109,7 @@ def _gap(cell, label):
     st.markdown(f"**{inline_text(label)}**")
     status = cell["status"]
     if status in GAP_COPY:
-        st.caption(GAP_COPY[status])
+        secondary_text(GAP_COPY[status])
     if status == "received_error":
         diagnostics = [status]
         if (http_status := cell.get("http_status")) is not None:
@@ -166,7 +166,8 @@ def show_cell(
             parts.append(f"campaign {_campaign_name(study.study_id, selected.campaign)}")
         if note := provider_default_note(selected.cell):
             parts.append(note)
-    header.caption(" · ".join(map(inline_text, parts)))
+    with header:
+        secondary_text(" · ".join(map(inline_text, parts)))
 
     if selected is None:
         with st.container(border=True, key=f"gap-{key}"):
@@ -185,7 +186,7 @@ def show_cell(
         with st.container(border=True, key=f"gap-{key}"):
             _gap(cell, label)
             if status == "answered":
-                st.caption("Answer text was unavailable in this export.")
+                secondary_text("Answer text was unavailable in this export.")
 
     _reasoning(cell, key)
     sources = study.sources.get((selected.campaign, cell["job_id"]), ())
@@ -199,10 +200,10 @@ def show_comparison(rep, left, right):
     right_take, right_sources = right
     if not all(take and take.cell["status"] == "answered" and take.cell.get("answer")
                for take in (left_take, right_take)):
-        st.caption(f"Repetition {rep:,} · No comparison · one or both sides have no final answer.")
+        secondary_text(f"Repetition {rep:,} · No comparison · one or both sides have no final answer.")
         return
     words = [len(take.cell["answer"].split()) for take in (left_take, right_take)]
-    st.caption(f"Repetition {rep:,} · Answer words · left `{words[0]:,}` · right `{words[1]:,}`")
+    secondary_text(f"Repetition {rep:,} · Answer words · left `{words[0]:,}` · right `{words[1]:,}`")
     if not left_sources and not right_sources:
         return
     left_domains, right_domains = (
@@ -218,6 +219,7 @@ def show_comparison(rep, left, right):
         summary = " · ".join(f"{title} `{len(domains):,}`" for title, domains in groups)
         with st.expander("Cited domains · " + summary):
             for column, (title, domains) in zip(st.columns(3), groups):
-                column.caption(title)
-                column.markdown(inline_text(", ".join(sorted(domains))) if domains else "—")
-            st.caption(SOURCE_CAVEAT)
+                with column:
+                    secondary_text(title)
+                    st.markdown(inline_text(", ".join(sorted(domains))) if domains else "—")
+            secondary_text(SOURCE_CAVEAT)

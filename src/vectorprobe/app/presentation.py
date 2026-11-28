@@ -35,6 +35,11 @@ COUNT_LABELS = {
 }
 
 
+def secondary_text(body: str) -> None:
+    """Render an inline note using the active theme's muted text color."""
+    st.markdown(f":small[:gray[{body}]]")
+
+
 def counts_line(study: StudyData | None, hidden: int = 0, *, key: str = "study-counts") -> None:
     counts = Counter(takes[0].cell["status"] for takes in study.takes.values()) if study is not None else None
     total = f"{len(study.takes):,}" if study is not None else "—"
@@ -52,7 +57,7 @@ def counts_line(study: StudyData | None, hidden: int = 0, *, key: str = "study-c
         st.markdown(" · ".join(part.replace(" ", "\u00a0") for part in parts))
     if hidden:
         noun = "cell" if hidden == 1 else "cells"
-        st.caption(f"{hidden:,} {noun} hidden by this filter.")
+        secondary_text(f"{hidden:,} {noun} hidden by this filter.")
 
 
 def question_panel(question: Question) -> None:

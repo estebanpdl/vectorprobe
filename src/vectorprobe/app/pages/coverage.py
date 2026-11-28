@@ -15,7 +15,7 @@ from ..coordinates import (
     ModelRoute, Query, cell_link, language_name, reasoning_name, search_name, select_question, study_questions,
 )
 from ..data import StudyData
-from ..presentation import OTHER_OUTCOME, OUTCOMES, counts_line, is_visible, question_panel
+from ..presentation import OTHER_OUTCOME, OUTCOMES, counts_line, is_visible, question_panel, secondary_text
 
 
 LEDGER_ROW_HEIGHT = 35
@@ -165,10 +165,14 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
         help="Each ledger cell lists repetitions in order. Selecting a cell opens this repetition in Read.",
     )
     rep_order = ", ".join(f"{value:,}" for value in reps)
-    st.caption(f"Columns show language, search, then reasoning (+/−). Repetitions left to right · {rep_order}. "
-               "+n = additional takes.")
-    st.caption(" · ".join(f"{outcome.glyph} {outcome.label}" for outcome in (*OUTCOMES.values(), OTHER_OUTCOME))
-               + ' · † Provider default · “·” no visible row')
+    secondary_text(
+        f"Columns show language, search, then reasoning (+/−). Repetitions left to right · {rep_order}. "
+        "+n = additional takes."
+    )
+    secondary_text(
+        " · ".join(f"{outcome.glyph} {outcome.label}" for outcome in (*OUTCOMES.values(), OTHER_OUTCOME))
+        + ' · † Provider default · “·” no visible row'
+    )
 
     queries = [query for query in question.prompts if language is None or query.language == language]
     conditions = [Condition(*values) for values in product(queries, question.search_values(), question.reasoning_arms())]
