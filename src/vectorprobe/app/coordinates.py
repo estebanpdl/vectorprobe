@@ -1,12 +1,13 @@
-"""Question grouping and cell links for the study reader."""
+"""Study order, question coordinates and cell links for the reader."""
 
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import NamedTuple
 
 import streamlit as st
 
-from .data import Coordinate, StudyData
+from .data import Coordinate, StudyData, Take
 
 
 class ModelRoute(NamedTuple):
@@ -25,10 +26,28 @@ class ModelRoute(NamedTuple):
     def label(self) -> str:
         return f"{self.model} · {self.provider} / {self.route}" if self.route else f"{self.model} · {self.provider}"
 
+    def ledger_label(self) -> str:
+        return f"{self.model} @ {self.route}" if self.route else self.label()
+
 
 class Query(NamedTuple):
     language: str
     query_id: str
+
+
+class Condition(NamedTuple):
+    query: Query
+    search: bool
+    reasoning: str
+
+    def heading(self) -> str:
+        search = "+" if self.search else "−"
+        arm = {"on": "+", "off": "−"}.get(self.reasoning, self.reasoning)
+        return f"{self.query.language.upper()} {search}/{arm}"
+
+    def description(self) -> str:
+        language = language_name(self.query.language)
+        return f"{language} · Search {search_name(self.search)} · Reasoning {reasoning_name(self.reasoning)}"
 
 
 @dataclass
@@ -39,11 +58,36 @@ class Question:
     coordinates: tuple[Coordinate, ...]
 
     def label(self) -> str:
-        query_ids = " / ".join(f"{query.language.upper()} {query.query_id}" for query in self.prompts)
+        return self._label(self.prompts)
+
+    def legacy_label(self) -> str:
+        queries = sorted(self.prompts, key=lambda query: (0 if query.language == "en" else 1, query))
+        return self._label(queries)
+
+    def _label(self, queries: Iterable[Query]) -> str:
+        query_ids = " / ".join(f"{query.language.upper()} {query.query_id}" for query in queries)
         return " · ".join(part for part in (self.narrative, self.variant, query_ids) if part)
 
     def routes(self) -> tuple[ModelRoute, ...]:
-        return tuple(sorted({ModelRoute.from_coordinate(key) for key in self.coordinates}, key=ModelRoute.id))
+        return tuple(dict.fromkeys(ModelRoute.from_coordinate(key) for key in self.coordinates))
+
+    def languages(self) -> tuple[str, ...]:
+        return tuple(query.language for query in self.prompts)
+
+    def search_values(self) -> tuple[bool, ...]:
+        return tuple(dict.fromkeys(key.search_requested for key in self.coordinates))
+
+    def reasoning_arms(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(key.reasoning_arm for key in self.coordinates))
+
+    def axis_values(self) -> dict[str, tuple[str, ...]]:
+        """Return the URL values in study order, with axes in default priority order."""
+        return {
+            "language": self.languages(),
+            "search": tuple(map(search_name, self.search_values())),
+            "reasoning": self.reasoning_arms(),
+            "model": tuple(route.id() for route in self.routes()),
+        }
 
     def repetitions(self) -> tuple[int, ...]:
         return tuple(sorted({key.repetition for key in self.coordinates}))
@@ -64,9 +108,29 @@ def reasoning_name(arm: str) -> str:
     return arm.replace("_", " ")
 
 
+def take_picker_key(coordinate: Coordinate) -> str:
+    return f"read-take-{hash(coordinate)}"
+
+
+def comparable_axes(values: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
+    return tuple(axis for axis, options in values.items() if len(options) > 1)
+
+
+def _study_order(study: StudyData) -> list[Coordinate]:
+    campaigns = {campaign: index for index, campaign in enumerate(study.campaigns)}
+
+    def admission(take: Take) -> tuple[int, bool, int]:
+        order = take.cell.get("planned_order")
+        return campaigns[take.campaign], order is None, order or 0
+
+    return sorted(study.takes, key=lambda key: min(map(admission, study.takes[key])))
+
+
 def study_questions(study: StudyData) -> list[Question]:
+    order = {key: index for index, key in enumerate(_study_order(study))}
     groups = defaultdict(dict)
-    for key, takes in study.takes.items():
+    for key in order:
+        takes = study.takes[key]
         narrative = takes[0].cell.get("narrative") or None
         identity = narrative, key.variant, key.query_id if narrative is None else None
         groups[identity][key] = next((take.cell["prompt"] for take in takes if take.cell.get("prompt")), None)
@@ -78,7 +142,7 @@ def study_questions(study: StudyData) -> list[Question]:
             query = Query(key.language, key.query_id)
             if not prompts.get(query):
                 prompts[query] = prompt
-        queries = sorted(prompts, key=lambda query: (query.language != "en", *query))
+        queries = list(prompts)
         unique_languages = max(Counter(query.language for query in queries).values()) == 1
         # A shared narrative alone cannot resolve multiple questions in the same language.
         groups_of_queries = [queries] if unique_languages else [[query] for query in queries]
@@ -88,23 +152,35 @@ def study_questions(study: StudyData) -> list[Question]:
                 narrative, variant, {query: prompts[query] for query in matching},
                 tuple(key for key in cells if Query(key.language, key.query_id) in chosen),
             ))
-    return sorted(questions, key=Question.label)
+    return sorted(questions, key=lambda question: order[question.coordinates[0]])
 
 
 def select_question(questions: list[Question], key: str, *, bind: bool = False) -> Question:
     if len(questions) == 1:
         return questions[0]
     options = {question.label(): question for question in questions}
+    if bind:
+        linked = st.query_params.get(key)
+        if linked and linked not in options:
+            # Earlier cell links encoded a label with English first and other languages sorted.
+            matches = [label for label, question in options.items() if question.legacy_label() == linked]
+            if len(matches) == 1:
+                st.query_params[key] = matches[0]
+                # Bound widgets read a snapshot of the query string from the start of the run.
+                st.rerun()
     label = st.selectbox("Question", options, key=key, bind="query-params" if bind else None)
     return options[label]
 
 
-def cell_link(key: Coordinate) -> dict[str, str]:
-    return {
-        "axis": "language",
+def cell_link(key: Coordinate, question: Question) -> dict[str, str]:
+    params = {
         "model": ModelRoute.from_coordinate(key).id(),
         "lang": key.language,
         "search": search_name(key.search_requested),
         "reasoning": key.reasoning_arm,
         "rep": str(key.repetition),
     }
+    axes = comparable_axes(question.axis_values())
+    if axes:
+        params["axis"] = axes[0]
+    return params

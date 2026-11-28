@@ -16,7 +16,8 @@
   white-space: pre-wrap;
 }
 
-[class*="st-key-source-footnotes-"] pre {
+[class*="st-key-source-footnotes-"] pre,
+.st-key-sources-row-details span {
   font-family: "Commissioner", system-ui, sans-serif;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -26,6 +27,31 @@
 [class*="st-key-route-caption-"] p {
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 14px;
+}
+
+.st-key-sources-domain h2 {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+
+:is([class*="st-key-sources-routes-"], [class*="st-key-sources-language-"]) input::placeholder {
+  color: inherit;
+  opacity: 1;
+}
+
+:is([class*="st-key-sources-routes-"], [class*="st-key-sources-language-"]) [data-tag] {
+  color: inherit;
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+:is([class*="st-key-sources-routes-"], [class*="st-key-sources-language-"]) [data-tag] > :is(span, button) {
+  color: inherit;
+}
+
+.st-key-sources-open-read button:disabled {
+  color: inherit;
+  border-style: dashed;
 }
 
 :is(.st-key-axis, .st-key-search, .st-key-reasoning) button {
@@ -38,4 +64,8 @@
 
 .st-key-lang button {
   text-transform: uppercase;
+}
+
+.st-key-coverage-theme-observer {
+  display: none;
 }

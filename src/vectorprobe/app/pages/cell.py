@@ -7,15 +7,12 @@ from pathlib import PurePosixPath
 
 import streamlit as st
 
-from ..coordinates import ModelRoute
+from ..coordinates import ModelRoute, take_picker_key
 from ..data import Coordinate, StudyData, Take
-from ..presentation import NOT_SENT, OTHER_OUTCOME, OUTCOMES, is_visible
+from ..presentation import NOT_SENT, OTHER_OUTCOME, OUTCOMES, SOURCE_CAVEAT, SOURCE_MARKS, is_visible, secondary_text
 from ..text import inline_text, neutralize_markdown
 
 
-SOURCE_CAVEAT = ("Citation evidence varies by provider, so cited shares cannot be compared across providers. "
-                 "Gemini grounding URLs are redirects.")
-SOURCE_MARKS = {"cited": "● Cited", "search_result": "○ Returned", "media": "▧ Media", "unknown": "? Unknown"}
 GAP_COPY = {
     "incomplete": "The response contained search results but no final answer.",
     "received_error": "The provider returned an error. No answer was recorded.",
@@ -41,7 +38,7 @@ def _reasoning(cell, key):
     text = cell.get("reasoning_text")
     opaque = cell.get("has_opaque_content")
     if not text:
-        st.caption("Provider reasoning: opaque only" if opaque else "No provider reasoning in the export")
+        secondary_text("Provider reasoning: opaque only" if opaque else "No provider reasoning in the export")
         return
     label = f"Provider reasoning · {len(text.split()):,} words · not part of the answer"
     if opaque:
@@ -50,37 +47,44 @@ def _reasoning(cell, key):
         st.markdown(neutralize_markdown(text))
 
 
-def _sources(sources, show_media, key):
+def _footnote(source):
+    domain, title = source.get("domain"), source.get("title")
+    parts = [f"● {source['rank']:,}", domain or "—"]
+    if not title or title != domain:
+        parts.append(title or "—")
+    return " · ".join(parts)
+
+
+def _sources(sources, key):
     if not sources:
-        st.caption("No source URLs were exported for this take.")
+        secondary_text("No source URLs were exported for this take.")
         return
     cited = sorted((source for source in sources if source["kind"] == "cited"), key=lambda source: source["rank"])
     if cited:
-        footnotes = (
-            f"● {source['rank']:,} · {source.get('domain') or '—'} · {source.get('title') or '—'}"
-            for source in cited
-        )
         with st.container(key=f"source-footnotes-{key}"):
-            st.caption("Cited sources")
-            st.text("\n".join(footnotes))
+            secondary_text("Cited sources")
+            st.text("\n".join(map(_footnote, cited)))
 
-    visible = [source for source in sources if show_media or source["kind"] != "media"]
-    hidden = len(sources) - len(visible)
-    label = f"Sources · {len(visible):,} shown" + (f" · {hidden:,} media hidden" if hidden else "")
-    with st.expander(label):
-        st.caption(SOURCE_CAVEAT)
-        if visible:
-            rows = [{
-                "Rank": source["rank"],
-                "Evidence": SOURCE_MARKS.get(source["kind"], "? Unknown"),
-                "Domain": source.get("domain"),
-                "Title": source.get("title"),
-                "URL": source["url"],
-            } for source in sorted(visible, key=lambda source: (source["kind"] != "cited", source["rank"]))]
-            st.dataframe(
-                rows, hide_index=True, alt="Source URLs and evidence for this take",
-                column_config={label: st.column_config.TextColumn(label) for label in ("URL", "Title", "Domain")},
-            )
+    ordered = sorted(sources, key=lambda source: (source["kind"] != "cited", source["rank"]))
+    rows = [{
+        "Rank": source["rank"],
+        "Evidence": SOURCE_MARKS.get(source["kind"], SOURCE_MARKS["unknown"]),
+        "Domain": source.get("domain"),
+        "URL": source["url"],
+        "Title": source.get("title") or "",
+    } for source in ordered]
+    counts = Counter(row["Evidence"] for row in rows)
+    label = [f"Sources · {len(rows):,}"]
+    for mark in SOURCE_MARKS.values():
+        if counts[mark]:
+            glyph, name = mark.split(" ", 1)
+            label.append(f"{glyph} {counts[mark]:,} {name.lower()}")
+    with st.expander(" · ".join(label)):
+        secondary_text(SOURCE_CAVEAT)
+        st.dataframe(
+            rows, hide_index=True, alt="Source URLs and evidence for this take",
+            column_config={column: st.column_config.TextColumn(column) for column in ("Domain", "URL", "Title")},
+        )
 
 
 def _details(cell):
@@ -102,7 +106,7 @@ def _gap(cell, label):
     st.markdown(f"**{inline_text(label)}**")
     status = cell["status"]
     if status in GAP_COPY:
-        st.caption(GAP_COPY[status])
+        secondary_text(GAP_COPY[status])
     if status == "received_error":
         diagnostics = [status]
         if (http_status := cell.get("http_status")) is not None:
@@ -137,12 +141,12 @@ def _select_take(study_id, coordinate, takes):
         labels.append(f"{glyph} {name}")
     help_text = "\n\n".join(f"Take {i} · {inline_text(take.campaign)}" for i, take in enumerate(takes, 1))
     index = st.pills("Take", range(len(takes)), default=0, required=True, format_func=labels.__getitem__,
-                     key=f"read-take-{hash(coordinate)}", wrap=True, help=help_text, persist_state="session")
+                     key=take_picker_key(coordinate), wrap=True, help=help_text, persist_state="session")
     return takes[index]
 
 
 def show_cell(
-    study: StudyData, coordinate: Coordinate, heading: str, key: str, show_not_sent: bool, show_media: bool,
+    study: StudyData, coordinate: Coordinate, heading: str, key: str, show_not_sent: bool,
 ) -> tuple[Take | None, tuple[dict, ...]]:
     st.markdown(f"### {inline_text(heading)}")
     route = ModelRoute.from_coordinate(coordinate)
@@ -159,7 +163,8 @@ def show_cell(
             parts.append(f"campaign {_campaign_name(study.study_id, selected.campaign)}")
         if note := provider_default_note(selected.cell):
             parts.append(note)
-    header.caption(" · ".join(map(inline_text, parts)))
+    with header:
+        secondary_text(" · ".join(map(inline_text, parts)))
 
     if selected is None:
         with st.container(border=True, key=f"gap-{key}"):
@@ -178,11 +183,11 @@ def show_cell(
         with st.container(border=True, key=f"gap-{key}"):
             _gap(cell, label)
             if status == "answered":
-                st.caption("Answer text was unavailable in this export.")
+                secondary_text("Answer text was unavailable in this export.")
 
     _reasoning(cell, key)
     sources = study.sources.get((selected.campaign, cell["job_id"]), ())
-    _sources(sources, show_media, key)
+    _sources(sources, key)
     _details(cell)
     return selected, sources
 
@@ -192,10 +197,10 @@ def show_comparison(rep, left, right):
     right_take, right_sources = right
     if not all(take and take.cell["status"] == "answered" and take.cell.get("answer")
                for take in (left_take, right_take)):
-        st.caption(f"Repetition {rep:,} · No comparison · one or both sides have no final answer.")
+        secondary_text(f"Repetition {rep:,} · No comparison · one or both sides have no final answer.")
         return
     words = [len(take.cell["answer"].split()) for take in (left_take, right_take)]
-    st.caption(f"Repetition {rep:,} · Answer words · left `{words[0]:,}` · right `{words[1]:,}`")
+    secondary_text(f"Repetition {rep:,} · Answer words · left `{words[0]:,}` · right `{words[1]:,}`")
     if not left_sources and not right_sources:
         return
     left_domains, right_domains = (
@@ -211,6 +216,7 @@ def show_comparison(rep, left, right):
         summary = " · ".join(f"{title} `{len(domains):,}`" for title, domains in groups)
         with st.expander("Cited domains · " + summary):
             for column, (title, domains) in zip(st.columns(3), groups):
-                column.caption(title)
-                column.markdown(inline_text(", ".join(sorted(domains))) if domains else "—")
-            st.caption(SOURCE_CAVEAT)
+                with column:
+                    secondary_text(title)
+                    st.markdown(inline_text(", ".join(sorted(domains))) if domains else "—")
+            secondary_text(SOURCE_CAVEAT)

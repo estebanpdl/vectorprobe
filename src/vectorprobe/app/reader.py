@@ -6,8 +6,8 @@ import sys
 import streamlit as st
 
 from vectorprobe.app.data import ExportError, load_study
-from vectorprobe.app.pages import coverage, read
-from vectorprobe.app.presentation import counts_line
+from vectorprobe.app.pages import coverage, read, sources
+from vectorprobe.app.presentation import counts_line, secondary_text
 
 
 def show_reader() -> None:
@@ -47,22 +47,26 @@ def show_reader() -> None:
             st.info("No paired Parquet exports found under this study’s exports folder.")
         return
 
-    read_page = st.Page(lambda: read.show(study, show_not_sent, show_media), title="Read", default=True)
+    read_page = st.Page(lambda: read.show(study, show_not_sent), title="Read", default=True)
 
     def open_cell(params: dict[str, str]) -> None:
         st.switch_page(read_page, query_params=params)
 
+    sources_page = st.Page(lambda: sources.show(study, open_cell), title="Sources", url_path="sources")
     coverage_page = st.Page(lambda: coverage.show(study, open_cell, show_not_sent), title="Coverage", url_path="coverage")
-    page = st.navigation([read_page, coverage_page], position="hidden")
+    page = st.navigation([read_page, sources_page, coverage_page], position="hidden")
     st.sidebar.page_link(read_page, label="Read")
+    st.sidebar.page_link(sources_page, label="Sources")
     st.sidebar.page_link(coverage_page, label="Coverage")
     st.sidebar.header("Study")
     st.sidebar.text(study.study_id or study_path.name)
-    st.sidebar.caption(f"Schema 4 · {len(study.campaigns):,} campaign exports")
+    with st.sidebar:
+        secondary_text(f"Schema 4 · {len(study.campaigns):,} campaign exports")
     show_not_sent = st.sidebar.toggle("Show cells that were not sent", value=True)
-    show_media = st.sidebar.toggle("Show media URLs", value=False)
     page.run()
-    st.sidebar.caption("Local, read-only view of paired Parquet exports.")
+    with st.sidebar:
+        secondary_text("Local, read-only view of paired Parquet exports.")
 
 
-show_reader()
+if __name__ == "__main__":
+    show_reader()
