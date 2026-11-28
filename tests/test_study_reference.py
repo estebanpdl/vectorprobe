@@ -1,0 +1,108 @@
+"""Check the published TOML tables against the allowlists used by load_study."""
+
+from collections import defaultdict
+from contextlib import ExitStack
+import re
+from unittest.mock import Mock, patch
+
+from vectorprobe import model_prices, queries, schema, settings, study
+from vectorprobe.planner import compile_plan
+from .support import EXAMPLE, StudyCase
+
+
+REFERENCE = EXAMPLE.parents[1] / "docs" / "study-reference.md"
+
+
+def documented_tables(markdown):
+    tables = {}
+    headings = set()
+    for line in markdown.splitlines():
+        if line.startswith("#"):
+            headings = set()
+            if line == "### File root":
+                headings.add("study file")
+            elif line.startswith("### "):
+                for template in re.findall(r"`(\[+[^`]+\]+)`", line):
+                    for provider in settings.ENDPOINTS:
+                        if "<direct>" in template and provider == "openrouter":
+                            continue
+                        headings.add(template.replace("<direct>", provider).replace("<provider>", provider))
+            for heading in headings:
+                tables.setdefault(heading, set())
+        elif match := re.match(r"\| `([^`]+)` \|", line):
+            for heading in headings:
+                tables[heading].add(match[1])
+    return tables
+
+
+def loader_table(context, keys, models):
+    if context == "study file":
+        return context, keys
+    if row := re.fullmatch(r"(queries\.\w+)\[\d+\]", context):
+        return f"[[{row[1]}]]", keys
+    if ".model_settings" in context:
+        provider = context.split(".")[1]
+        parent = f"providers.{provider}.model_settings"
+        model = models[provider]
+        if context == parent:
+            keys = {'"<model>"' if name == model else name for name in keys}
+        else:
+            context = context.replace(f"{parent}.{model}", f'{parent}."<model>"', 1)
+    return f"[{context}]", keys
+
+
+class StudyReferenceTests(StudyCase):
+    def test_reference_covers_every_loader_table_and_key(self):
+        # Exercise both query sources and the optional direct-price validation branch.
+        (self.root / "questions.txt").touch()
+        spec = ['''schema_version = 1
+[study]
+id = "reference"
+languages = ["en"]
+[output]
+directory = "results"
+[[queries.inline]]
+id = "leaves"
+text = "When do leaves emerge?"
+language = "en"
+[[queries.files]]
+id = "season"
+path = "questions.txt"
+language = "en"
+''']
+        for provider in settings.ENDPOINTS:
+            model = "example/model.1" if provider == "openrouter" else "model.1"
+            spec.extend([f"[providers.{provider}]", f'models = ["{model}"]'])
+            if provider != "openrouter":
+                spec.extend([f'[providers.{provider}.model_settings."{model}".price]',
+                             "date = 2026-01-01", 'source = "Published tariff"', 'input_per_million = "1"'])
+
+        validate_table = Mock(wraps=schema.table)
+        with ExitStack() as patches:
+            for module in (study, queries, settings, model_prices):
+                patches.enter_context(patch.object(module, "table", validate_table))
+            loaded = self.study("\n".join(spec))
+
+        models = {target.provider: target.model for target in loaded.targets}
+        allowed = defaultdict(set)
+        for call in validate_table.call_args_list:
+            _, context, keys = call.args
+            heading, fields = loader_table(context, keys, models)
+            allowed[heading].update(fields)
+
+        documented = documented_tables(REFERENCE.read_text(encoding="utf-8"))
+        self.assertSetEqual(set(documented), set(allowed))
+        for heading, fields in allowed.items():
+            with self.subTest(table=heading):
+                self.assertEqual(documented[heading], fields)
+
+    def test_annotated_example_plans_the_documented_comparison(self):
+        markdown = REFERENCE.read_text(encoding="utf-8")
+        blocks = re.findall(r"^```toml\n(.*?)^```$", markdown, flags=re.MULTILINE | re.DOTALL)
+        plan = compile_plan(self.study(blocks[-1]))
+        self.assertEqual(plan.study.transport, "fake")
+        self.assertEqual(len(plan.cells), 48)
+        for cell in plan.cells:
+            coordinate = cell.admission.coordinate
+            beam_off = coordinate.provider == "openrouter" and not coordinate.reasoning_requested
+            self.assertEqual(cell.admission.capability, "unsupported" if beam_off else "supported")
