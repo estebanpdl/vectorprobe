@@ -39,3 +39,7 @@
 .st-key-lang button {
   text-transform: uppercase;
 }
+
+.st-key-coverage-theme-observer {
+  display: none;
+}

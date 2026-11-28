@@ -23,6 +23,32 @@ LEDGER_MODEL_WIDTH = 340
 LEDGER_PRECISION_WIDTH = 76
 LEDGER_CONDITION_WIDTH = 68
 
+_observe_theme = st.components.v2.component(
+    "coverage_theme",
+    js="""
+export default function ({ parentElement, data, setStateValue }) {
+    const host = parentElement.host;
+    let reported = data.current;
+
+    function reportTheme() {
+        const background = getComputedStyle(host).getPropertyValue("--st-background-color").trim().toLowerCase();
+        const mode = data.modes[background];
+        if (mode && mode !== reported) {
+            reported = mode;
+            setStateValue("mode", mode);
+        }
+    }
+
+    const observer = new MutationObserver(reportTheme);
+    for (let element = host; element; element = element.parentElement) {
+        observer.observe(element, { attributes: true, attributeFilter: ["class", "style"] });
+    }
+    reportTheme();
+    return () => observer.disconnect();
+}
+""",
+)
+
 
 class Condition(NamedTuple):
     query: Query
@@ -42,6 +68,19 @@ class Condition(NamedTuple):
 def _themes():
     with (Path(__file__).resolve().parents[1] / ".streamlit" / "config.toml").open("rb") as file:
         return tomllib.load(file)["theme"]
+
+
+def _palette():
+    themes = _themes()
+    key = "coverage-theme-mode"
+    mode = st.session_state.get(key, {}).get("mode")
+    if mode not in ("light", "dark"):
+        mode = st.context.theme.type or "light"
+    modes = {themes[name]["backgroundColor"].lower(): name for name in ("light", "dark")}
+    # The browser applies theme changes before Python's session theme is updated.
+    with st.container(key="coverage-theme-observer"):
+        _observe_theme(key=key, data={"current": mode, "modes": modes})
+    return themes[mode]
 
 
 def _style_for(outcome, palette):
@@ -137,7 +176,7 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
     model_column = "Model / route"
     precision_column = "Precision"
     precisions = _route_precisions(study, question)
-    palette = _themes().get(st.context.theme.type or "light", _themes()["light"])
+    palette = _palette()
     visible_routes = [route for route in routes if route in selected_set]
     rows, styles = [], []
     for route in visible_routes:
