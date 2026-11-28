@@ -1,8 +1,162 @@
-"""Coverage view entry point."""
+"""Ledger of model routes, conditions and repetitions, linked to Read."""
 
+from collections.abc import Callable
+from functools import lru_cache
+from itertools import product
+from pathlib import Path
+import tomllib
+from typing import NamedTuple
+
+import pandas as pd
 import streamlit as st
 
+from ..coordinates import (
+    ModelRoute, Query, cell_link, language_name, reasoning_name, search_name, select_question, study_questions,
+)
+from ..data import StudyData
+from ..presentation import OTHER_OUTCOME, OUTCOMES, counts_line, is_visible, question_panel
 
-def show(study):
+
+class Condition(NamedTuple):
+    query: Query
+    search: bool
+    reasoning: str
+
+    def heading(self) -> str:
+        search = "+" if self.search else "−"
+        arm = {"on": "+", "off": "−"}.get(self.reasoning, self.reasoning)
+        return f"{self.query.language.upper()} S{search} R{arm}"
+
+    def description(self) -> str:
+        return f"{language_name(self.query.language)} · Search {search_name(self.search)} · Reasoning {reasoning_name(self.reasoning)}"
+
+
+@lru_cache(maxsize=1)
+def _themes():
+    with (Path(__file__).resolve().parents[1] / ".streamlit" / "config.toml").open("rb") as file:
+        return tomllib.load(file)["theme"]
+
+
+def _style_for(outcome, palette):
+    if outcome is None:
+        return f"color: {palette['grayTextColor']}"
+    if outcome.color is None:
+        return f"color: {palette['textColor']}"
+    return f"color: {palette[outcome.color + 'TextColor']}; background-color: {palette[outcome.color + 'BackgroundColor']}"
+
+
+def _route_details(study, question):
+    return {
+        ModelRoute.from_coordinate(coord) for coord in question.coordinates
+        if coord.route and study.takes[coord][0].cell.get("listed_route_precision") is None
+    }
+
+
+def _ledger_slot(study, question, route, condition, reps, show_not_sent):
+    glyphs = []
+    outcomes = []
+    extra_takes = 0
+    provider_default = False
+    for rep in reps:
+        key = question.coordinate(condition.query, route, condition.search, condition.reasoning, rep)
+        takes = study.takes.get(key, ())
+        if not takes or not is_visible(takes[0], show_not_sent):
+            glyphs.append("·")
+            continue
+        outcome = OUTCOMES.get(takes[0].cell["status"], OTHER_OUTCOME)
+        glyphs.append(outcome.glyph)
+        outcomes.append(outcome)
+        extra_takes += len(takes) - 1
+        provider_default |= takes[0].cell.get("reasoning_condition") == "provider_default"
+    summary = " ".join(glyphs)
+    if extra_takes:
+        summary += f" +{extra_takes:,}"
+    if provider_default:
+        summary += " †"
+    return summary, max(outcomes, key=lambda outcome: outcome.severity, default=None)
+
+
+def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not_sent: bool) -> None:
     st.title("Coverage")
-    st.text(f"{len(study.campaigns):,} campaign exports")
+    questions = study_questions(study)
+    question = select_question(questions, "coverage-question")
+    index = questions.index(question)
+    languages = tuple(query.language for query in question.prompts)
+    language = st.sidebar.selectbox("Language", (None, *languages),
+                                    format_func=lambda value: language_name(value) if value else "All languages",
+                                    key=f"coverage-language-{index}")
+    routes = question.routes()
+    route_ids = {route.id(): route for route in routes}
+    selected = st.sidebar.multiselect("Model routes", tuple(route_ids), placeholder="All routes",
+                                      format_func=lambda value: route_ids[value].label(),
+                                      key=f"coverage-models-{index}")
+    selected_set = {route_ids[value] for value in selected} if selected else set(routes)
+    visible_coords = {
+        coord for coord in question.coordinates
+        if (language is None or coord.language == language) and ModelRoute.from_coordinate(coord) in selected_set
+    }
+    hidden = sum(
+        coord not in visible_coords or not is_visible(takes[0], show_not_sent)
+        for coord, takes in study.takes.items()
+    )
+    counts_line(study, hidden)
+    question_panel(question)
+    reps = question.repetitions()
+    rep = st.selectbox("Repetition to open", reps, key=f"coverage-rep-{index}",
+                       help="Each ledger cell lists repetitions in order. Selecting a cell opens this repetition in Read.")
+    rep_order = ", ".join(f"{value:,}" for value in reps)
+    st.caption(f"Repetitions left to right · {rep_order}. S = search, R = reasoning. +n = additional takes.")
+    st.caption(" · ".join(f"{outcome.glyph} {outcome.label}" for outcome in (*OUTCOMES.values(), OTHER_OUTCOME))
+               + " · † Provider default · · No visible row")
+
+    queries = [query for query in question.prompts if language is None or query.language == language]
+    arms = ("off", "on") + tuple(sorted({key.reasoning_arm for key in question.coordinates} - {"off", "on"}))
+    conditions = [Condition(*values) for values in product(queries, (False, True), arms)]
+    columns = {condition.heading(): condition for condition in conditions}
+    model_column = "Provider / model"
+    route_column = "Route / precision"
+    unknown_precision = _route_details(study, question)
+    palette = _themes().get(st.context.theme.type or "light", _themes()["light"])
+    visible_routes = [route for route in routes if route in selected_set]
+    rows, styles = [], []
+    for route in visible_routes:
+        route_text = route.route or "—"
+        if route in unknown_precision:
+            route_text += " · precision unknown"
+        row = {model_column: f"{route.provider} · {route.model}", route_column: route_text}
+        style = {route_column: f"color: {palette['grayTextColor']}"}
+        for heading, condition in columns.items():
+            row[heading], outcome = _ledger_slot(study, question, route, condition, reps, show_not_sent)
+            style[heading] = _style_for(outcome, palette)
+        rows.append(row)
+        styles.append(style)
+
+    frame = pd.DataFrame(rows)
+    css = pd.DataFrame(styles, columns=frame.columns).fillna("")
+    styled = frame.style.apply(lambda _: css, axis=None)
+    config = {
+        model_column: st.column_config.TextColumn(width=215, pinned=True),
+        route_column: st.column_config.TextColumn(width=167),
+        **{heading: st.column_config.TextColumn(width=80, help=condition.description())
+           for heading, condition in columns.items()},
+    }
+    generation = st.session_state.get("coverage-navigation", 0)
+    ledger_key = hash((index, tuple(visible_routes), tuple(columns), rep, show_not_sent, generation))
+    event = st.dataframe(styled, column_config=config, hide_index=True, on_select="rerun",
+                         selection_mode="single-cell", key=f"coverage-ledger-{ledger_key}",
+                         alt="Coverage by model route and condition. Each cell lists outcomes by repetition.")
+    if event.selection.cells:
+        row, heading = event.selection.cells[0]
+        if heading not in columns or not 0 <= row < len(visible_routes):
+            return
+        condition = columns[heading]
+        target = question.coordinate(condition.query, visible_routes[row], condition.search, condition.reasoning, rep)
+        takes = study.takes.get(target, ())
+        if takes and is_visible(takes[0], show_not_sent):
+            st.session_state["coverage-navigation"] = generation + 1
+            link = cell_link(target)
+            if len(questions) > 1:
+                link["question"] = question.label()
+            open_cell(link)
+        else:
+            st.info(f"No visible export row for repetition {rep:,} at this selection.")

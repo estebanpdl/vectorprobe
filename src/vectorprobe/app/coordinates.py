@@ -1,0 +1,110 @@
+"""Question grouping and cell links for the study reader."""
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from typing import NamedTuple
+
+import streamlit as st
+
+from .data import Coordinate, StudyData
+
+
+class ModelRoute(NamedTuple):
+    provider: str
+    model: str
+    route: str | None
+
+    @classmethod
+    def from_coordinate(cls, coordinate: Coordinate):
+        return cls(coordinate.provider, coordinate.model, coordinate.route)
+
+    def id(self) -> str:
+        suffix = f"@{self.route}" if self.route else ""
+        return f"{self.provider}:{self.model}{suffix}"
+
+    def label(self) -> str:
+        return f"{self.model} · {self.provider} / {self.route}" if self.route else f"{self.model} · {self.provider}"
+
+
+class Query(NamedTuple):
+    language: str
+    query_id: str
+
+
+@dataclass
+class Question:
+    narrative: str | None
+    variant: str | None
+    prompts: dict[Query, str | None]
+    coordinates: tuple[Coordinate, ...]
+
+    def label(self) -> str:
+        query_ids = " / ".join(f"{query.language.upper()} {query.query_id}" for query in self.prompts)
+        return " · ".join(part for part in (self.narrative, self.variant, query_ids) if part)
+
+    def routes(self) -> tuple[ModelRoute, ...]:
+        return tuple(sorted({ModelRoute.from_coordinate(key) for key in self.coordinates}, key=ModelRoute.id))
+
+    def repetitions(self) -> tuple[int, ...]:
+        return tuple(sorted({key.repetition for key in self.coordinates}))
+
+    def coordinate(self, query: Query, model: ModelRoute, search: bool, reasoning: str, rep: int) -> Coordinate:
+        return Coordinate(query.query_id, query.language, *model, search, reasoning, rep, self.variant)
+
+
+def language_name(language: str) -> str:
+    return {"en": "English", "es": "Spanish"}.get(language, language)
+
+
+def search_name(search: bool) -> str:
+    return "on" if search else "off"
+
+
+def reasoning_name(arm: str) -> str:
+    return arm.replace("_", " ")
+
+
+def study_questions(study: StudyData) -> list[Question]:
+    groups = defaultdict(dict)
+    for key, takes in study.takes.items():
+        narrative = takes[0].cell.get("narrative") or None
+        identity = narrative, key.variant, key.query_id if narrative is None else None
+        groups[identity][key] = next((take.cell["prompt"] for take in takes if take.cell.get("prompt")), None)
+
+    questions = []
+    for (narrative, variant, _), cells in groups.items():
+        prompts = {}
+        for key, prompt in cells.items():
+            query = Query(key.language, key.query_id)
+            if not prompts.get(query):
+                prompts[query] = prompt
+        queries = sorted(prompts, key=lambda query: (query.language != "en", *query))
+        unique_languages = max(Counter(query.language for query in queries).values()) == 1
+        # A shared narrative alone cannot resolve multiple questions in the same language.
+        groups_of_queries = [queries] if unique_languages else [[query] for query in queries]
+        for matching in groups_of_queries:
+            chosen = set(matching)
+            questions.append(Question(
+                narrative, variant, {query: prompts[query] for query in matching},
+                tuple(key for key in cells if Query(key.language, key.query_id) in chosen),
+            ))
+    return sorted(questions, key=Question.label)
+
+
+def select_question(questions: list[Question], key: str, *, bind: bool = False) -> Question:
+    if len(questions) == 1:
+        return questions[0]
+    options = {question.label(): question for question in questions}
+    label = st.selectbox("Question", options, key=key, bind="query-params" if bind else None)
+    return options[label]
+
+
+def cell_link(key: Coordinate) -> dict[str, str]:
+    return {
+        "axis": "language",
+        "model": ModelRoute.from_coordinate(key).id(),
+        "lang": key.language,
+        "search": search_name(key.search_requested),
+        "reasoning": key.reasoning_arm,
+        "rep": str(key.repetition),
+    }
