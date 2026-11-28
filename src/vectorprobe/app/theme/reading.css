@@ -38,6 +38,16 @@
   opacity: 1;
 }
 
+:is([class*="st-key-sources-routes-"], [class*="st-key-sources-language-"]) [data-tag] {
+  color: inherit;
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+:is([class*="st-key-sources-routes-"], [class*="st-key-sources-language-"]) [data-tag] > :is(span, button) {
+  color: inherit;
+}
+
 .st-key-sources-open-read button:disabled {
   color: inherit;
   border-style: dashed;
