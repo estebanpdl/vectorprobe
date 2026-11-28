@@ -44,7 +44,7 @@ def _axis_filter(
 
 
 def _conditions(question: Question, index: int) -> tuple[Condition, ...]:
-    language_col, search_col, reasoning_col = st.columns([2, 1, 2])
+    language_col, search_col, reasoning_col = st.columns([5, 3, 5])
     with language_col:
         languages = _axis_filter("Language", question.languages(), language_name, f"sources-language-{index}")
     with search_col:
@@ -185,9 +185,13 @@ def _show_rows(
             alt="Individual source rows for the selected domain, in study and rank order.",
         )
         selected = event.selection.rows[0] if event.selection.rows else -1
-        valid = 0 <= selected < len(rows)
-        if st.button("Open in Read", type="secondary", disabled=not valid, key="sources-open-read"):
-            coordinate = rows[selected].coordinate
+        selected_row = rows[selected] if 0 <= selected < len(rows) else None
+        if selected_row is not None:
+            with st.container(key="sources-row-details"):
+                st.text(f"Title · {selected_row.title}\nURL · {selected_row.url}")
+        opened = st.button("Open in Read", type="secondary", disabled=selected_row is None, key="sources-open-read")
+        if opened and selected_row is not None:
+            coordinate = selected_row.coordinate
             # Sources show the default take, even if this reader inspected an older one before.
             st.session_state.pop(take_picker_key(coordinate), None)
             link = cell_link(coordinate, question)

@@ -199,6 +199,16 @@ class ReaderSourcesTests(TestCase):
         self.assertEqual(app.pills(key="rep").value, [3])
         self.assertIn("The selected source's answer.", [item.value for item in app.markdown])
 
+    def test_selected_source_details_show_the_full_title_and_url_as_text(self):
+        self._fixture()
+        app = self._sources(second_question=True)
+        self._run(app, {0: 0})
+        self.assertFalse(app.main.text)
+
+        self._run(app, {0: 0, 2: 4})
+        self.assertEqual([item.value for item in app.main.text],
+                         [f"Title · {UNTRUSTED_TITLE}\nURL · https://example.org/2"])
+
     def test_filters_invalidate_positional_domain_and_source_selections(self):
         self._fixture()
         app = self._sources(second_question=True)

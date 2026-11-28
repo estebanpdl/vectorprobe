@@ -16,7 +16,8 @@
   white-space: pre-wrap;
 }
 
-[class*="st-key-source-footnotes-"] pre {
+[class*="st-key-source-footnotes-"] pre,
+.st-key-sources-row-details span {
   font-family: "Commissioner", system-ui, sans-serif;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
