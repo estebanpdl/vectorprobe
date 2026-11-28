@@ -16,6 +16,12 @@
   white-space: pre-wrap;
 }
 
+[class*="st-key-source-footnotes-"] pre {
+  font-family: "Commissioner", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 [class*="st-key-study-counts"] p,
 [class*="st-key-route-caption-"] p {
   font-family: "JetBrains Mono", ui-monospace, monospace;
@@ -24,6 +30,10 @@
 
 :is(.st-key-axis, .st-key-search, .st-key-reasoning) button {
   text-transform: capitalize;
+}
+
+.st-key-model-route-selectors input {
+  font-size: 13px;
 }
 
 .st-key-lang button {

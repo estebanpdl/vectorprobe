@@ -36,18 +36,25 @@ def _controls(question, anchor):
     default_axis = "language" if "language" in axes else "search"
     default_model = ModelRoute.from_coordinate(anchor).id()
     model_ids = tuple(routes)
-    with st.container(border=True, key="read-controls"):
+    with st.container(key="read-controls"):
         axis_col, rep_col = st.columns([2, 1])
         with axis_col:
             axis = st.segmented_control("Compare", axes, default=default_axis, required=True, key="axis", **BIND)
         with rep_col:
             reps = st.pills("Repetitions", question.repetitions(), default=[anchor.repetition], selection_mode="multi",
                             key="rep", **BIND)
-        model_col, language_col, search_col, reasoning_col = st.columns([2, 1, 1, 1])
+        if axis == "model":
+            with st.container(key="model-route-selectors"):
+                model_col, vs_col = st.columns(2)
+            language_col, search_col, reasoning_col = st.columns(3)
+        else:
+            model_col, language_col, search_col, reasoning_col = st.columns([2, 1, 1, 1])
+            vs_col = None
         with model_col:
             model = st.selectbox("Model route", model_ids, index=model_ids.index(default_model), key="model", **BIND)
-            vs = model
-            if axis == "model":
+        vs = model
+        if vs_col is not None:
+            with vs_col:
                 alternatives = tuple(other for other in model_ids if other != model)
                 vs = st.selectbox("Compare with", alternatives, key="vs", **BIND)
         with language_col:

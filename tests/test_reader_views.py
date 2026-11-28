@@ -68,7 +68,9 @@ class ReaderViewTests(TestCase):
         return app
 
     def _count_line(self, app):
-        return next(item.value for item in app.markdown if " cells · " in item.value and " other takes" in item.value)
+        line = next(item.value for item in app.markdown if "\u00a0cells · " in item.value)
+        self.assertTrue(all(" " not in part for part in line.split(" · ")))
+        return line.replace("\u00a0", " ")
 
     def test_startup_distinguishes_unknown_counts_zero_cells_and_schema_error(self):
         missing = self._read([])
@@ -106,12 +108,17 @@ class ReaderViewTests(TestCase):
         from vectorprobe.app.data import coordinate
         first = self._question_cell("en", "old", answer="Older answer.", source_count=1)
         latest = self._question_cell("en", "new", hour=1, answer="[Latest answer](https://example.org/).",
-                                     reasoning_text="Readable reasoning.", cost_kind="reported", cost_usd="0.0007",
-                                     source_count=1)
+                                     reasoning_text="Readable reasoning.", cost_kind="reported", cost_usd="0.003413274",
+                                     source_count=2)
         failed = self._question_cell("en", "failed", hour=2, answer=None, status="received_error")
         spanish = self._question_cell("es", "spanish", answer="Spanish answer.")
         write_pair(self.study, "study-early", [first, spanish], [source(first, 17)])
-        write_pair(self.study, "study-latest", [latest], [source(latest, 1) | {"domain": "example.org"}])
+        _, latest_sources = write_pair(self.study, "study-latest", [latest])
+        title = "Evidence at https://example.org/1"
+        pq.write_table(pa.Table.from_pylist([
+            source(latest, 1) | {"domain": "example.org", "title": title},
+            source(latest, 2) | {"kind": "search_result", "domain": "example.org", "title": "Returned source"},
+        ]), latest_sources)
         write_pair(self.study, "study-failed", [failed])
 
         app = self._read([str(self.study)])
@@ -121,16 +128,22 @@ class ReaderViewTests(TestCase):
         self.assertIn("Latest answer ⟨example.org⟩.", markdown)
         self.assertIn("Spanish answer.", markdown)
         self.assertIn("Readable reasoning.", markdown)
-        self.assertIn("Cost · 0.0007 USD · reported", [element.value for element in app.text])
+        self.assertIn("### English", [item.value for item in app.markdown])
+        visible_text = [element.value for element in app.text]
+        self.assertIn("Cost · 0.003413 USD · reported", visible_text)
+        self.assertIn(f"● 1 · example.org · {title}", visible_text)
+        self.assertFalse(any("Returned source" in value for value in visible_text))
         self.assertIn("2 cells · 2 answered · 0 incomplete · 0 errors", self._count_line(app))
         self.assertTrue(self._count_line(app).endswith("2 other takes"))
-        self.assertEqual(app.dataframe[0].value["URL"].tolist(), ["https://example.org/1"])
+        self.assertEqual(app.dataframe[0].value["URL"].tolist(), ["https://example.org/1", "https://example.org/2"])
 
         app.session_state[f"read-take-{hash(coordinate(first))}"] = 1
         with sitecustomize.loopback_tcp(), patch.object(sys, "argv", [str(APP / "reader.py"), str(self.study)]):
             app.run()
         self.assertFalse(app.exception)
         self.assertIn("Older answer.", [item.value for item in app.markdown])
+        self.assertIn("● 17 · — · —", [element.value for element in app.text])
+        self.assertNotIn(f"● 1 · example.org · {title}", [element.value for element in app.text])
         self.assertEqual(app.dataframe[0].value["URL"].tolist(), ["https://example.org/17"])
         self.assertNotIn("Readable reasoning.", [item.value for item in app.markdown])
 
@@ -170,7 +183,7 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         self.assertFalse(app.exception)
         frame = app.dataframe[0].value
         self.assertEqual(len(frame), 2)
-        self.assertIn("precision unknown", frame.iloc[0]["Route / precision"])
+        self.assertIn("precision unknown", frame.iloc[0]["Model / route"])
         self.assertIn("–", frame.iloc[0]["EN S+ R+"])
         self.assertIn("● +1 †", frame.iloc[1]["EN S+ R+"])
         self.assertIn("◐", frame.iloc[1]["ES S+ R+"])
@@ -201,9 +214,9 @@ show(load_study(Path({path!r})), lambda link: None, True)
         self.assertFalse(coverage.exception)
         self.assertEqual(self._count_line(coverage), expected)
         ledger = coverage.dataframe[0].value
-        self.assertEqual(ledger.shape, (27, 10))
-        self.assertEqual(ledger["Route / precision"].str.contains("precision unknown").sum(), 10)
+        self.assertEqual(ledger.shape, (27, 9))
+        self.assertEqual(ledger["Model / route"].str.contains("precision unknown").sum(), 10)
         glyphs = "●◐✕?–"
-        for column in ledger.columns[2:]:
+        for column in ledger.columns[1:]:
             for value in ledger[column]:
                 self.assertEqual(sum(char in glyphs for char in value), 3)

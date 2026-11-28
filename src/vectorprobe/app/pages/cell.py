@@ -1,12 +1,13 @@
 """Render one selected take and the evidence attached to it."""
 
 from collections import Counter
+from decimal import Decimal
 import json
 from pathlib import PurePosixPath
 
 import streamlit as st
 
-from ..coordinates import ModelRoute, language_name, reasoning_name, search_name
+from ..coordinates import ModelRoute
 from ..data import Coordinate, StudyData, Take
 from ..presentation import NOT_SENT, OTHER_OUTCOME, OUTCOMES, is_visible
 from ..text import inline_text, neutralize_markdown
@@ -49,10 +50,20 @@ def _reasoning(cell, key):
         st.markdown(neutralize_markdown(text))
 
 
-def _sources(sources, show_media):
+def _sources(sources, show_media, key):
     if not sources:
         st.caption("No source URLs were exported for this take.")
         return
+    cited = sorted((source for source in sources if source["kind"] == "cited"), key=lambda source: source["rank"])
+    if cited:
+        footnotes = (
+            f"● {source['rank']:,} · {source.get('domain') or '—'} · {source.get('title') or '—'}"
+            for source in cited
+        )
+        with st.container(key=f"source-footnotes-{key}"):
+            st.caption("Cited sources")
+            st.text("\n".join(footnotes))
+
     visible = [source for source in sources if show_media or source["kind"] != "media"]
     hidden = len(sources) - len(visible)
     label = f"Sources · {len(visible):,} shown" + (f" · {hidden:,} media hidden" if hidden else "")
@@ -76,7 +87,10 @@ def _details(cell):
     with st.expander("Cell details"):
         cost = cell.get("cost_usd")
         kind = cell.get("cost_kind") or "unknown"
-        st.text(f"Cost · {cost} USD · {kind}" if kind != "unknown" and cost is not None else "Cost unknown")
+        if kind != "unknown" and cost is not None:
+            st.text(f"Cost · {Decimal(str(cost)):.4g} USD · {kind}")
+        else:
+            st.text("Cost unknown")
         for label, field in (("Job", "job_id"), ("Attempt", "attempt_id"), ("Finished", "ended_at"),
                              ("Output tokens", "output_tokens")):
             value = cell.get(field)
@@ -103,11 +117,15 @@ def _gap(cell, label):
             st.text(message)
 
 
+def _campaign_name(study_id, campaign):
+    stem = PurePosixPath(campaign).name
+    return stem.removeprefix(f"{study_id}-") if study_id else stem
+
+
 def _select_take(study_id, coordinate, takes):
     if len(takes) == 1:
         return takes[0]
-    prefix = f"{study_id}-" if study_id else ""
-    names = [PurePosixPath(take.campaign).name.removeprefix(prefix) for take in takes]
+    names = [_campaign_name(study_id, take.campaign) for take in takes]
     name_counts = Counter(names)
     names = [take.campaign if name_counts[name] > 1 else name for take, name in zip(takes, names)]
     name_counts = Counter(names)
@@ -126,29 +144,29 @@ def _select_take(study_id, coordinate, takes):
 def show_cell(
     study: StudyData, coordinate: Coordinate, heading: str, key: str, show_not_sent: bool, show_media: bool,
 ) -> tuple[Take | None, tuple[dict, ...]]:
-    st.subheader(inline_text(heading))
+    st.markdown(f"### {inline_text(heading)}")
     route = ModelRoute.from_coordinate(coordinate)
     takes = study.takes.get(coordinate, ())
-    precision_unknown = route.route and takes and takes[0].cell.get("listed_route_precision") is None
-    with st.container(key=f"route-caption-{key}"):
-        if heading != route.model:
-            st.markdown(f"**{inline_text(route.model)}**")
-        route_parts = (route.provider, route.route, "precision unknown" if precision_unknown else None)
-        st.caption(" · ".join(inline_text(part) for part in route_parts if part))
-    st.caption(" · ".join(map(inline_text, (
-        language_name(coordinate.language), f"Search {search_name(coordinate.search_requested)}",
-        f"Reasoning {reasoning_name(coordinate.reasoning_arm)}",
-    ))))
-    if not takes or not is_visible(takes[0], show_not_sent):
+    header = st.container(key=f"route-caption-{key}")
+    selected = _select_take(study.study_id, coordinate, takes) if takes and is_visible(takes[0], show_not_sent) else None
+
+    provider_route = f"{route.provider} / {route.route}" if route.route else route.provider
+    parts = [route.model, provider_route]
+    if route.route and takes and takes[0].cell.get("listed_route_precision") is None:
+        parts.append("precision unknown")
+    if selected:
+        if len(takes) == 1:
+            parts.append(f"campaign {_campaign_name(study.study_id, selected.campaign)}")
+        if note := provider_default_note(selected.cell):
+            parts.append(note)
+    header.caption(" · ".join(map(inline_text, parts)))
+
+    if selected is None:
         with st.container(border=True, key=f"gap-{key}"):
             st.markdown("**No export row**" if not takes else "**Hidden by the not-sent filter**")
         return None, ()
 
-    selected = _select_take(study.study_id, coordinate, takes)
-    st.caption(f"Campaign · {inline_text(selected.campaign)}")
     cell = selected.cell
-    if note := provider_default_note(cell):
-        st.caption(inline_text(note))
 
     status = cell["status"]
     outcome = OUTCOMES.get(status, OTHER_OUTCOME)
@@ -164,7 +182,7 @@ def show_cell(
 
     _reasoning(cell, key)
     sources = study.sources.get((selected.campaign, cell["job_id"]), ())
-    _sources(sources, show_media)
+    _sources(sources, show_media, key)
     _details(cell)
     return selected, sources
 
@@ -195,4 +213,4 @@ def show_comparison(rep, left, right):
             for column, (title, domains) in zip(st.columns(3), groups):
                 column.caption(title)
                 column.markdown(inline_text(", ".join(sorted(domains))) if domains else "—")
-        st.caption(SOURCE_CAVEAT)
+            st.caption(SOURCE_CAVEAT)

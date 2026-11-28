@@ -49,7 +49,7 @@ def counts_line(study: StudyData | None, hidden: int = 0, *, key: str = "study-c
             parts.append(f"{other:,} other outcomes")
     parts.append(f"{extra} other takes")
     with st.container(key=key):
-        st.markdown(" · ".join(parts))
+        st.markdown(" · ".join(part.replace(" ", "\u00a0") for part in parts))
     if hidden:
         noun = "cell" if hidden == 1 else "cells"
         st.caption(f"{hidden:,} {noun} hidden by this filter.")

@@ -17,6 +17,11 @@ from ..data import StudyData
 from ..presentation import OTHER_OUTCOME, OUTCOMES, counts_line, is_visible, question_panel
 
 
+LEDGER_ROW_HEIGHT = 35
+LEDGER_MODEL_WIDTH = 390
+LEDGER_CONDITION_WIDTH = 72
+
+
 class Condition(NamedTuple):
     query: Query
     search: bool
@@ -68,7 +73,7 @@ def _ledger_slot(study, question, route, condition, reps, show_not_sent):
         outcomes.append(outcome)
         extra_takes += len(takes) - 1
         provider_default |= takes[0].cell.get("reasoning_condition") == "provider_default"
-    summary = " ".join(glyphs)
+    summary = "".join(glyphs)
     if extra_takes:
         summary += f" +{extra_takes:,}"
     if provider_default:
@@ -102,29 +107,30 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
     counts_line(study, hidden)
     question_panel(question)
     reps = question.repetitions()
-    rep = st.selectbox("Repetition to open", reps, key=f"coverage-rep-{index}",
-                       help="Each ledger cell lists repetitions in order. Selecting a cell opens this repetition in Read.")
+    rep = st.segmented_control(
+        "Repetition to open", reps, default=reps[0], required=True, key=f"coverage-rep-{index}",
+        help="Each ledger cell lists repetitions in order. Selecting a cell opens this repetition in Read.",
+    )
     rep_order = ", ".join(f"{value:,}" for value in reps)
     st.caption(f"Repetitions left to right · {rep_order}. S = search, R = reasoning. +n = additional takes.")
     st.caption(" · ".join(f"{outcome.glyph} {outcome.label}" for outcome in (*OUTCOMES.values(), OTHER_OUTCOME))
-               + " · † Provider default · · No visible row")
+               + ' · † Provider default · “·” no visible row')
 
     queries = [query for query in question.prompts if language is None or query.language == language]
     arms = ("off", "on") + tuple(sorted({key.reasoning_arm for key in question.coordinates} - {"off", "on"}))
     conditions = [Condition(*values) for values in product(queries, (False, True), arms)]
     columns = {condition.heading(): condition for condition in conditions}
-    model_column = "Provider / model"
-    route_column = "Route / precision"
+    model_column = "Model / route"
     unknown_precision = _route_details(study, question)
     palette = _themes().get(st.context.theme.type or "light", _themes()["light"])
     visible_routes = [route for route in routes if route in selected_set]
     rows, styles = [], []
     for route in visible_routes:
-        route_text = route.route or "—"
+        model_route = route.label()
         if route in unknown_precision:
-            route_text += " · precision unknown"
-        row = {model_column: f"{route.provider} · {route.model}", route_column: route_text}
-        style = {route_column: f"color: {palette['grayTextColor']}"}
+            model_route += " · precision unknown"
+        row = {model_column: model_route}
+        style = {}
         for heading, condition in columns.items():
             row[heading], outcome = _ledger_slot(study, question, route, condition, reps, show_not_sent)
             style[heading] = _style_for(outcome, palette)
@@ -135,16 +141,20 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
     css = pd.DataFrame(styles, columns=frame.columns).fillna("")
     styled = frame.style.apply(lambda _: css, axis=None)
     config = {
-        model_column: st.column_config.TextColumn(width=215, pinned=True),
-        route_column: st.column_config.TextColumn(width=167),
-        **{heading: st.column_config.TextColumn(width=80, help=condition.description())
+        model_column: st.column_config.TextColumn(width=LEDGER_MODEL_WIDTH, pinned=True),
+        **{heading: st.column_config.TextColumn(width=LEDGER_CONDITION_WIDTH, help=condition.description())
            for heading, condition in columns.items()},
     }
     generation = st.session_state.get("coverage-navigation", 0)
     ledger_key = hash((index, tuple(visible_routes), tuple(columns), rep, show_not_sent, generation))
-    event = st.dataframe(styled, column_config=config, hide_index=True, on_select="rerun",
-                         selection_mode="single-cell", key=f"coverage-ledger-{ledger_key}",
-                         alt="Coverage by model route and condition. Each cell lists outcomes by repetition.")
+    # Include the header and room for the horizontal scrollbar on narrower desktops.
+    height = LEDGER_ROW_HEIGHT * (len(rows) + 1) + 18
+    event = st.dataframe(
+        styled, column_config=config, hide_index=True, on_select="rerun",
+        selection_mode="single-cell", key=f"coverage-ledger-{ledger_key}",
+        height=height, row_height=LEDGER_ROW_HEIGHT,
+        alt="Coverage by model route and condition. Each cell lists outcomes by repetition.",
+    )
     if event.selection.cells:
         row, heading = event.selection.cells[0]
         if heading not in columns or not 0 <= row < len(visible_routes):
