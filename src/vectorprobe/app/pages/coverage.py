@@ -21,7 +21,7 @@ from ..presentation import OTHER_OUTCOME, OUTCOMES, counts_line, is_visible, que
 LEDGER_ROW_HEIGHT = 35
 LEDGER_MODEL_WIDTH = 340
 LEDGER_PRECISION_WIDTH = 76
-LEDGER_CONDITION_WIDTH = 70
+LEDGER_CONDITION_WIDTH = 68
 
 
 class Condition(NamedTuple):
@@ -100,11 +100,11 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
     questions = study_questions(study)
     question = select_question(questions, "coverage-question")
     index = questions.index(question)
-    languages = tuple(query.language for query in question.prompts)
+    languages = question.languages()
     language = st.sidebar.selectbox("Language", (None, *languages),
                                     format_func=lambda value: language_name(value) if value else "All languages",
                                     key=f"coverage-language-{index}")
-    routes = question.routes()
+    routes = sorted(question.routes(), key=ModelRoute.id)
     route_ids = {route.id(): route for route in routes}
     selected = st.sidebar.multiselect("Model routes", tuple(route_ids), placeholder="All routes",
                                       format_func=lambda value: route_ids[value].label(),
@@ -132,8 +132,7 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
                + ' · † Provider default · “·” no visible row')
 
     queries = [query for query in question.prompts if language is None or query.language == language]
-    arms = ("off", "on") + tuple(sorted({key.reasoning_arm for key in question.coordinates} - {"off", "on"}))
-    conditions = [Condition(*values) for values in product(queries, (False, True), arms)]
+    conditions = [Condition(*values) for values in product(queries, question.search_values(), question.reasoning_arms())]
     columns = {condition.heading(): condition for condition in conditions}
     model_column = "Model / route"
     precision_column = "Precision"
@@ -156,8 +155,8 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
     css = pd.DataFrame(styles, columns=frame.columns).fillna("")
     styled = frame.style.apply(lambda _: css, axis=None)
     config = {
-        model_column: st.column_config.TextColumn(width=LEDGER_MODEL_WIDTH, pinned=True),
-        precision_column: st.column_config.TextColumn(width=LEDGER_PRECISION_WIDTH, pinned=True),
+        model_column: st.column_config.TextColumn(width=LEDGER_MODEL_WIDTH),
+        precision_column: st.column_config.TextColumn(width=LEDGER_PRECISION_WIDTH),
         **{heading: st.column_config.TextColumn(width=LEDGER_CONDITION_WIDTH, help=condition.description())
            for heading, condition in columns.items()},
     }
@@ -180,7 +179,7 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
         takes = study.takes.get(target, ())
         if takes and is_visible(takes[0], show_not_sent):
             st.session_state["coverage-navigation"] = generation + 1
-            link = cell_link(target)
+            link = cell_link(target, question)
             if len(questions) > 1:
                 link["question"] = question.label()
             open_cell(link)

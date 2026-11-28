@@ -54,18 +54,26 @@ class ReaderViewTests(TestCase):
         self.study = Path(folder.name)
 
     def _question_cell(self, language, job, **changes):
-        return cell(job=job, language=language, query_id=f"question-{language}", narrative="study-topic",
-                    prompt=f"Fixture question in {language}.", **changes)
+        fields = dict(language=language, query_id=f"question-{language}", narrative="study-topic",
+                      prompt=f"Fixture question in {language}.")
+        return cell(job=job, **(fields | changes))
 
     def _read(self, args, query_params=None):
         from streamlit.testing.v1 import AppTest
         app = AppTest.from_file(str(APP / "reader.py"))
         if query_params:
             app.query_params.update(query_params)
+        return self._run_reader(app, args)
+
+    def _run_reader(self, app, args=None):
+        args = [str(self.study)] if args is None else args
         with sitecustomize.loopback_tcp(), patch.object(sys, "argv", [str(APP / "reader.py"), *args]):
             app.run()
         self.assertFalse(app.exception)
         return app
+
+    def _headings(self, app):
+        return [item.value.removeprefix("### ") for item in app.markdown if item.value.startswith("### ")]
 
     def _count_line(self, app):
         line = next(item.value for item in app.markdown if "\u00a0cells · " in item.value)
@@ -109,15 +117,18 @@ class ReaderViewTests(TestCase):
         first = self._question_cell("en", "old", answer="Older answer.", source_count=1)
         latest = self._question_cell("en", "new", hour=1, answer="[Latest answer](https://example.org/).",
                                      reasoning_text="Readable reasoning.", cost_kind="reported", cost_usd="0.003413274",
-                                     source_count=2)
+                                     source_count=4)
         failed = self._question_cell("en", "failed", hour=2, answer=None, status="received_error")
         spanish = self._question_cell("es", "spanish", answer="Spanish answer.")
         write_pair(self.study, "study-early", [first, spanish], [source(first, 17)])
         _, latest_sources = write_pair(self.study, "study-latest", [latest])
         title = "Evidence at https://example.org/1"
+        media_url = "https://imgs.search.example.org/3"
         pq.write_table(pa.Table.from_pylist([
             source(latest, 1) | {"domain": "example.org", "title": title},
             source(latest, 2) | {"kind": "search_result", "domain": "example.org", "title": "Returned source"},
+            source(latest, 3) | {"kind": "media", "domain": "imgs.search.example.org", "url": media_url},
+            source(latest, 4) | {"domain": "example.org", "title": "example.org"},
         ]), latest_sources)
         write_pair(self.study, "study-failed", [failed])
 
@@ -131,31 +142,41 @@ class ReaderViewTests(TestCase):
         self.assertIn("### English", [item.value for item in app.markdown])
         visible_text = [element.value for element in app.text]
         self.assertIn("Cost · 0.003413 USD · reported", visible_text)
-        self.assertIn(f"● 1 · example.org · {title}", visible_text)
+        footnotes = f"● 1 · example.org · {title}\n● 4 · example.org"
+        self.assertIn(footnotes, visible_text)
         self.assertFalse(any("Returned source" in value for value in visible_text))
         self.assertIn("2 cells · 2 answered · 0 incomplete · 0 errors", self._count_line(app))
         self.assertTrue(self._count_line(app).endswith("2 other takes"))
-        self.assertEqual(app.dataframe[0].value["URL"].tolist(), ["https://example.org/1", "https://example.org/2"])
+        self.assertEqual(len(app.sidebar.toggle), 1)
+        self.assertIn("Sources · 4 · ● 2 cited · ○ 1 returned · ▧ 1 media",
+                      [element.label for element in app.expander])
+        table = app.dataframe[0].value
+        self.assertEqual(table.columns.tolist(), ["Rank", "Evidence", "Domain", "URL", "Title"])
+        self.assertEqual(table["Rank"].tolist(), [1, 4, 2, 3])
+        self.assertEqual(table.iloc[3].to_dict(), {
+            "Rank": 3, "Evidence": "▧ Media", "Domain": "imgs.search.example.org", "URL": media_url, "Title": "",
+        })
 
         app.session_state[f"read-take-{hash(coordinate(first))}"] = 1
-        with sitecustomize.loopback_tcp(), patch.object(sys, "argv", [str(APP / "reader.py"), str(self.study)]):
-            app.run()
-        self.assertFalse(app.exception)
+        self._run_reader(app)
         self.assertIn("Older answer.", [item.value for item in app.markdown])
         self.assertIn("● 17 · — · —", [element.value for element in app.text])
-        self.assertNotIn(f"● 1 · example.org · {title}", [element.value for element in app.text])
+        self.assertNotIn(footnotes, [element.value for element in app.text])
+        self.assertIn("Sources · 1 · ● 1 cited", [element.label for element in app.expander])
         self.assertEqual(app.dataframe[0].value["URL"].tolist(), ["https://example.org/17"])
         self.assertNotIn("Readable reasoning.", [item.value for item in app.markdown])
 
     def test_link_focuses_exact_route_and_selected_repetition(self):
-        from vectorprobe.app.coordinates import cell_link
-        from vectorprobe.app.data import coordinate
-        main = self._question_cell("en", "main")
+        from vectorprobe.app.coordinates import cell_link, study_questions
+        from vectorprobe.app.data import coordinate, load_study
+        main = self._question_cell("en", "main", search_requested=False)
         gap = self._question_cell("en", "gap", requested_route="example/no-tag", repetition_index=3,
                                   listed_route_precision=None, status="unsupported", answer=None,
                                   reason="This route does not offer the assigned condition.")
         write_pair(self.study, "study-pair", [gap, main])
-        link = cell_link(coordinate(gap))
+        question = study_questions(load_study(self.study))[0]
+        link = cell_link(coordinate(gap), question)
+        self.assertEqual(link["axis"], "search")
         app = self._read([str(self.study)], link)
         self.assertEqual(app.selectbox(key="model").value, link["model"])
         self.assertTrue(any("precision unknown" in item.value for item in app.caption))
@@ -189,13 +210,149 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         self.assertIn("–", frame.iloc[0]["EN +/+"])
         self.assertIn("● +1 †", frame.iloc[1]["EN +/+"])
         self.assertIn("◐", frame.iloc[1]["ES +/+"])
-        self.assertIn("·", frame.iloc[1]["EN −/−"])
+        self.assertIn("·", frame.iloc[0]["ES +/+"])
+        self.assertEqual(list(frame.columns[2:]), ["EN +/+", "ES +/+"])
         self.assertIn("3 cells · 1 answered · 1 incomplete · 0 errors", self._count_line(app))
         with sitecustomize.loopback_tcp():
             app.sidebar.multiselect[0].set_value(["openrouter:sample/model@sample/fp8"]).run()
         self.assertFalse(app.exception)
         self.assertIn("3 cells · 1 answered · 1 incomplete · 0 errors", self._count_line(app))
         self.assertTrue(any("1 cell hidden by this filter" in item.value for item in app.caption))
+
+    def test_one_language_compares_search_in_study_order(self):
+        write_pair(self.study, "study-order", [
+            self._question_cell("es", "off", planned_order=2, search_requested=False),
+            self._question_cell("es", "on", planned_order=1, status="unsupported", answer=None),
+        ])
+        app = self._read([str(self.study)])
+        compare = app.segmented_control(key="axis")
+        self.assertEqual(compare.options, ["search"])
+        self.assertEqual(compare.value, "search")
+        self.assertEqual(self._headings(app), ["Search on", "Search off"])
+        self.assertTrue(any(item.value.startswith("Not comparable here: Language (Spanish only)")
+                            for item in app.caption))
+
+    def test_three_languages_use_bound_distinct_sides_in_study_order(self):
+        write_pair(self.study, "study-first", [
+            self._question_cell("fr", "fr", planned_order=2),
+            self._question_cell("es", "es", planned_order=1),
+        ])
+        write_pair(self.study, "study-second", [
+            self._question_cell("en", "en", planned_order=0),
+            self._question_cell("es", "es-retry", planned_order=3, hour=1),
+        ])
+        app = self._read([str(self.study)])
+        self.assertEqual(app.segmented_control(key="lang").value, "es")
+        self.assertEqual(app.selectbox(key="vs-lang").value, "fr")
+        self.assertEqual(self._headings(app), ["Spanish", "fr"])
+
+        linked = self._read([str(self.study)], {"lang": "fr", "vs-lang": "es"})
+        self.assertEqual(self._headings(linked), ["fr", "Spanish"])
+        linked.segmented_control(key="lang").set_value("es")
+        self._run_reader(linked)
+        self.assertNotIn("es", linked.selectbox(key="vs-lang").options)
+        self.assertEqual(self._headings(linked), ["Spanish", "fr"])
+
+    def test_three_reasoning_arms_keep_the_held_value_when_comparing(self):
+        arms = ("on", "deliberate", "off")
+        write_pair(self.study, "study-arms", [
+            self._question_cell(language, f"{language}-{arm}", reasoning_condition=arm)
+            for language in ("en", "es") for arm in arms
+        ])
+        app = self._read([str(self.study)], {"axis": "reasoning"})
+        self.assertEqual(self._headings(app), ["Reasoning on", "Reasoning deliberate"])
+        app.segmented_control(key="axis").set_value("language")
+        self._run_reader(app)
+        app.segmented_control(key="reasoning").set_value("off")
+        self._run_reader(app)
+        app.segmented_control(key="axis").set_value("reasoning")
+        self._run_reader(app)
+        self.assertEqual(app.segmented_control(key="reasoning").value, "off")
+        self.assertEqual(app.selectbox(key="vs-reasoning").value, "on")
+        self.assertEqual(self._headings(app), ["Reasoning off", "Reasoning on"])
+        linked = self._read([str(self.study)], {"axis": "reasoning", "reasoning": "off", "vs-reasoning": "deliberate"})
+        self.assertEqual(self._headings(linked), ["Reasoning off", "Reasoning deliberate"])
+        linked.segmented_control(key="axis").set_value("language")
+        self._run_reader(linked)
+        linked.segmented_control(key="axis").set_value("reasoning")
+        self._run_reader(linked)
+        self.assertEqual(self._headings(linked), ["Reasoning off", "Reasoning on"])
+        fixed = self._read([str(self.study)], {"axis": "language", "lang": "es"})
+        fixed.segmented_control(key="axis").set_value("reasoning")
+        self._run_reader(fixed)
+        self.assertEqual(fixed.segmented_control(key="lang").value, "en")
+
+    def test_single_valued_axes_show_one_answer(self):
+        write_pair(self.study, "study-single", [self._question_cell("en", "only", answer="The only answer.")])
+        app = self._read([str(self.study)])
+        self.assertFalse(app.segmented_control)
+        self.assertEqual(self._headings(app), ["English"])
+        self.assertIn("The only answer.", [item.value for item in app.markdown])
+        self.assertIn("Nothing to compare: this question has one value on every axis.",
+                      [item.value for item in app.caption])
+        self.assertFalse(any("No comparison" in item.value for item in app.caption))
+
+    def test_first_admission_sets_question_language_and_route_defaults(self):
+        write_pair(self.study, "study-questions", [
+            self._question_cell("en", "other", narrative="a later question", planned_order=4),
+            self._question_cell("en", "english", requested_model="z/model", planned_order=2),
+            self._question_cell("es", "alternate", requested_model="a/model", planned_order=3),
+            self._question_cell("es", "spanish", requested_model="z/model", planned_order=1,
+                                status="unsupported", answer=None),
+        ])
+        app = self._read([str(self.study)])
+        self.assertTrue(app.selectbox(key="question").value.startswith("study-topic"))
+        self.assertEqual(app.selectbox(key="model").value, "openrouter:z/model@sample/fp8")
+        self.assertEqual(self._headings(app), ["Spanish", "English"])
+        self.assertTrue(any(item.value == "**– Not sent · unsupported**" for item in app.markdown))
+
+    def test_deep_link_overrides_defaults_and_invalid_values_fall_back(self):
+        from vectorprobe.app.coordinates import study_questions
+        from vectorprobe.app.data import load_study
+
+        rows = [self._question_cell("en", "different", narrative="first question", planned_order=1),
+                self._question_cell("en", "default", requested_model="z/model", planned_order=2),
+                self._question_cell("fr", "third", requested_model="m/model", planned_order=3)]
+        for order, model in enumerate(("a/model", "z/model"), 4):
+            rows.append(self._question_cell("es", model, requested_model=model, planned_order=order,
+                                            search_requested=False, reasoning_condition="off", repetition_index=3,
+                                            answer=f"Linked answer from {model}."))
+        write_pair(self.study, "study-link", rows)
+        question = study_questions(load_study(self.study))[1].label()
+        link = {"question": question, "axis": "model", "model": "openrouter:a/model@sample/fp8",
+                "vs": "openrouter:z/model@sample/fp8", "lang": "es", "search": "off", "reasoning": "off", "rep": "3"}
+        app = self._read([str(self.study)], link)
+        self.assertEqual(self._headings(app), ["a/model", "z/model"])
+        self.assertEqual(app.pills(key="rep").value, [3])
+        self.assertEqual([item.value for item in app.markdown if item.value.startswith("Linked answer")],
+                         ["Linked answer from a/model.", "Linked answer from z/model."])
+
+        invalid = dict.fromkeys(("axis", "model", "lang", "vs-lang", "search", "reasoning", "rep"), "invalid")
+        fallback = self._read([str(self.study)], invalid | {"question": question})
+        self.assertEqual(fallback.segmented_control(key="axis").value, "language")
+        self.assertEqual(fallback.selectbox(key="model").value, "openrouter:z/model@sample/fp8")
+        self.assertEqual(fallback.segmented_control(key="search").value, "on")
+        self.assertEqual(fallback.segmented_control(key="reasoning").value, "on")
+        self.assertEqual(fallback.pills(key="rep").value, [1])
+        self.assertEqual(self._headings(fallback), ["English", "fr"])
+
+    def test_coverage_uses_only_observed_search_values(self):
+        from streamlit.testing.v1 import AppTest
+
+        write_pair(self.study, "study-conditions", [
+            self._question_cell(language, f"{language}-{arm}", search_requested=False, reasoning_condition=arm)
+            for language in ("es", "en") for arm in ("on", "off")
+        ])
+        app = AppTest.from_string(f"""
+from pathlib import Path
+from vectorprobe.app.data import load_study
+from vectorprobe.app.pages.coverage import show
+show(load_study(Path({str(self.study)!r})), lambda link: None, True)
+""")
+        with sitecustomize.loopback_tcp():
+            app.run()
+        self.assertFalse(app.exception)
+        self.assertEqual(list(app.dataframe[0].value.columns[2:]), ["ES −/+", "ES −/−", "EN −/+", "EN −/−"])
 
     @skipUnless(os.environ.get("VECTORPROBE_READER_REFERENCE_STUDY"), "requires the reference study export folder")
     def test_reference_study_counts_and_ledger(self):
@@ -205,6 +362,11 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
                     " · 162 not sent (unsupported) · 86 other takes")
         read = self._read([path])
         self.assertEqual(self._count_line(read), expected)
+        self.assertEqual(self._headings(read), ["English", "Spanish"])
+        self.assertEqual(read.selectbox(key="model").value, "anthropic:claude-haiku-5-5")
+        self.assertEqual(read.segmented_control(key="search").value, "off")
+        self.assertEqual(read.segmented_control(key="reasoning").value, "off")
+        self.assertEqual(read.pills(key="rep").value, [1])
         coverage = AppTest.from_string(f"""
 from pathlib import Path
 from vectorprobe.app.data import load_study

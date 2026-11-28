@@ -47,7 +47,7 @@ def show_reader() -> None:
             st.info("No paired Parquet exports found under this study’s exports folder.")
         return
 
-    read_page = st.Page(lambda: read.show(study, show_not_sent, show_media), title="Read", default=True)
+    read_page = st.Page(lambda: read.show(study, show_not_sent), title="Read", default=True)
 
     def open_cell(params: dict[str, str]) -> None:
         st.switch_page(read_page, query_params=params)
@@ -60,7 +60,6 @@ def show_reader() -> None:
     st.sidebar.text(study.study_id or study_path.name)
     st.sidebar.caption(f"Schema 4 · {len(study.campaigns):,} campaign exports")
     show_not_sent = st.sidebar.toggle("Show cells that were not sent", value=True)
-    show_media = st.sidebar.toggle("Show media URLs", value=False)
     page.run()
     st.sidebar.caption("Local, read-only view of paired Parquet exports.")
 

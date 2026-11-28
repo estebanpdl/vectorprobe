@@ -1,96 +1,147 @@
-"""Compare two answers with the other study conditions held fixed."""
+"""Compare study answers with the other conditions held fixed."""
 
 import streamlit as st
 
-from ..coordinates import ModelRoute, language_name, reasoning_name, search_name, select_question, study_questions
-from ..data import StudyData
+from ..coordinates import (
+    Question, comparable_axes, language_name, reasoning_name, search_name, select_question, study_questions,
+)
+from ..data import Coordinate, StudyData
 from ..presentation import counts_line, is_visible, question_panel
+from ..text import inline_text
 from .cell import show_cell, show_comparison
 
 
-AXES = ("language", "search", "reasoning", "model")
-REASONING_ARMS = ("off", "on")
+AXIS_LABELS = {"language": "Language", "search": "Search", "reasoning": "Reasoning", "model": "Model"}
+AXIS_KEYS = {
+    "language": ("lang", "vs-lang"),
+    "search": ("search", "vs-search"),
+    "reasoning": ("reasoning", "vs-reasoning"),
+    "model": ("model", "vs"),
+}
 BIND = {"bind": "query-params"}
+SEGMENTED_MAX_OPTIONS = 4
+SEGMENTED_MAX_LABEL_LENGTH = 12
 
 
-def _default_cell(study, question):
-    def score(key):
-        answered = study.takes[key][0].cell["status"] == "answered"
-        peers = (question.coordinate(query, ModelRoute.from_coordinate(key), key.search_requested,
-                                     key.reasoning_arm, key.repetition)
-                 for query in question.prompts if query.language != key.language)
-        paired = any(study.takes.get(peer) and study.takes[peer][0].cell["status"] == "answered"
-                     for peer in peers)
-        return answered and paired, answered, key.language == "en", -key.repetition
-
-    return max(question.coordinates, key=score)
+def _value_label(axis: str, value: str) -> str:
+    if axis == "language":
+        return language_name(value)
+    if axis == "reasoning":
+        return reasoning_name(value)
+    return value
 
 
-def _controls(question, anchor):
-    languages = {query.language: query for query in question.prompts}
-    routes = {route.id(): route for route in question.routes()}
-    reasoning = REASONING_ARMS + tuple(sorted({coord.reasoning_arm for coord in question.coordinates}
-                                               - set(REASONING_ARMS)))
-    axes = tuple(axis for axis in AXES if (axis != "language" or len(languages) > 1)
-                 and (axis != "model" or len(routes) > 1))
-    default_axis = "language" if "language" in axes else "search"
-    default_model = ModelRoute.from_coordinate(anchor).id()
-    model_ids = tuple(routes)
+def _picker_label(axis: str) -> str:
+    return "Model route" if axis == "model" else AXIS_LABELS[axis]
+
+
+def _pick_value(axis: str, values: tuple[str, ...]) -> str:
+    key, _ = AXIS_KEYS[axis]
+    label = _picker_label(axis)
+    if axis == "model":
+        options = sorted(values)
+        return st.selectbox(label, options, index=options.index(values[0]), key=key, **BIND)
+    if (len(values) <= SEGMENTED_MAX_OPTIONS
+            and all(len(value) <= SEGMENTED_MAX_LABEL_LENGTH for value in values)):
+        return st.segmented_control(label, values, default=values[0], required=True, key=key, **BIND)
+    return st.selectbox(label, values, key=key, **BIND)
+
+
+def _pick_other(axis: str, values: tuple[str, ...], first: str) -> str:
+    _, key = AXIS_KEYS[axis]
+    options = [value for value in values if value != first]
+    if axis == "model":
+        options.sort()
+    next_value = values[(values.index(first) + 1) % len(values)]
+    return st.selectbox("Compare with", options, index=options.index(next_value), key=key, **BIND)
+
+
+def _change_axis(values: dict[str, tuple[str, ...]]) -> None:
+    previous = st.session_state.get("read-compared-axis")
+    if previous is not None and len(values[previous]) == 2:
+        # The static pair always has the first study value on the left.
+        st.session_state.pop(AXIS_KEYS[previous][0], None)
+    axis = st.session_state["axis"]
+    # A bound B picker can retain its value while hidden.
+    st.session_state.pop(AXIS_KEYS[axis][1], None)
+
+
+def _side_controls(values: dict[str, tuple[str, ...]], axis: str | None) -> tuple[dict[str, str], ...]:
+    left = {}
+    other = None
+    if axis is not None and len(values[axis]) > 2:
+        with st.container(key="model-route-selectors" if axis == "model" else None):
+            first_col, other_col = st.columns(2)
+            with first_col:
+                left[axis] = _pick_value(axis, values[axis])
+            with other_col:
+                other = _pick_other(axis, values[axis], left[axis])
+
+    names = [name for name in ("model", "language", "search", "reasoning") if name not in left]
+    columns = st.columns([2 if name == "model" else 1 for name in names])
+    for name, column in zip(names, columns):
+        choices = values[name]
+        with column:
+            if len(choices) == 1 or name == axis:
+                left[name] = choices[0]
+                st.caption(_picker_label(name))
+                st.markdown(inline_text(" · ".join(_value_label(name, value) for value in choices)))
+                if name == axis:
+                    other = choices[1]
+                    # A fixed pair displays both sides. Clear any unbound URL selection
+                    # before it can carry over to the held picker on another axis.
+                    key, _ = AXIS_KEYS[name]
+                    if key not in st.session_state and key in st.query_params:
+                        del st.query_params[key]
+            else:
+                left[name] = _pick_value(name, choices)
+
+    if axis is None:
+        return (left,)
+    assert other is not None
+    return left, left | {axis: other}
+
+
+def _controls(question: Question):
+    values = question.axis_values()
+    axes = comparable_axes(values)
     with st.container(key="read-controls"):
-        axis_col, rep_col = st.columns([2, 1])
-        with axis_col:
-            axis = st.segmented_control("Compare", axes, default=default_axis, required=True, key="axis", **BIND)
-        with rep_col:
-            reps = st.pills("Repetitions", question.repetitions(), default=[anchor.repetition], selection_mode="multi",
-                            key="rep", **BIND)
-        if axis == "model":
-            with st.container(key="model-route-selectors"):
-                model_col, vs_col = st.columns(2)
-            language_col, search_col, reasoning_col = st.columns(3)
+        if axes:
+            axis_col, rep_col = st.columns([2, 1])
+            with axis_col:
+                axis = st.segmented_control(
+                    "Compare", axes, default=axes[0], required=True, key="axis",
+                    on_change=_change_axis, args=(values,), **BIND,
+                )
         else:
-            model_col, language_col, search_col, reasoning_col = st.columns([2, 1, 1, 1])
-            vs_col = None
-        with model_col:
-            model = st.selectbox("Model route", model_ids, index=model_ids.index(default_model), key="model", **BIND)
-        vs = model
-        if vs_col is not None:
-            with vs_col:
-                alternatives = tuple(other for other in model_ids if other != model)
-                vs = st.selectbox("Compare with", alternatives, key="vs", **BIND)
-        with language_col:
-            lang = st.segmented_control("Language", tuple(languages), default=anchor.language, required=True,
-                                        key="lang", **BIND)
-            other_lang = lang
-            if axis == "language":
-                alternatives = tuple(other for other in languages if other != lang)
-                other_lang = alternatives[0]
-                if len(alternatives) > 1:
-                    other_lang = st.selectbox("Compare language", alternatives, key="vs-lang")
-        with search_col:
-            search = st.segmented_control("Search", ("off", "on"), default=search_name(anchor.search_requested),
-                                          required=True, key="search", **BIND)
-        with reasoning_col:
-            arm = st.segmented_control("Reasoning", reasoning, default=anchor.reasoning_arm, required=True,
-                                       key="reasoning", **BIND)
-
-    other_search = ("off" if search == "on" else "on") if axis == "search" else search
-    other_arm = next(value for value in reasoning if value != arm) if axis == "reasoning" else arm
-    if axis == "reasoning" and len(reasoning) > 2:
-        # Keep non-binary export labels inspectable without inferring their meaning.
-        other_arm = st.selectbox("Compare reasoning arm", [value for value in reasoning if value != arm],
-                                 key="vs-reasoning")
-    headings = {
-        "language": (language_name(lang), language_name(other_lang)),
-        "search": (f"Search {search}", f"Search {other_search}"),
-        "reasoning": (f"Reasoning {reasoning_name(arm)}", f"Reasoning {reasoning_name(other_arm)}"),
-        "model": (routes[model].model, routes[vs].model),
-    }[axis]
-    conditions = ((languages[lang], routes[model], search == "on", arm),
-                  (languages[other_lang], routes[vs], other_search == "on", other_arm))
-    return headings, conditions, reps
+            axis, rep_col = None, st.container()
+        st.session_state["read-compared-axis"] = axis
+        with rep_col:
+            repetitions = question.repetitions()
+            reps = st.pills("Repetitions", repetitions, default=[repetitions[0]], selection_mode="multi",
+                            key="rep", **BIND)
+        sides = _side_controls(values, axis)
+        if not axes:
+            st.caption("Nothing to compare: this question has one value on every axis.")
+        else:
+            singletons = [f"{AXIS_LABELS[name]} ({_value_label(name, choices[0])} only)"
+                          for name, choices in values.items() if len(choices) == 1]
+            if singletons:
+                st.caption("Not comparable here: " + inline_text(", ".join(singletons)))
+    return axis, sides, reps
 
 
-def show(study: StudyData, show_not_sent: bool, show_media: bool) -> None:
+def _heading(axis: str | None, coordinate: Coordinate) -> str:
+    if axis == "model":
+        return coordinate.model
+    if axis == "search":
+        return f"Search {search_name(coordinate.search_requested)}"
+    if axis == "reasoning":
+        return f"Reasoning {reasoning_name(coordinate.reasoning_arm)}"
+    return language_name(coordinate.language)
+
+
+def show(study: StudyData, show_not_sent: bool) -> None:
     st.title("Read")
     questions = study_questions(study)
     question = select_question(questions, "question", bind=True)
@@ -98,16 +149,23 @@ def show(study: StudyData, show_not_sent: bool, show_media: bool) -> None:
     counts_line(study, hidden)
     question_panel(question)
 
-    headings, conditions, repetitions = _controls(question, _default_cell(study, question))
+    axis, sides, repetitions = _controls(question)
     if not repetitions:
         st.info("Choose at least one repetition to read.")
         return
+    queries = {query.language: query for query in question.prompts}
+    routes = {route.id(): route for route in question.routes()}
     for rep in sorted(repetitions):
-        apparatus = st.container(border=True, key=f"comparison-{rep}")
+        apparatus = st.container(border=True, key=f"comparison-{rep}") if len(sides) == 2 else None
+        columns = st.columns(2, gap="large") if apparatus is not None else [st.container()]
         rows = []
-        for side, (column, title, values) in enumerate(zip(st.columns(2, gap="large"), headings, conditions)):
-            coordinate = question.coordinate(*values, rep)
+        for side, (column, values) in enumerate(zip(columns, sides)):
+            coordinate = question.coordinate(
+                queries[values["language"]], routes[values["model"]], values["search"] == "on",
+                values["reasoning"], rep,
+            )
             with column:
-                rows.append(show_cell(study, coordinate, title, f"{rep}-{side}", show_not_sent, show_media))
-        with apparatus:
-            show_comparison(rep, *rows)
+                rows.append(show_cell(study, coordinate, _heading(axis, coordinate), f"{rep}-{side}", show_not_sent))
+        if apparatus is not None:
+            with apparatus:
+                show_comparison(rep, *rows)

@@ -50,37 +50,44 @@ def _reasoning(cell, key):
         st.markdown(neutralize_markdown(text))
 
 
-def _sources(sources, show_media, key):
+def _footnote(source):
+    domain, title = source.get("domain"), source.get("title")
+    parts = [f"● {source['rank']:,}", domain or "—"]
+    if not title or title != domain:
+        parts.append(title or "—")
+    return " · ".join(parts)
+
+
+def _sources(sources, key):
     if not sources:
         st.caption("No source URLs were exported for this take.")
         return
     cited = sorted((source for source in sources if source["kind"] == "cited"), key=lambda source: source["rank"])
     if cited:
-        footnotes = (
-            f"● {source['rank']:,} · {source.get('domain') or '—'} · {source.get('title') or '—'}"
-            for source in cited
-        )
         with st.container(key=f"source-footnotes-{key}"):
             st.caption("Cited sources")
-            st.text("\n".join(footnotes))
+            st.text("\n".join(map(_footnote, cited)))
 
-    visible = [source for source in sources if show_media or source["kind"] != "media"]
-    hidden = len(sources) - len(visible)
-    label = f"Sources · {len(visible):,} shown" + (f" · {hidden:,} media hidden" if hidden else "")
-    with st.expander(label):
+    ordered = sorted(sources, key=lambda source: (source["kind"] != "cited", source["rank"]))
+    rows = [{
+        "Rank": source["rank"],
+        "Evidence": SOURCE_MARKS.get(source["kind"], SOURCE_MARKS["unknown"]),
+        "Domain": source.get("domain"),
+        "URL": source["url"],
+        "Title": source.get("title") or "",
+    } for source in ordered]
+    counts = Counter(row["Evidence"] for row in rows)
+    label = [f"Sources · {len(rows):,}"]
+    for mark in SOURCE_MARKS.values():
+        if counts[mark]:
+            glyph, name = mark.split(" ", 1)
+            label.append(f"{glyph} {counts[mark]:,} {name.lower()}")
+    with st.expander(" · ".join(label)):
         st.caption(SOURCE_CAVEAT)
-        if visible:
-            rows = [{
-                "Rank": source["rank"],
-                "Evidence": SOURCE_MARKS.get(source["kind"], "? Unknown"),
-                "Domain": source.get("domain"),
-                "Title": source.get("title"),
-                "URL": source["url"],
-            } for source in sorted(visible, key=lambda source: (source["kind"] != "cited", source["rank"]))]
-            st.dataframe(
-                rows, hide_index=True, alt="Source URLs and evidence for this take",
-                column_config={label: st.column_config.TextColumn(label) for label in ("URL", "Title", "Domain")},
-            )
+        st.dataframe(
+            rows, hide_index=True, alt="Source URLs and evidence for this take",
+            column_config={column: st.column_config.TextColumn(column) for column in ("Domain", "URL", "Title")},
+        )
 
 
 def _details(cell):
@@ -142,7 +149,7 @@ def _select_take(study_id, coordinate, takes):
 
 
 def show_cell(
-    study: StudyData, coordinate: Coordinate, heading: str, key: str, show_not_sent: bool, show_media: bool,
+    study: StudyData, coordinate: Coordinate, heading: str, key: str, show_not_sent: bool,
 ) -> tuple[Take | None, tuple[dict, ...]]:
     st.markdown(f"### {inline_text(heading)}")
     route = ModelRoute.from_coordinate(coordinate)
@@ -182,7 +189,7 @@ def show_cell(
 
     _reasoning(cell, key)
     sources = study.sources.get((selected.campaign, cell["job_id"]), ())
-    _sources(sources, show_media, key)
+    _sources(sources, key)
     _details(cell)
     return selected, sources
 

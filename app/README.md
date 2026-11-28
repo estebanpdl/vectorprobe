@@ -1,6 +1,10 @@
 # Study reader
 
-From the repository root, install the optional dependencies with `python -m pip install -e ".[app]"`. Launch the reader with `vectorprobe app path/to/study`. The launcher resolves the study folder before starting Streamlit in the same interpreter and binds the server to loopback. Each session opens one study.
+From the repository root, install the optional dependencies with `python -m pip install -e ".[app]"`. Run `vectorprobe app path/to/study` to open the reader in your default browser. The launcher resolves the study folder before starting Streamlit in the same interpreter and binds the server to loopback. Each session opens one study.
+
+The first visit follows your system's Light or Dark setting. Open the menu in the upper right to select **Light**, **Dark** or **System**. The browser remembers the selection for that page.
+
+Read opens on the first question and selects the first axis with at least two values, checking Language, Search, Reasoning and Model in order. Values follow campaign and admission order. Two values appear side by side. With three or more, choose which two to compare. Coverage uses the same condition order and opens a selected cell and repetition in Read.
 
 The qualified Windows x64 environment uses Python 3.14.7, Streamlit 1.66.1, pandas 3.0.6 and PyArrow 26.0.1. To install only the reader dependencies into an existing development environment, use `python -m pip install -r app/requirements.lock`. The core CLI has its own dependency lock. [Reader lock](requirements.lock)
 
