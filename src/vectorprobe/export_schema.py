@@ -12,7 +12,16 @@ class Column(NamedTuple):
 
 
 BLOCK_FIELDS = (Column("path"), Column("kind"), Column("text"))
-OCCURRENCE_FIELDS = (Column("kind"), Column("path"), Column("url"), Column("title"))
+OCCURRENCE_FIELDS = (Column("kind"), Column("path"), Column("url"), Column("title"), Column("source_kind"))
+SOURCE_KEYS = (
+    Column("run_id"), Column("job_id"), Column("attempt_id"), Column("study_id"), Column("query_id"),
+    Column("language"), Column("provider"), Column("requested_model"), Column("search_requested", "bool"),
+    Column("reasoning_requested", "bool"), Column("reasoning_condition", source="reasoning.requested"),
+    Column("repetition_index", "int"),
+)
+SOURCE_COLUMNS = SOURCE_KEYS + (
+    Column("rank", "int"), Column("kind"), Column("title"), Column("url"), Column("domain"), Column("path"),
+)
 
 ATTEMPT_FIELDS = (
     Column("attempt_id"), Column("ordinal", "int"), Column("active_revision", "int"),
@@ -30,7 +39,7 @@ ATTEMPT_FIELDS = (
     Column("echoed_effort"), Column("echoed_effort_path"),
 )
 
-EXPORT_SCHEMA_VERSION = 2
+EXPORT_SCHEMA_VERSION = 3
 
 COLUMNS = (
     # Researcher view
@@ -46,6 +55,7 @@ COLUMNS = (
     Column("echoed_effort", source="selected.echoed_effort"),
     Column("reasoning_observed", source="reasoning.observed"), Column("status"), Column("finish_reason"),
     Column("reason"), Column("error_class"),
+    Column("source_count", "int"), Column("source_domains"), Column("source_urls"), Column("source_titles"),
     # Token and search usage
     Column("input_tokens", "int", "token_counts.input"), Column("output_tokens", "int", "token_counts.output"),
     Column("reasoning_tokens", "int", "token_counts.reasoning"),

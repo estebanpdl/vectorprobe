@@ -34,6 +34,8 @@ class Overflow:
             self.stack.callback(Path(self.stream.name).unlink, missing_ok=True)
             self.stack.enter_context(self.stream)
         record = {"run_id": row["run_id"], "job_id": row["job_id"], "column": column, "value": value}
+        if "rank" in row:
+            record.update(attempt_id=row["attempt_id"], rank=row["rank"])
         line = (encode(record) + "\n").encode("utf-8")
         self.stream.write(line)
         self.digest.update(line)
@@ -74,16 +76,16 @@ def _number_cell(sheet, index, col, value, overflow, record, name):
         sheet.write_comment(index, col, overflow.save(record, name, value))
 
 
-def _data_sheet(book, number, header):
-    sheet = book.add_worksheet(f"Cells {number}")
+def _data_sheet(book, number, header, columns, sheet_name):
+    sheet = book.add_worksheet(f"{sheet_name} {number}")
     sheet.freeze_panes(1, 0)
-    sheet.set_column(0, len(COLUMNS) - 1, 20)
-    for col, field in enumerate(COLUMNS):
+    sheet.set_column(0, len(columns) - 1, 20)
+    for col, field in enumerate(columns):
         sheet.write_string(0, col, field.name, header)
     return sheet
 
 
-def write_xlsx(stream, rows, directory):
+def write_xlsx(stream, rows, directory, columns=COLUMNS, sheet_name="Cells"):
     try:
         import xlsxwriter
     except ImportError as exc:
@@ -97,17 +99,17 @@ def write_xlsx(stream, rows, directory):
             book.set_properties({"created": datetime(1980, 1, 1)})
             header = book.add_format({"bold": True, "font_color": "#FFFFFF", "bg_color": "#25495A"})
             sheet_number = 1
-            sheet = _data_sheet(book, sheet_number, header)
+            sheet = _data_sheet(book, sheet_number, header, columns, sheet_name)
             index = 0
             count = 0
             for row in rows:
                 if index + 1 == MAX_ROWS:
-                    sheet.autofilter(0, 0, index, len(COLUMNS) - 1)
+                    sheet.autofilter(0, 0, index, len(columns) - 1)
                     sheet_number += 1
-                    sheet = _data_sheet(book, sheet_number, header)
+                    sheet = _data_sheet(book, sheet_number, header, columns, sheet_name)
                     index = 0
                 index += 1
-                for col, field in enumerate(COLUMNS):
+                for col, field in enumerate(columns):
                     value = row[field.name]
                     if value is None:
                         continue
@@ -121,7 +123,7 @@ def write_xlsx(stream, rows, directory):
                         text = value if isinstance(value, str) else encode(value)
                         _text_cell(sheet, index, col, text, overflow, row, field.name)
                 count += 1
-            sheet.autofilter(0, 0, index, len(COLUMNS) - 1)
+            sheet.autofilter(0, 0, index, len(columns) - 1)
             if overflow.count:
                 manifest = book.add_worksheet("Overflow")
                 manifest.set_column(0, 0, 110)

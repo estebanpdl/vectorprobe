@@ -119,7 +119,7 @@ vectorprobe export examples/study.toml summary.xlsx
 vectorprobe export examples/study.toml summary.parquet
 ```
 
-Each export keeps one row per admitted cell, including unfinished work and unsupported conditions. Use `job_id` to join the result and `attempt_id` to inspect the selected receipt. The workbook names a companion file on its Overflow sheet if any value exceeds Excel's limits. [Export data dictionary](docs/export-data-dictionary.md)
+Each export keeps one row per admitted cell, including unfinished work and unsupported conditions. The source columns follow the outcome fields. Open `summary.sources.csv`, `summary.sources.xlsx` or `summary.sources.parquet` to filter individual URLs by domain and evidence kind. Join on `run_id`, `job_id` and `attempt_id` to see the answer or inspect its receipt. A workbook names its overflow file on the Overflow sheet when a value exceeds Excel's limits. [Export data dictionary](docs/export-data-dictionary.md)
 
 Each campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. Offline attempts carry `cost_kind = "fixture"`.
 
