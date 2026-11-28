@@ -28,6 +28,21 @@
   font-size: 14px;
 }
 
+.st-key-sources-domain h2 {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+
+:is([class*="st-key-sources-routes-"], [class*="st-key-sources-language-"]) input::placeholder {
+  color: inherit;
+  opacity: 1;
+}
+
+.st-key-sources-open-read button:disabled {
+  color: inherit;
+  border-style: dashed;
+}
+
 :is(.st-key-axis, .st-key-search, .st-key-reasoning) button {
   text-transform: capitalize;
 }

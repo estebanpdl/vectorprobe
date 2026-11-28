@@ -26,10 +26,28 @@ class ModelRoute(NamedTuple):
     def label(self) -> str:
         return f"{self.model} · {self.provider} / {self.route}" if self.route else f"{self.model} · {self.provider}"
 
+    def ledger_label(self) -> str:
+        return f"{self.model} @ {self.route}" if self.route else self.label()
+
 
 class Query(NamedTuple):
     language: str
     query_id: str
+
+
+class Condition(NamedTuple):
+    query: Query
+    search: bool
+    reasoning: str
+
+    def heading(self) -> str:
+        search = "+" if self.search else "−"
+        arm = {"on": "+", "off": "−"}.get(self.reasoning, self.reasoning)
+        return f"{self.query.language.upper()} {search}/{arm}"
+
+    def description(self) -> str:
+        language = language_name(self.query.language)
+        return f"{language} · Search {search_name(self.search)} · Reasoning {reasoning_name(self.reasoning)}"
 
 
 @dataclass
@@ -88,6 +106,10 @@ def search_name(search: bool) -> str:
 
 def reasoning_name(arm: str) -> str:
     return arm.replace("_", " ")
+
+
+def take_picker_key(coordinate: Coordinate) -> str:
+    return f"read-take-{hash(coordinate)}"
 
 
 def comparable_axes(values: dict[str, tuple[str, ...]]) -> tuple[str, ...]:

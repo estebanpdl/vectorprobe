@@ -6,22 +6,19 @@ from functools import lru_cache
 from itertools import product
 from pathlib import Path
 import tomllib
-from typing import NamedTuple
 
 import pandas as pd
 import streamlit as st
 
-from ..coordinates import (
-    ModelRoute, Query, cell_link, language_name, reasoning_name, search_name, select_question, study_questions,
-)
+from ..coordinates import Condition, ModelRoute, cell_link, language_name, select_question, study_questions
 from ..data import StudyData
-from ..presentation import OTHER_OUTCOME, OUTCOMES, counts_line, is_visible, question_panel, secondary_text
+from ..presentation import (
+    MATRIX_CONDITION_WIDTH, MATRIX_ROUTE_WIDTH, MATRIX_ROW_HEIGHT, OTHER_OUTCOME, OUTCOMES,
+    counts_line, is_visible, question_panel, secondary_text,
+)
 
 
-LEDGER_ROW_HEIGHT = 35
-LEDGER_MODEL_WIDTH = 340
 LEDGER_PRECISION_WIDTH = 76
-LEDGER_CONDITION_WIDTH = 68
 
 _observe_theme = st.components.v2.component(
     "coverage_theme",
@@ -48,20 +45,6 @@ export default function ({ parentElement, data, setStateValue }) {
 }
 """,
 )
-
-
-class Condition(NamedTuple):
-    query: Query
-    search: bool
-    reasoning: str
-
-    def heading(self) -> str:
-        search = "+" if self.search else "−"
-        arm = {"on": "+", "off": "−"}.get(self.reasoning, self.reasoning)
-        return f"{self.query.language.upper()} {search}/{arm}"
-
-    def description(self) -> str:
-        return f"{language_name(self.query.language)} · Search {search_name(self.search)} · Reasoning {reasoning_name(self.reasoning)}"
 
 
 @lru_cache(maxsize=1)
@@ -184,9 +167,8 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
     visible_routes = [route for route in routes if route in selected_set]
     rows, styles = [], []
     for route in visible_routes:
-        model_route = f"{route.model} @ {route.route}" if route.route else route.label()
         precision = precisions.get(route, "")
-        row = {model_column: model_route, precision_column: precision}
+        row = {model_column: route.ledger_label(), precision_column: precision}
         style = {precision_column: f"color: {palette['grayTextColor']}"} if precision == "unknown" else {}
         for heading, condition in columns.items():
             row[heading], outcome = _ledger_slot(study, question, route, condition, reps, show_not_sent)
@@ -198,19 +180,19 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
     css = pd.DataFrame(styles, columns=frame.columns).fillna("")
     styled = frame.style.apply(lambda _: css, axis=None)
     config = {
-        model_column: st.column_config.TextColumn(width=LEDGER_MODEL_WIDTH),
+        model_column: st.column_config.TextColumn(width=MATRIX_ROUTE_WIDTH),
         precision_column: st.column_config.TextColumn(width=LEDGER_PRECISION_WIDTH),
-        **{heading: st.column_config.TextColumn(width=LEDGER_CONDITION_WIDTH, help=condition.description())
+        **{heading: st.column_config.TextColumn(width=MATRIX_CONDITION_WIDTH, help=condition.description())
            for heading, condition in columns.items()},
     }
     generation = st.session_state.get("coverage-navigation", 0)
     ledger_key = hash((index, tuple(visible_routes), tuple(columns), rep, show_not_sent, generation))
     # Include the header and room for the horizontal scrollbar on narrower desktops.
-    height = LEDGER_ROW_HEIGHT * (len(rows) + 1) + 18
+    height = MATRIX_ROW_HEIGHT * (len(rows) + 1) + 18
     event = st.dataframe(
         styled, column_config=config, hide_index=True, on_select="rerun",
         selection_mode="single-cell", key=f"coverage-ledger-{ledger_key}",
-        height=height, row_height=LEDGER_ROW_HEIGHT,
+        height=height, row_height=MATRIX_ROW_HEIGHT,
         alt="Coverage by model route and condition. Each cell lists outcomes by repetition.",
     )
     if event.selection.cells:

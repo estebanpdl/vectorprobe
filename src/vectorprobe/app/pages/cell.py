@@ -7,15 +7,12 @@ from pathlib import PurePosixPath
 
 import streamlit as st
 
-from ..coordinates import ModelRoute
+from ..coordinates import ModelRoute, take_picker_key
 from ..data import Coordinate, StudyData, Take
-from ..presentation import NOT_SENT, OTHER_OUTCOME, OUTCOMES, is_visible, secondary_text
+from ..presentation import NOT_SENT, OTHER_OUTCOME, OUTCOMES, SOURCE_CAVEAT, SOURCE_MARKS, is_visible, secondary_text
 from ..text import inline_text, neutralize_markdown
 
 
-SOURCE_CAVEAT = ("Citation evidence varies by provider, so cited shares cannot be compared across providers. "
-                 "Gemini grounding URLs are redirects.")
-SOURCE_MARKS = {"cited": "● Cited", "search_result": "○ Returned", "media": "▧ Media", "unknown": "? Unknown"}
 GAP_COPY = {
     "incomplete": "The response contained search results but no final answer.",
     "received_error": "The provider returned an error. No answer was recorded.",
@@ -144,7 +141,7 @@ def _select_take(study_id, coordinate, takes):
         labels.append(f"{glyph} {name}")
     help_text = "\n\n".join(f"Take {i} · {inline_text(take.campaign)}" for i, take in enumerate(takes, 1))
     index = st.pills("Take", range(len(takes)), default=0, required=True, format_func=labels.__getitem__,
-                     key=f"read-take-{hash(coordinate)}", wrap=True, help=help_text, persist_state="session")
+                     key=take_picker_key(coordinate), wrap=True, help=help_text, persist_state="session")
     return takes[index]
 
 

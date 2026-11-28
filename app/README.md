@@ -6,11 +6,13 @@ The first visit follows your system's Light or Dark setting. Open the menu in th
 
 Read opens on the first question and selects the first axis with at least two values, checking Language, Search, Reasoning and Model in order. Values follow campaign and admission order. Two values appear side by side. With three or more, choose which two to compare. Coverage uses the same condition order and opens a selected cell and repetition in Read.
 
+Sources groups cited, returned and media rows from the default takes by exported domain. Filter by condition, model route and evidence kind, then select a domain to see its repetition matrix and source rows. Select a row and choose **Open in Read** to view that take. Titles and URLs are plain text.
+
 The qualified Windows x64 environment uses Python 3.14.7, Streamlit 1.66.1, pandas 3.0.6 and PyArrow 26.0.1. To install only the reader dependencies into an existing development environment, use `python -m pip install -r app/requirements.lock`. The core CLI has its own dependency lock. [Reader lock](requirements.lock)
 
 ## Files and entry points
 
-The installed application is the `vectorprobe.app` package under `src/vectorprobe/app/`. This lets the launcher find the same script, views, configuration and fonts in a wheel or an editable checkout, from any working directory. `reader.py` loads the study and registers Read and Coverage through Streamlit navigation. Each module under `pages/` exposes `show(study)`. The active theme lives in `.streamlit/config.toml`, the reading stylesheet in `theme/reading.css` and the locally served font files and licences in `static/fonts/`.
+The installed application is the `vectorprobe.app` package under `src/vectorprobe/app/`. This lets the launcher find the same script, views, configuration and fonts in a wheel or an editable checkout, from any working directory. `reader.py` loads the study and registers Read, Sources and Coverage through Streamlit navigation. The active theme lives in `.streamlit/config.toml`, the reading stylesheet in `theme/reading.css` and the locally served font files and licences in `static/fonts/`.
 
 ## Export interface
 
