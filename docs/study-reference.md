@@ -6,6 +6,8 @@ A study describes which prompts to send, to which models, and under which condit
 
 ## Common tasks
 
+Launch the local reader with `vectorprobe app path/to/study`. The study folder contains its paired Parquet files under `exports/`. [Reader setup](../app/README.md)
+
 | To do this | Put this in the study |
 | --- | --- |
 | Compare search off and on | In `[run]`, set `web_search = [false, true]`. The on condition lets the model choose whether to search. Inspect `search.observed` in the results for actual use. |

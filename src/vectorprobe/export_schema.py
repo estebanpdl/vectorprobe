@@ -133,6 +133,7 @@ COLUMNS = (
     Column("http_status", "int"), Column("grpc_status"), Column("error_code"), Column("error_message"),
     Column("raw_format"), Column("raw_issue"),
     Column("echoed_effort_path", source="selected.echoed_effort_path"), Column("attempts", "attempts"),
+    Column("listed_route_precision"),
 )
 
 STRUCTS = {"blocks": BLOCK_FIELDS, "occurrences": OCCURRENCE_FIELDS, "attempts": ATTEMPT_FIELDS}

@@ -36,11 +36,18 @@ class PackagingTests(TestCase):
                 name, = (p for p in archive.namelist() if p.endswith(".dist-info/METADATA"))
                 wheel_metadata = BytesParser().parsebytes(archive.read(name))
                 requirements = {Requirement(r) for r in wheel_metadata.get_all("Requires-Dist", [])}
-                self.assertEqual(requirements, {Requirement(r) for r in project["project"]["dependencies"]})
+                core = {r for r in requirements if r.marker is None}
+                self.assertEqual(core, {Requirement(r) for r in project["project"]["dependencies"]})
+                app = {Requirement(f'{raw}; extra == "app"') for raw in project["project"]["optional-dependencies"]["app"]}
+                self.assertEqual(requirements - core, app)
                 self.assertTrue(SDK_MODULES.keys() <= {r.name for r in requirements})
                 console = archive.read(name.replace("METADATA", "entry_points.txt")).decode()
                 self.assertIn("vectorprobe = vectorprobe.cli:main", console)
                 self.assertIn("vectorprobe/providers/worker.py", archive.namelist())
+                for file in (ROOT / "src/vectorprobe/app").rglob("*"):
+                    if file.is_file() and "__pycache__" not in file.parts:
+                        relative = file.relative_to(ROOT / "src").as_posix()
+                        self.assertEqual(archive.read(relative), file.read_bytes(), relative)
                 self.assertEqual(archive.read("vectorprobe/prices.json"), (ROOT / "src/vectorprobe/prices.json").read_bytes())
                 for gateway in ("vectorprobe/openrouter-models.json", "vectorprobe/openrouter-model-aliases.json"):
                     self.assertEqual(archive.read(gateway), (ROOT / "src" / gateway).read_bytes())

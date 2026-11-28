@@ -40,6 +40,8 @@ def _parser(auth=False) -> argparse.ArgumentParser:
         cmd.add_argument("--runs", type=int, metavar="N", help="Override the repetition count")
         cmd.add_argument("--query", metavar="TEXT", help="Replace query inputs with one exact prompt")
         cmd.add_argument("--language", metavar="TAG", help="Select a language for a multilingual ad-hoc query")
+    app = commands.add_parser("app", help="Open the local reader for a study's Parquet exports", allow_abbrev=False)
+    app.add_argument("study", type=Path, metavar="STUDY_FOLDER")
     export = commands.add_parser("export", help="Write cell and source tables as CSV, XLSX or Parquet", allow_abbrev=False)
     export.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     export.add_argument("output", type=Path, metavar="OUTPUT")
@@ -116,6 +118,9 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
     def report_balance(mode, current):
         print(f"{mode} campaign | {format_balance(current)}")
     try:
+        if args.command == "app":
+            from .app import launch
+            return launch(args.study)
         if args.command == "export":
             count = export_campaign(args.campaign, args.output)
             print(f"Exported {count} admitted cell(s) to {args.output}")

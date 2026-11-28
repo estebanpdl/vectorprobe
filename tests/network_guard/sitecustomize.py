@@ -28,7 +28,9 @@ def _deny_socket(event, arguments):
     if not event.startswith("socket.") or event == "socket.gethostname":
         return
     if _loopback.get():
-        if event == "socket.__new__" and arguments[1:3] == (socket.AF_INET, socket.SOCK_STREAM):
+        # Asyncio's private wakeup pair uses local stream sockets on POSIX.
+        if (event == "socket.__new__" and arguments[2] == socket.SOCK_STREAM
+                and arguments[1] in (socket.AF_INET, getattr(socket, "AF_UNIX", None))):
             return
         if event == "socket.getaddrinfo" and arguments[0] == "127.0.0.1":
             return

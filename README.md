@@ -4,6 +4,8 @@ Vectorprobe expands multilingual studies into individual model requests. It supp
 
 For every configuration table, accepted value and default, see the [study.toml reference](docs/study-reference.md).
 
+Install the reader with `python -m pip install -e ".[app]"`, then open a study with `vectorprobe app path/to/study`. [Reader and export interface](app/README.md)
+
 ## Run the example
 
 Use Python 3.11 or later and run these commands from the repository root.
