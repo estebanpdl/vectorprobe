@@ -87,6 +87,19 @@ def _attempt(provider, attempt, exposure):
     }
 
 
+def _listed_route_precision(request):
+    """Read an explicit precision suffix on the endpoint saved at admission."""
+    endpoint = request.get("gateway_endpoint") or {}
+    tag = endpoint.get("tag")
+    if (request.get("provider") != "openrouter" or not endpoint.get("retrieved_at")
+            or not isinstance(tag, str) or tag != request.get("route")):
+        return None
+    _, separator, suffix = tag.lower().rpartition("/")
+    if separator and suffix in {"fp4", "fp8", "fp16", "fp32", "bf16", "int4", "int8", "nf4", "nvfp4", "mxfp4"}:
+        return suffix
+    return None
+
+
 def summary_row(result, attempts, *, source_fields=None):
     exposures = {item["attempt_id"]: item for item in result["outstanding_exposure"]}
     history = []
@@ -106,6 +119,7 @@ def summary_row(result, attempts, *, source_fields=None):
         "schema_version": EXPORT_SCHEMA_VERSION,
         "selected": selected, "attempts": history, "open_attempt_count": len(exposures),
         "reasoning_blocks": blocks, "reasoning_text": text or None,
+        "listed_route_precision": _listed_route_precision(result.get("effective_request") or {}),
         "search_signal_count": len(signals) if signals is not None else None,
         "search_occurrence_count": len(occurrences) if occurrences is not None else None,
         **source_fields,

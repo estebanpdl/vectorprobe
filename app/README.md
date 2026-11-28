@@ -1,0 +1,40 @@
+# Study reader
+
+From the repository root, install the optional dependencies with `python -m pip install -e ".[app]"`. Launch the reader with `vectorprobe app path/to/study`. The launcher resolves the study folder before starting Streamlit in the same interpreter and binds the server to loopback. Each session opens one study.
+
+The qualified Windows x64 environment uses Python 3.14.7, Streamlit 1.66.1, pandas 3.0.6 and PyArrow 26.0.1. To install only the reader dependencies into an existing development environment, use `python -m pip install -r app/requirements.lock`. The core CLI has its own dependency lock. [Reader lock](requirements.lock)
+
+## Files and entry points
+
+The installed application is the `vectorprobe.app` package under `src/vectorprobe/app/`. This lets the launcher find the same script, views, configuration and fonts in a wheel or an editable checkout, from any working directory. `reader.py` loads the study and registers Read and Coverage through Streamlit navigation. Each module under `pages/` exposes `show(study)`. The active theme lives in `.streamlit/config.toml`, the reading stylesheet in `theme/reading.css` and the locally served font files and licences in `static/fonts/`.
+
+## Export interface
+
+`vectorprobe.app.data.discover_exports(study: Path) -> tuple[ExportPair, ...]` searches the study's `exports/` tree for named Parquet pairs. For example, `later/study-main.parquet` and `later/study-main.sources.parquet` form a pair whose campaign key is `later/study-main`. Each pair exposes `campaign`, `cells` and `sources`. The relative stem distinguishes identical filenames in different directories. Unpaired files, linkage tables, overflow companions and hidden staging directories are skipped.
+
+`load_study(study: Path) -> StudyData` returns the following fields.
+
+| Field | Contents |
+| --- | --- |
+| `study_id` | The ID in the cell rows, or `None` for an empty study. |
+| `campaigns` | An ordered tuple of discovered campaign keys, including combined selections. |
+| `takes` | A dictionary keyed by `Coordinate`. Each value is a tuple of `Take(campaign, cell)`. The cell dictionary contains the typed Parquet fields, including nullable values, nested attempt records and UTC timestamps. |
+| `sources` | A dictionary keyed by `(campaign, job_id)`. Each value is a tuple of source dictionaries in rank order. A cell with zero sources maps to an empty tuple. Sources must match the cell's run, job and selected attempt. |
+
+`coordinate(cell)` uses query ID, language, provider, requested model, requested route, search setting, reasoning arm, repetition and variant. The `provider_default` reasoning condition is grouped with the on arm. The cell retains its original condition and evidence. Different routes or different questions in the same language occupy separate coordinates.
+
+At each coordinate the first take is the latest answered take. When the coordinate has no answer, the latest recorded take comes first. Recency uses the receipt end time, then its start time or scheduled time when the later fields are absent. IDs and the campaign key break ties. Duplicate copies of the same run, job and selected attempt count once in the coordinate index. Each distinct selected attempt remains available, including earlier failures preserved in checkpoint exports.
+
+```python
+from pathlib import Path
+from vectorprobe.app.data import load_study
+
+study = load_study(Path("studies/example"))
+for coordinate, takes in study.takes.items():
+    selected, *other_takes = takes
+    sources = study.sources[selected.campaign, selected.cell["job_id"]]
+```
+
+Schema 4 cell tables are accepted. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. The field describes the precision advertised by the frozen OpenRouter endpoint tag. Other schema versions, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
+
+Streamlit caches parsed data in memory. The cache key includes both paths, modification times in nanoseconds and file sizes for every pair. Each load rediscovers the files and checks for changes during the read. The loader opens only Parquet inputs and uses no writer lock. Views should present source URLs as text and neutralize links and images before rendering any model-supplied Markdown. [Field definitions](../docs/export-data-dictionary.md)

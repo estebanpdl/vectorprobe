@@ -51,7 +51,7 @@ attempt_count plan_revision active_revision spec_digest request_digest active_sp
 active_request_digest planned_order dispatch_order transport_mode adapter sdk_version request_id
 response_id scheduled_at started_at ended_at provider_created_at wait_seconds latency_seconds
 dispatch_state delivery http_status grpc_status error_code error_message raw_format raw_issue
-echoed_effort_path attempts
+echoed_effort_path attempts listed_route_precision
 """.split()
 
 

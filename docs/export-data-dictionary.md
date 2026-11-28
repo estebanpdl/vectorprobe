@@ -31,6 +31,8 @@ Excel calculates with about 15 significant digits. If a numeric cell needs more 
 
 Export schema version 4 adds the OpenRouter search settings from the saved request and the engines reported in the receipt. Source counts and ordered lists follow the conditions and outcome. CSV, XLSX and Parquet use the same ordered fields and retain the original admission order.
 
+Current writers append the optional text column `listed_route_precision` after `attempts`. It records a recognised precision suffix from the selected OpenRouter endpoint tag in the campaign's dated snapshot, such as `fp8` or `fp32`. A direct route, an unlabelled tag, or missing snapshot evidence yields null. Older schema 4 tables omit this column. Serving evidence for an individual request remains in `served_tag` and `route_evidence`.
+
 ### Questions and answers
 
 | Columns in file order | Type | Meaning and source |
@@ -119,7 +121,7 @@ Media fields and the Brave image proxy identify image assets. An unrecognized fi
 | `allow_fallbacks`, `zdr_required`, `zdr_reported` | Flag | Routing policy, required zero-data retention and explicit receipt evidence. |
 | `search_sent`, `search_scope`, `search_mechanism`, `search_version`, `search_off_condition_evidence` | Flag, text, text, text, flag | Evidence the tool definition was sent, its scope, mechanism, version and any evidence on an off condition. |
 | `openrouter_search_settings` | JSON | Engine, mode, max_results, max_uses and max_tool_calls in the saved gateway request. An omitted field reads `provider default`. A null means that the saved request contains no gateway search tool. Check `search_sent` separately for delivery. |
-| `reported_search_engines` | String list | Engine labels observed in the gateway receipt, in order. An empty list means the receipt supplied no labels. |
+| `reported_search_engines` | String list | Engine labels observed in the gateway receipt, in order. An empty list can also occur on a search-off or unsent gateway row. Read the outcome and search conditions alongside it. |
 | `search_signal_count`, `search_occurrence_count`, `search_occurrences` | Integers, list | Lengths of normalized signals and occurrences, then ordered occurrences with their original kind, path, URL, title and derived `source_kind`. Repeated and non-source occurrences are retained. Raw records, attachment spans and signals are accessible by job and attempt. |
 | `reasoning_effective_enabled`, `reasoning_provider_default` | Flag, JSON | Resolved enablement and dated model or endpoint default. |
 | `reasoning_controls`, `reasoning_control_origins`, `reasoning_controls_sent` | JSON | Saved settings, origins and controls evidenced as sent. An empty sent object records omission in a delivered request. Null indicates missing evidence. |

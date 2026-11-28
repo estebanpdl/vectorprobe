@@ -26,8 +26,12 @@ dependencies = [
 [project.scripts]
 vectorprobe = "vectorprobe.cli:main"
 
+[project.optional-dependencies]
+app = ["streamlit==1.66.1", "pandas==3.0.6"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
 vectorprobe = ["prices.json", "prices-*.json", "openrouter-models.json", "openrouter-model-aliases.json"]
+"vectorprobe.app" = [".streamlit/config.toml", "theme/*.css", "static/fonts/*.woff2", "static/fonts/LICENSES/*.txt"]

@@ -1,0 +1,7 @@
+[class*="st-key-answer-"] :is(p, li, h1, h2, h3, h4, blockquote) {
+  font-family: "Literata", Georgia, serif;
+  font-size: 17px;
+  line-height: 1.6;
+  max-width: 68ch;
+  hyphens: auto;
+}
