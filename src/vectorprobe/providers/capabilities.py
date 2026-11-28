@@ -1,6 +1,6 @@
 """Versioned qualification of direct request shapes against offline fixtures."""
 
-from .. import gateway_catalog
+from .. import gateway_catalog, gateway_search
 from ..family_rules import check_generation
 from ..request_policy import effective_generation
 from ..schema import StudyError
@@ -50,14 +50,13 @@ def assess(request):
         return "unsupported", str(exc)
     if provider == "openrouter":
         try:
+            gateway_search.validate_options(request.get("search_options", {}), "search")
             gateway_catalog.request_endpoint(request)
         except StudyError as exc:
-            return "unsupported", str(exc)
+            return ("unverified" if "unverified" in str(exc) else "unsupported"), str(exc)
     options = request.get("search_options", {})
     if request["web_search"] and provider == "mistral" and options.get("tool_version", "web_search") != "web_search":
         return "unsupported", "Only standard Conversations web_search is qualified"
-    if request["web_search"] and provider == "openrouter" and options.get("engine", gateway_catalog.SEARCH_ENGINE) != gateway_catalog.SEARCH_ENGINE:
-        return "unsupported", f"Only the pinned {gateway_catalog.SEARCH_ENGINE} search engine is qualified"
     if (request["web_search"] and provider == "anthropic"
             and options.get("tool_version", ANTHROPIC_SEARCH) != ANTHROPIC_SEARCH):
         return "unsupported", "The configured search tool version has no direct mapping"

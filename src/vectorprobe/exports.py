@@ -4,16 +4,20 @@ from contextlib import closing, contextmanager
 import csv
 from datetime import datetime
 from itertools import islice
+import json
 import os
+from pathlib import Path
 import re
+import shutil
 import sqlite3
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory, TemporaryFile
 
 from .auth.protection import sync_directory
 from .campaign import locate, read_campaign
 from .export_schema import (
-    ATTEMPT_FIELDS, BLOCK_FIELDS, COLUMNS, EXPORT_SCHEMA_VERSION, OCCURRENCE_FIELDS, STRUCTS, project_fields,
+    ATTEMPT_FIELDS, BLOCK_FIELDS, COLUMNS, EXPORT_SCHEMA_VERSION, SOURCE_COLUMNS, STRUCTS, project_fields,
 )
+from .export_sources import source_projection
 from .export_xlsx import write_xlsx
 from .journal import FORMAT, check_directory, connect, encode, upgrade
 from .providers.evidence import response_metadata
@@ -83,7 +87,7 @@ def _attempt(provider, attempt, exposure):
     }
 
 
-def summary_row(result, attempts):
+def summary_row(result, attempts, *, source_fields=None):
     exposures = {item["attempt_id"]: item for item in result["outstanding_exposure"]}
     history = []
     selected = {}
@@ -96,14 +100,15 @@ def summary_row(result, attempts):
     text = "\n".join(b["text"] for b in blocks or () if b["text"] is not None)
     signals = result["search"].get("signals")
     occurrences = result["search"].get("occurrences")
+    if source_fields is None:
+        source_fields, _ = source_projection(result)
     return project_fields(result | {
         "schema_version": EXPORT_SCHEMA_VERSION,
         "selected": selected, "attempts": history, "open_attempt_count": len(exposures),
         "reasoning_blocks": blocks, "reasoning_text": text or None,
         "search_signal_count": len(signals) if signals is not None else None,
         "search_occurrence_count": len(occurrences) if occurrences is not None else None,
-        "search_occurrences": ([project_fields(o, OCCURRENCE_FIELDS) for o in occurrences]
-                               if occurrences is not None else None),
+        **source_fields,
     }, COLUMNS)
 
 
@@ -120,17 +125,17 @@ def _csv_value(value):
     return value
 
 
-def _write_csv(stream, rows):
+def _write_csv(stream, rows, columns):
     writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\r\n")
-    writer.writerow(c.name for c in COLUMNS)
+    writer.writerow(c.name for c in columns)
     count = 0
     for row in rows:
-        writer.writerow(_csv_value(row[c.name]) for c in COLUMNS)
+        writer.writerow(_csv_value(row[c.name]) for c in columns)
         count += 1
     return count
 
 
-def _arrow_schema(pa):
+def _arrow_schema(pa, columns):
     primitives = {"text": pa.string(), "usd": pa.string(), "json": pa.string(), "int": pa.int64(), "float": pa.float64(),
                   "bool": pa.bool_(), "utc": pa.timestamp("us", tz="UTC"), "strings": pa.list_(pa.string())}
 
@@ -139,18 +144,18 @@ def _arrow_schema(pa):
             return pa.field(column.name, pa.list_(pa.struct([field(c) for c in STRUCTS[column.kind]])))
         return pa.field(column.name, primitives[column.kind])
 
-    return pa.schema([field(c) for c in COLUMNS])
+    return pa.schema([field(c) for c in columns])
 
 
-def _write_parquet(stream, rows):
+def _write_parquet(stream, rows, columns):
     try:
         import pyarrow as pa
         import pyarrow.parquet as pq
     except ImportError as exc:
         raise StudyError("Parquet export requires PyArrow in the Vectorprobe environment") from exc
 
-    schema = _arrow_schema(pa)
-    times = [c.name for c in COLUMNS if c.kind == "utc"]
+    schema = _arrow_schema(pa, columns)
+    times = [c.name for c in columns if c.kind == "utc"]
     count = 0
     with pq.ParquetWriter(stream, schema, version="2.6", compression="zstd", compression_level=3,
                           use_dictionary=False) as writer:
@@ -168,31 +173,66 @@ def _write_parquet(stream, rows):
     return count
 
 
+def sources_path(output):
+    return output.with_name(output.stem + ".sources" + output.suffix)
+
+
+def _write_table(stage, output, rows, columns, sheet_name):
+    suffix = output.suffix.lower()
+    options = {"mode": "w", "encoding": "utf-8", "newline": ""} if suffix == ".csv" else {"mode": "wb"}
+    with stage.open(**options) as stream:
+        if suffix == ".xlsx":
+            count = write_xlsx(stream, rows, output.parent, columns, sheet_name)
+        elif suffix == ".parquet":
+            count = _write_parquet(stream, rows, columns)
+        else:
+            count = _write_csv(stream, rows, columns)
+        stream.flush()
+        os.fsync(stream.fileno())
+    return count
+
+
+def _publish_pair(stage, output, companion):
+    # Serialize the two replacements across exporters writing into the same directory.
+    with closing(sqlite3.connect(output.parent / ".vectorprobe-export.lock")) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        previous = stage / "previous-sources"
+        if companion.exists():
+            try:
+                os.link(companion, previous)
+            except OSError:
+                shutil.copyfile(companion, previous)
+        os.replace(stage / "sources", companion)
+        try:
+            os.replace(stage / "cells", output)
+        except BaseException:
+            if previous.exists():
+                os.replace(previous, companion)
+            else:
+                companion.unlink()
+            raise
+        sync_directory(output.parent)
+
+
 def export_campaign(locator, output):
     suffix = output.suffix.lower()
     if suffix not in (".csv", ".xlsx", ".parquet"):
         raise StudyError("Export output must end in .csv, .xlsx or .parquet")
     directory, expected_run = locate(locator)
-    stage = None
-    try:
-        with _snapshot(directory, expected_run) as (db, campaign):
-            rows = (summary_row(result, attempts) for result, attempts in cell_records(db, campaign, revision_digests(db)))
-            options = {"mode": "w", "encoding": "utf-8", "newline": ""} if suffix == ".csv" else {"mode": "wb"}
-            with NamedTemporaryFile(dir=output.parent, prefix=f".{output.name}.", suffix=".tmp",
-                                    delete=False, **options) as stream:
-                stage = stream.name
-                if suffix == ".xlsx":
-                    count = write_xlsx(stream, rows, output.parent)
-                elif suffix == ".parquet":
-                    count = _write_parquet(stream, rows)
-                else:
-                    count = _write_csv(stream, rows)
-                stream.flush()
-                os.fsync(stream.fileno())
-        os.replace(stage, output)
-        stage = None
-        sync_directory(output.parent)
-        return count
-    finally:
-        if stage is not None:
-            os.unlink(stage)
+    companion = sources_path(output)
+    with TemporaryDirectory(dir=output.parent, prefix=f".{output.name}.") as staging:
+        stage = Path(staging)
+        with TemporaryFile(mode="w+", encoding="utf-8", newline="\n", dir=stage) as spool:
+            with _snapshot(directory, expected_run) as (db, campaign):
+                def cells():
+                    for result, attempts in cell_records(db, campaign, revision_digests(db)):
+                        fields, sources = source_projection(result)
+                        for source in sources:
+                            spool.write(encode(source) + "\n")
+                        yield summary_row(result, attempts, source_fields=fields)
+
+                count = _write_table(stage / "cells", output, cells(), COLUMNS, "Cells")
+            spool.seek(0)
+            _write_table(stage / "sources", companion, map(json.loads, spool), SOURCE_COLUMNS, "Sources")
+        _publish_pair(stage, output, companion)
+    return count

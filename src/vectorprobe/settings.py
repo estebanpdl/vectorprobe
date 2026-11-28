@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from .schema import StudyError, integer, number, strings, table, text
 from .family_rules import check_generation
+from . import gateway_search
 
 
 # Endpoint and API identities shared by planning and the direct adapters.
@@ -23,7 +24,7 @@ SEARCH_KEYS = {
     "gemini": set(),
     "xai": set(),
     "mistral": {"tool_version"},
-    "openrouter": {"engine"},
+    "openrouter": set(gateway_search.FIELDS),
 }
 
 
@@ -65,6 +66,9 @@ def generation_settings(raw: dict, where: str) -> dict:
 
 def search_settings(raw: dict, provider: str, where: str) -> dict:
     values = table(raw, where, SEARCH_KEYS[provider]).copy()
+    if provider == "openrouter":
+        gateway_search.validate_options(values, where)
+        return values
     for key, value in values.items():
         if key == "max_uses":
             integer(value, f"{where}.{key}")
@@ -120,6 +124,8 @@ def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[T
             raise StudyError(f"{name}: select one literal model without a routing or search alias")
         route = text(opts["route"], f"{name}.route") if "route" in opts else None
         effective_search = search | search_settings(opts.get("search", {}), provider, f"{name}.search")
+        if provider == "openrouter":
+            gateway_search.validate_options(effective_search, f"{name}.search")
         price = opts.get("price")
         if "price" in opts:
             from .model_prices import operator_price

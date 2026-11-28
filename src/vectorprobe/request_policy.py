@@ -38,7 +38,12 @@ def _timeout(request, entry, generation, enabled, explicit):
         search = request["web_search"]
         tool_limit = request["search_options"].get("max_uses") if search else 0
         if search and request["provider"] == "openrouter":
-            tool_limit = 1
+            options = request["search_options"]
+            if options.get("engine") == "native" and not request["model"].startswith("anthropic/"):
+                tool_limit = None
+            steps = options.get("max_tool_calls")
+            if steps is not None:
+                tool_limit = min(steps, tool_limit) if tool_limit is not None else steps
         rounds = (tool_limit + 1) if tool_limit is not None else 2
         # For an uncapped tool loop the number of server turns is itself an assumption.
         seconds = (tokens + separate) * rounds + 300

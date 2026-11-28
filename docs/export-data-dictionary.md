@@ -1,6 +1,6 @@
 # Analytical export data dictionary
 
-Run `vectorprobe export study.toml summary.csv`, `vectorprobe export study.toml summary.xlsx` or `vectorprobe export CAMPAIGN_DIRECTORY summary.parquet`. Each command reads one SQLite snapshot in original admission order. The TOML locator needs only the study ID, run key and output directory. Use an existing directory for the destination. The command replaces the named summary after the complete file has been written.
+Run `vectorprobe export study.toml summary.csv`, `vectorprobe export study.toml summary.xlsx` or `vectorprobe export CAMPAIGN_DIRECTORY summary.parquet`. Each command reads one SQLite snapshot in original admission order and writes both the named summary and a `summary.sources` file with the same extension. The TOML locator needs only the study ID, run key and output directory. Use an existing directory for the destination.
 
 **One row represents one admitted cell.** Count rows before applying outcome filters. Cells omitted from a later study revision, unsupported conditions, pending sends, refusals and incomplete answers all retain their row. Join `run_id` and `job_id` to `results.jsonl`. Join the nullable `attempt_id` to the same job in `attempts.jsonl` for the selected attempt. This is the highest recorded ordinal, including a replacement that has yet to finish. The ordered `attempts` column also retains earlier sends and their costs. Published JSONL files can lag an interrupted run. Export uses the journal.
 
@@ -29,13 +29,13 @@ Excel calculates with about 15 significant digits. If a numeric cell needs more 
 
 ## Researcher view
 
-Export schema version 2 places the question, models, reasoning text and final answer first. Continue across the row for conditions, usage and costs. Join keys and receipt provenance appear at the end. CSV, XLSX and Parquet use the same ordered fields and retain the original admission order.
+Export schema version 4 adds the OpenRouter search settings from the saved request and the engines reported in the receipt. Source counts and ordered lists follow the conditions and outcome. CSV, XLSX and Parquet use the same ordered fields and retain the original admission order.
 
 ### Questions and answers
 
 | Columns in file order | Type | Meaning and source |
 | --- | --- | --- |
-| `schema_version` | Integer | Version 2 of the analytical export. The journal and JSONL projections retain their own versions. |
+| `schema_version` | Integer | Version 4 of the analytical export. The journal and JSONL projections retain their own versions. |
 | `study_id`, `query_id`, `language`, `narrative` | Text | Study and query identifiers, language, and the study-supplied narrative label. Pair translations using the study's intended prompt mapping. |
 | `prompt`, `system_prompt` | Text | Frozen user and optional system instructions from the effective request. |
 | `provider`, `requested_model`, `returned_model`, `returned_model_version` | Text | Assigned adapter and model, followed by the model and version the provider actually reported. Either returned field can be absent. |
@@ -51,6 +51,42 @@ Export schema version 2 places the question, models, reasoning text and final an
 | `search_requested`, `search_observed` | Flag, text | Assigned search condition and evidence of tool use in the receipt. |
 | `reasoning_requested`, `reasoning_condition`, `echoed_effort`, `reasoning_observed` | Flag, text, text, text | Explicit binary assignment, saved condition (on, off or provider_default), returned effort and observed reasoning use. An omitted assignment has a null flag. |
 | `status`, `finish_reason`, `reason`, `error_class` | Text | Normalized cell outcome, provider finish reason, outcome explanation and error classification. Correctness is assessed by the study. |
+
+### Sources in the cell summary
+
+| Columns in file order | Type | Meaning |
+| --- | --- | --- |
+| `source_count`, `cited_count`, `media_count` | Integer | Total distinct HTTP(S) URLs across all kinds, the subset cited in the answer, and the subset classified as media. Each count is zero for a recorded empty list and null when occurrence evidence is missing. |
+| `source_domains` | Text | Unique source hostnames in first-source order, one per line. Both this field and the sources file's `domain` strip one leading `www.` and preserve other subdomains. |
+| `source_urls` | Text | Verbatim URLs, one per line in first-occurrence order. Query strings, fragments and redirect URLs are preserved. |
+| `source_kinds` | Text | One kind per line, aligned with `source_urls` and the ranks in the sources file. Media URLs are included and counted separately in `media_count`. |
+| `source_titles` | Text | Same order as URLs. A blank line represents a missing title. An entirely untitled group is null. Internal title line breaks become spaces here. The sources file preserves the supplied title. |
+
+### Sources file
+
+Each row represents one exact URL in one selected attempt. Repeated mentions of the same URL in that attempt share a rank. The same URL in another cell has its own row. Use `kind = cited` to count article citations and `kind = media` to inspect thumbnails separately. A source can appear in a search-off answer. The search-usage fields describe whether a tool ran.
+
+| Columns in file order | Meaning |
+| --- | --- |
+| `run_id`, `job_id`, `attempt_id` | Join keys for the campaign, cell and selected attempt in the main file. |
+| `study_id`, `query_id`, `language`, `provider`, `requested_model` | Study assignment copied from the cell. |
+| `search_requested`, `reasoning_requested`, `reasoning_condition`, `repetition_index` | Search and reasoning flags, effective comparison label and original one-based repetition within this campaign. |
+| `rank`, `kind`, `title`, `url`, `domain`, `path` | One-based order of first appearance, best supported classification, first available title, original URL, source hostname and the provider field that supports the classification. |
+
+The four kinds are `cited`, `search_result`, `media` and `unknown`. An explicit media classification takes priority for image assets. For other URLs, answer evidence takes priority over a returned result, and a recognized result takes priority over unknown evidence. Each occurrence retains its own raw kind and path in `search_occurrences`. The sources file also has headers and fixed types for campaigns with zero sources. Its Excel sheets are named `Sources 1`, `Sources 2` and so on.
+
+The evidence for `cited` differs by provider, so cited shares cannot be compared directly across providers.
+
+| Provider | Evidence used to classify URLs |
+| --- | --- |
+| OpenAI | Answer text links and message URL annotations are cited. Web-search action sources and opened URLs are search results until the answer cites them. [Web search](https://developers.openai.com/api/docs/guides/tools-web-search) |
+| Anthropic | Text-block citations and answer links are cited. Web-search result blocks supply returned sources. [Web search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) |
+| Gemini | A grounding support points to a chunk in the same candidate. That link, answer URLs and citation metadata supply citations. Grounding chunks can also be returned without citation. The link stays verbatim. A supplied web domain or a hostname-shaped web title identifies the publisher when available. Otherwise the URL hostname is used. Rendered search suggestions and reporting links remain in the raw occurrences. [GenerateContent](https://aistudio.google.com/api-reference/generate-content) |
+| xAI | Assistant answer links and message citations with a text span are cited. Tool-role citations, web-tool output and the response-wide source list alone supply returned sources. A message citation of uncertain attachment remains unknown. [Citations](https://docs.x.ai/developers/tools/citations) |
+| Mistral | Final message reference chunks and text links are cited. Web connector execution results supply returned sources. Structured JSON embedded in a tool result can supply article titles and identify favicons or thumbnails. [Web search](https://docs.mistral.ai/studio/agents/agent-tools/websearch) |
+| OpenRouter | Responses-style answer annotations and links are cited. A URL annotation marked `uncited: true` and web action sources are returned results. [Web search](https://openrouter.ai/docs/guides/features/server-tools/web-search) |
+
+Media fields and the Brave image proxy identify image assets. An unrecognized field with a valid HTTP(S) URL remains `unknown`. Export uses saved receipts and never visits links or resolves redirects.
 
 ### Token and search usage
 
@@ -82,7 +118,9 @@ Export schema version 2 places the question, models, reasoning text and final an
 | `requested_route`, `returned_upstream`, `reported_provider`, `endpoint_model`, `served_tag`, `route_evidence` | Text | Requested endpoint pin, returned upstream, reported provider, endpoint model, served tag and evidence quality. A provider name alone cannot establish the served tag. |
 | `allow_fallbacks`, `zdr_required`, `zdr_reported` | Flag | Routing policy, required zero-data retention and explicit receipt evidence. |
 | `search_sent`, `search_scope`, `search_mechanism`, `search_version`, `search_off_condition_evidence` | Flag, text, text, text, flag | Evidence the tool definition was sent, its scope, mechanism, version and any evidence on an off condition. |
-| `search_signal_count`, `search_occurrence_count`, `search_occurrences` | Integers, list | Lengths of normalized signals and occurrences, then ordered occurrences with kind, path, URL and title, including duplicates. Raw signals are accessible by job and attempt. |
+| `openrouter_search_settings` | JSON | Engine, mode, max_results, max_uses and max_tool_calls in the saved gateway request. An omitted field reads `provider default`. A null means that the saved request contains no gateway search tool. Check `search_sent` separately for delivery. |
+| `reported_search_engines` | String list | Engine labels observed in the gateway receipt, in order. An empty list means the receipt supplied no labels. |
+| `search_signal_count`, `search_occurrence_count`, `search_occurrences` | Integers, list | Lengths of normalized signals and occurrences, then ordered occurrences with their original kind, path, URL, title and derived `source_kind`. Repeated and non-source occurrences are retained. Raw records, attachment spans and signals are accessible by job and attempt. |
 | `reasoning_effective_enabled`, `reasoning_provider_default` | Flag, JSON | Resolved enablement and dated model or endpoint default. |
 | `reasoning_controls`, `reasoning_control_origins`, `reasoning_controls_sent` | JSON | Saved settings, origins and controls evidenced as sent. An empty sent object records omission in a delivered request. Null indicates missing evidence. |
 | `reasoning_capture`, `reasoning_capture_origin`, `reasoning_capture_sent` | JSON, text, JSON | Visibility options, their source and options evidenced as sent. |

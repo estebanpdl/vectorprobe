@@ -149,7 +149,8 @@ def _gateway_targets(study, admitted):
                 catalog = gateway_catalog.read_snapshot(path if path and path.exists() else gateway_catalog.BUNDLED)
             try:
                 facts = gateway_catalog.select_endpoint(catalog, target.model, target.route, zdr, target.generation,
-                                                        any(study.search), reasoning=study.reasoning, searches=study.search)
+                                                        any(study.search), reasoning=study.reasoning, searches=study.search,
+                                                        options=target.search)
             except StudyError as exc:
                 if study.reasoning == (None,):
                     raise
@@ -220,7 +221,7 @@ def compile_plan(study: Study) -> Plan:
                 if prior and prior.request["adapter"] != "unimplemented/1" and same_intent(prior.request, request):
                     a = prior.admission
                     if (a.language, a.narrative, a.variant, a.tags) == (query.language, query.narrative, query.variant, query.tags):
-                        if "reasoning" not in prior.request:
+                        if "reasoning" not in prior.request or (target.provider == "openrouter" and search):
                             cells.append(prior)
                             continue
                         mapping = offline_mapping(prior.request)

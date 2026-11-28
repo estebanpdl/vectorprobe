@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass, field
 
+from ..gateway_search import recorded_settings
 from .capabilities import sent_tool
 from . import route_search
 from .route_search import indexed_objects as _objects
@@ -248,7 +249,7 @@ def search_record(request, delivery, evidence, scope):
     observed = "unknown" if delivery in ("received", "received_error", "missing") else "not_applicable"
     routing = {}
     if request["provider"] == "openrouter":
-        routing = {"configured_engine": version,
+        routing = {"configured_engine": version, "settings": recorded_settings(request.get("wire")),
                    "reported_engines": [s["raw"] for s in (evidence or {}).get("signals", [])
                                         if s["type"] == "returned_search_engine"]}
     return {"requested": requested, "scope": scope, "sent": sent, "mechanism": mechanism, "version": version, **routing,

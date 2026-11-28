@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from ..adapter import Outcome
 from ..pricing import money, usd
-from ..gateway_catalog import SEARCH_ENGINE, endpoint_alias
+from ..gateway_catalog import endpoint_alias
 from .capabilities import sent_tool
 
 
@@ -110,11 +110,10 @@ def gateway_mismatches(request, body, header_upstream=None):
             or metadata.get("strategy") == "fallback"):
         mismatches.append("gateway reported fallback or multiple attempts")
     _, sent_engine = sent_tool(request)
-    expected_engine = sent_engine or SEARCH_ENGINE
     for item in objects(body.get("output")):
         if item.get("type") == "openrouter:web_search":
             engine = item.get("engine") or obj(item.get("action")).get("engine")
-            if isinstance(engine, str) and engine != expected_engine:
+            if sent_engine and isinstance(engine, str) and engine != sent_engine:
                 mismatches.append("returned search engine " + engine)
     return list(dict.fromkeys(mismatches))
 

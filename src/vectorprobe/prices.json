@@ -1,6 +1,12 @@
 {
-  "version": "2026-11-27.1",
+  "version": "2026-11-27.2",
   "openrouter_endpoint_prices": true,
+  "openrouter_search": {
+    "date": "2026-11-27",
+    "source": "https://openrouter.ai/tool/web-search/",
+    "exa_usd_per_call": {"instant": "0.007", "fast": "0.007", "auto": "0.007", "deep-lite": "0.012", "deep": "0.012", "deep-reasoning": "0.015"},
+    "included_results": 10, "usd_per_extra_result": "0.001", "default_results": 5
+  },
   "currency": "USD",
   "reasoning_estimate": {
     "date": "2026-11-26", "source": "Illustrative short-answer reasoning comparison",
@@ -289,10 +295,8 @@
       "effective": null,
       "sources": ["https://openrouter.ai/api/v1/models/mistralai/mistral-small-2603/endpoints", "https://openrouter.ai/pricing", "https://openrouter.ai/tool/web-search/", "https://openrouter.ai/docs/guides/features/server-tools/web-search", "https://openrouter.ai/docs/guides/routing/provider-selection"],
       "usd_per_million": {"input": "0.15", "cached": "0.015", "output": "0.60"},
-      "usd_per_search": "0.007",
-      "search_engine": "exa",
-      "enforced_search_unit": "invocation",
-      "search_unit": "One Exa fast search request, with one allowed use, one result and one server-tool step. Failed attempts can incur tool fees.",
+      "usd_per_search": null,
+      "search_unit": "Server-tool search priced by engine, mode and returned results.",
       "input_limit": 262144,
       "output_limit": 209715,
       "token_rules": "Only the mistral/zdr endpoint has these snapshot rates. Cache reads are discounted. Cache-write prices are unpublished. The gateway can select an account-provided upstream key whose invoice is separate. A gateway credit charge settles the attempt only when it covers the upstream and tools."
@@ -314,10 +318,8 @@
         "https://openrouter.ai/docs/guides/routing/provider-selection"
       ],
       "usd_per_million": {"input": "0.25", "cached": "0.05", "output": "1.00"},
-      "usd_per_search": "0.007",
-      "search_engine": "exa",
-      "enforced_search_unit": "invocation",
-      "search_unit": "One Exa fast search invocation. The request permits one use, one result and one server-tool step. Failed model attempts can incur the tool fee.",
+      "usd_per_search": null,
+      "search_unit": "Server-tool search priced by engine, mode and returned results.",
       "input_limit": 1048576,
       "output_limit": 131072,
       "token_rules": "The input bound uses the full Nebius FP4 context window. Cache reads have a published discount. Cache-write pricing is unpublished. The endpoint pin does not identify the account billed for inference."

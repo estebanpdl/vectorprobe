@@ -1,7 +1,7 @@
 from dataclasses import replace
 from decimal import Decimal
 import json
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import httpx
 
@@ -51,9 +51,9 @@ class BeamTests(StudyCase):
                 self.assertEqual((receipt["status"], receipt["returned_upstream"]), ("answered", NEBIUS))
                 self.assertEqual(receipt["search"]["sent"], search)
                 if search:
-                    self.assertEqual(wire["tools"], [{"type": "openrouter:web_search", "parameters": {
-                        "engine": "exa", "mode": "fast", "max_uses": 1, "max_results": 1}}])
-                    self.assertEqual((wire["tool_choice"], wire["max_tool_calls"]), ("auto", 1))
+                    self.assertEqual(wire["tools"], [{"type": "openrouter:web_search", "parameters": {"engine": "exa"}}])
+                    self.assertEqual(wire["tool_choice"], "auto")
+                    self.assertNotIn("max_tool_calls", wire)
                     self.assertEqual((receipt["search"]["version"], receipt["search"]["observed"]), ("exa", "used"))
                 else:
                     self.assertTrue({"tools", "tool_choice", "max_tool_calls"}.isdisjoint(wire))
@@ -74,6 +74,7 @@ class BeamTests(StudyCase):
 
     def test_exported_gateway_evidence_distinguishes_the_endpoint_from_the_vendor(self):
         config = MATRIX.replace(MODELS["openrouter"], BEAM).replace("mistral/zdr", NEBIUS)
+        config += '\n[providers.openrouter.search]\nengine="exa"\n'
         study = self.study(config)
         cases = {
             "exact": (NEBIUS, "exact_endpoint"), "vendor": ("Nebius", "provider_only"),
@@ -135,8 +136,11 @@ class BeamTests(StudyCase):
             self.assertIsNone(quote(req, prices).bound)
             self.assertIsNone(snapshot(previous, req)["entry"])
             self.assertIsNone(snapshot(current, req | {"route": "coreweave/nvfp4"})["entry"])
+        archived = load_catalog(BUILTIN.with_name("prices-2026-11-27.1.json"))
         for entry in previous["entries"]:
-            self.assertIn(entry, current["entries"])
+            self.assertIn(entry, archived["entries"])
+            if entry["provider"] != "openrouter":
+                self.assertIn(entry, current["entries"])
 
     def test_earlier_implicit_beam_zdr_retains_the_original_requests(self):
         config = MATRIX.replace(MODELS["openrouter"], BEAM).replace("mistral/zdr", NEBIUS).replace('transport="direct"', 'transport="fake"')
@@ -158,8 +162,12 @@ class BeamTests(StudyCase):
     def test_existing_mistral_pair_keeps_its_identities_and_saved_catalog(self):
         config = MATRIX.replace('transport="direct"', 'transport="fake"')
         previous = self.study(config + f'\n[budget]\nprice_catalog="{PREVIOUS_CATALOG.as_posix()}"\n')
-        old = compile_plan(replace(previous, targets=(previous.targets[-1],)))
-        publish(old, Mock(side_effect=lambda wire: http_body("openrouter", "tools" in wire)), silent)
+        old_tool = {"type": "openrouter:web_search", "parameters": {
+            "engine": "exa", "mode": "fast", "max_uses": 1, "max_results": 1}}
+        with patch("vectorprobe.gateway_search.wire_fields", return_value={
+                "tools": [old_tool], "tool_choice": "auto", "max_tool_calls": 1}):
+            old = compile_plan(replace(previous, targets=(previous.targets[-1],)))
+            publish(old, Mock(side_effect=lambda wire: http_body("openrouter", "tools" in wire)), silent)
         current = self.study(config)
         plan = compile_plan(replace(current, targets=(current.targets[-1],)))
         comparison = preview(plan)
