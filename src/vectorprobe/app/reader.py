@@ -6,8 +6,8 @@ import sys
 import streamlit as st
 
 from vectorprobe.app.data import ExportError, load_study
-from vectorprobe.app.pages import coverage, read, sources
 from vectorprobe.app.presentation import counts_line, secondary_text
+from vectorprobe.app.views import coverage, read, sources
 
 
 def show_reader() -> None:
