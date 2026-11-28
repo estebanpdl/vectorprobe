@@ -34,4 +34,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 vectorprobe = ["prices.json", "prices-*.json", "openrouter-models.json", "openrouter-model-aliases.json"]
-"vectorprobe.app" = [".streamlit/config.toml", "theme/*.css", "static/fonts/*.woff2", "static/fonts/LICENSES/*.txt"]
+"vectorprobe.app.streamlit_app" = [".streamlit/config.toml", "theme/*.css", "static/fonts/*.woff2", "static/fonts/LICENSES/*.txt"]

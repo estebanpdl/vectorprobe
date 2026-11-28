@@ -202,7 +202,7 @@ class ReaderViewTests(TestCase):
 import os
 from pathlib import Path
 from vectorprobe.app.data import load_study
-from vectorprobe.app.pages.coverage import show
+from vectorprobe.app.views.coverage import show
 show(load_study(Path({str(self.study)!r})), lambda link: None, True)
 """)
         with sitecustomize.loopback_tcp():
@@ -372,7 +372,7 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         app = AppTest.from_string(f"""
 from pathlib import Path
 from vectorprobe.app.data import load_study
-from vectorprobe.app.pages.coverage import show
+from vectorprobe.app.views.coverage import show
 show(load_study(Path({str(self.study)!r})), lambda link: None, True)
 """)
         with sitecustomize.loopback_tcp():
@@ -397,7 +397,7 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         coverage = AppTest.from_string(f"""
 from pathlib import Path
 from vectorprobe.app.data import load_study
-from vectorprobe.app.pages.coverage import show
+from vectorprobe.app.views.coverage import show
 show(load_study(Path({path!r})), lambda link: None, True)
 """)
         with sitecustomize.loopback_tcp():

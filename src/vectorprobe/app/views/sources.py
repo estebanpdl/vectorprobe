@@ -246,10 +246,3 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None]) -> None:
             _where_it_appears(question, group, conditions)
             _show_rows(group.rows, question, len(questions) > 1, open_cell)
     secondary_text(SOURCE_CAVEAT)
-
-
-if __name__ == "__main__":
-    # A cold direct visit can enter through Streamlit's legacy pages discovery.
-    from vectorprobe.app.reader import show_reader
-
-    show_reader()

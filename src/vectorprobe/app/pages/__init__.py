@@ -1,1 +1,0 @@
-"""Study reader views."""

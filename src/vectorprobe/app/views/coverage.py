@@ -4,7 +4,6 @@ from collections import defaultdict
 from collections.abc import Callable
 from functools import lru_cache
 from itertools import product
-from pathlib import Path
 import tomllib
 
 import pandas as pd
@@ -16,6 +15,7 @@ from ..presentation import (
     MATRIX_CONDITION_WIDTH, MATRIX_ROUTE_WIDTH, MATRIX_ROW_HEIGHT, OTHER_OUTCOME, OUTCOMES,
     counts_line, is_visible, question_panel, secondary_text,
 )
+from ..streamlit_app import APP_DIR
 
 
 LEDGER_PRECISION_WIDTH = 76
@@ -49,7 +49,7 @@ export default function ({ parentElement, data, setStateValue }) {
 
 @lru_cache(maxsize=1)
 def _themes():
-    with (Path(__file__).resolve().parents[1] / ".streamlit" / "config.toml").open("rb") as file:
+    with (APP_DIR / ".streamlit" / "config.toml").open("rb") as file:
         return tomllib.load(file)["theme"]
 
 
