@@ -17,7 +17,7 @@ from vectorprobe.cli import main
 from vectorprobe.exports import summary_row
 
 
-APP = Path(__file__).resolve().parents[1] / "src/vectorprobe/app"
+APP = Path(__file__).resolve().parents[1] / "src/vectorprobe/app/streamlit_app"
 START = datetime(2025, 1, 1, tzinfo=timezone.utc)
 SOURCE_SCHEMA = pa.schema([(key, pa.string()) for key in ("run_id", "job_id", "attempt_id", "kind", "url")]
                           + [("rank", pa.int64())])

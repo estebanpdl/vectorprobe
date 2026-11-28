@@ -12,7 +12,7 @@ The qualified Windows x64 environment uses Python 3.14.7, Streamlit 1.66.1, pand
 
 ## Files and entry points
 
-The installed application is the `vectorprobe.app` package under `src/vectorprobe/app/`. This lets the launcher find the same script, views, configuration and fonts in a wheel or an editable checkout, from any working directory. `reader.py` loads the study and registers Read, Sources and Coverage through Streamlit navigation. The active theme lives in `.streamlit/config.toml`, the reading stylesheet in `theme/reading.css` and the locally served font files and licences in `static/fonts/`.
+The installed application is the `vectorprobe.app` package under `src/vectorprobe/app/`. The launcher uses `streamlit_app/` as the working directory in both wheel and editable installations. Its `reader.py` loads the study and registers Read, Sources and Coverage through Streamlit navigation. The same directory holds `.streamlit/config.toml`, `theme/reading.css` and the locally served font files and licences in `static/fonts/`.
 
 ## Export interface
 

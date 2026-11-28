@@ -22,11 +22,12 @@ SDK_MODULES = {"openai": "openai", "anthropic": "anthropic", "google-genai": "go
                "xai-sdk": "xai_sdk", "mistralai": "mistralai.client", "openrouter": "openrouter"}
 
 
-def build_wheel(destination: Path) -> Path:
-    # Use a clean build tree so renamed modules cannot carry over from an earlier wheel.
-    source = destination / "source"
+def copy_project_source(source: Path) -> None:
     copytree(ROOT / "src", source / "src", ignore=ignore_patterns("__pycache__", "*.egg-info"))
     copy2(ROOT / "pyproject.toml", source)
+
+
+def build_wheel(source: Path, destination: Path) -> Path:
     env = dict(os.environ, PYTHONPATH=str(Path(sitecustomize.__file__).parent),
                PIP_DISABLE_PIP_VERSION_CHECK="1", PIP_NO_INDEX="1", PIP_CONFIG_FILE=os.devnull)
     command = [sys.executable, "-m", "pip", "wheel", "--no-index", "--no-cache-dir", "--no-deps",
@@ -42,7 +43,9 @@ class PackagingTests(TestCase):
     def test_wheel_declares_runtime_dependencies_and_console(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
         with TemporaryDirectory() as dest:
-            with ZipFile(build_wheel(Path(dest))) as archive:
+            source = Path(dest) / "source"
+            copy_project_source(source)
+            with ZipFile(build_wheel(source, Path(dest))) as archive:
                 name, = (p for p in archive.namelist() if p.endswith(".dist-info/METADATA"))
                 wheel_metadata = BytesParser().parsebytes(archive.read(name))
                 requirements = {Requirement(r) for r in wheel_metadata.get_all("Requires-Dist", [])}
