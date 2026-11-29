@@ -144,3 +144,15 @@ In `results.jsonl` and `attempts.jsonl`, each corrected attempt carries an entry
 Reusing the study ID and run key preserves existing rows. Validation reports matching cells, previously admitted cells omitted from this invocation, and additions. A changed request, label or capability on an existing coordinate requires a new run key. Publication stages a complete local file. An interrupted writer may leave `results.jsonl.tmp`. Preserve the published results and remove the temporary file only after confirming the writer has stopped.
 
 Exit code 0 means the local preview succeeded or execution finished, including planned unverified cells. Exit code 1 indicates an error, unknown outcome, incomplete response, truncation or pending work such as a cap stop. Exit code 2 indicates invalid arguments, an invalid study, a campaign conflict or a local configuration or storage error.
+
+## Run the offline tests
+
+Use the project environment from the repository root. Run the saved-campaign and installed CLI compatibility gate with the locked dependencies.
+
+```sh
+python -m tests tests.test_saved_campaigns tests.test_offline_entrypoints
+```
+
+The runner accepts standard `unittest` arguments. Use `python -m tests tests.test_study` for one module or `python -m tests discover` for discovery. It installs the socket guard before collecting tests and gives console subprocesses the same guard. Each invocation uses a fresh credential home and scratch directory beside the checkout. To select another scratch parent, set `VECTORPROBE_TEST_TMPDIR` to an existing writable directory outside the checkout.
+
+The gate compares disposable copies of historical journals with frozen projection and export files. The wheel check builds and installs locally, uses the environment’s existing dependencies, and exercises both CLI entry points from a separate directory. [Fixture inventory and producer commits](tests/fixtures/campaigns/README.md)
