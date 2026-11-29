@@ -83,47 +83,56 @@ def _serve_reader(package: Path, study: Path):
                 process.wait()
 
 
-def _first_visit(package: Path, study: Path, link: str):
+@contextmanager
+def _reader_session(port: int):
+    from websockets.sync.client import connect
+
+    with socket.create_connection(("127.0.0.1", port), timeout=3) as client, connect(
+        f"ws://127.0.0.1:{port}/_stcore/stream", sock=client, subprotocols=["streamlit"], close_timeout=2,
+    ) as session:
+        yield session
+
+
+def _visit(session, link: str):
     from streamlit.proto.BackMsg_pb2 import BackMsg
     from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
-    from websockets.sync.client import connect
 
     target = urlsplit(link)
     request = BackMsg()
     request.rerun_script.page_name = target.path.lstrip("/")
     request.rerun_script.query_string = target.query
+    session.send(request.SerializeToString())
+    deadline = monotonic() + 20
+    elements = []
+    while monotonic() < deadline:
+        reply = ForwardMsg.FromString(session.recv(timeout=deadline - monotonic()))
+        kind = reply.WhichOneof("type")
+        if kind == "page_not_found":
+            raise AssertionError(f"Streamlit could not find {target.path}.")
+        if kind == "delta" and reply.delta.HasField("new_element"):
+            element = reply.delta.new_element
+            if element.HasField("exception"):
+                raise AssertionError(f"{element.exception.type}: {element.exception.message}")
+            elements.append(element)
+        if kind == "script_finished":
+            if reply.script_finished == ForwardMsg.FINISHED_SUCCESSFULLY:
+                return elements
+            if reply.script_finished != ForwardMsg.FINISHED_EARLY_FOR_RERUN:
+                raise AssertionError(f"The reader finished with status {reply.script_finished}.")
+    raise TimeoutError(f"The reader did not finish visiting {target.path}.")
+
+
+def _first_visit(package: Path, study: Path, link: str):
     with sitecustomize.loopback_tcp(), _serve_reader(package, study) as (url, local, port):
         with local.open(url + link, timeout=3) as response:
             if response.status != 200:
-                raise AssertionError(f"The reader returned HTTP {response.status} for {target.path}.")
+                raise AssertionError(f"The reader returned HTTP {response.status} for {link}.")
         font = "/app/static/fonts/commissioner-latin-wght-normal.woff2"
         with local.open(url + font, timeout=3) as response:
             if response.read(4) != b"wOF2":
                 raise AssertionError("The reader did not serve the configured font.")
-        with socket.create_connection(("127.0.0.1", port), timeout=3) as client, connect(
-            f"ws://127.0.0.1:{port}/_stcore/stream", sock=client, subprotocols=["streamlit"], close_timeout=2,
-        ) as session:
-            session.send(request.SerializeToString())
-            deadline = monotonic() + 20
-            elements = []
-            while monotonic() < deadline:
-                reply = ForwardMsg.FromString(session.recv(timeout=deadline - monotonic()))
-                kind = reply.WhichOneof("type")
-                if kind == "page_not_found":
-                    raise AssertionError(f"Streamlit could not find {target.path}.")
-                if kind == "delta" and reply.delta.HasField("new_element"):
-                    element = reply.delta.new_element
-                    if element.HasField("exception"):
-                        raise AssertionError(f"{element.exception.type}: {element.exception.message}")
-                    elements.append(element)
-                if kind == "script_finished":
-                    if reply.script_finished == ForwardMsg.FINISHED_EARLY_FOR_RERUN:
-                        elements.clear()
-                    elif reply.script_finished == ForwardMsg.FINISHED_SUCCESSFULLY:
-                        return elements
-                    else:
-                        raise AssertionError(f"The reader finished with status {reply.script_finished}.")
-            raise TimeoutError("The packaged reader did not finish the first visit.")
+        with _reader_session(port) as session:
+            return _visit(session, link)
 
 
 @skipUnless(find_spec("streamlit"), "requires the reader extra")
@@ -168,6 +177,22 @@ class ReaderRouteTests(TestCase):
             self.assertIn("vectorprobe/app/pages/coverage.py", archive.namelist())
             archive.extractall(package)
         self._check_first_visits(package)
+
+    def test_navigation_emits_only_loaded_study_counts(self):
+        with sitecustomize.loopback_tcp(), _serve_reader(self.source / "src", self.study) as (_, _, port):
+            with _reader_session(port) as session:
+                _visit(session, "/")
+                for route, title in (("/sources", "Sources"), ("/coverage", "Coverage"), ("/", "Read")):
+                    with self.subTest(route=route):
+                        elements = _visit(session, route)
+                        self.assertIn(title, [item.heading.body for item in elements if item.HasField("heading")])
+                        counts = [
+                            item.markdown.body for item in elements
+                            if item.HasField("markdown") and "\u00a0answered · " in item.markdown.body
+                        ]
+                        # Check the stream, including elements removed before the page settles.
+                        self.assertFalse(any(line.startswith("—\u00a0cells · ") for line in counts), counts)
+                        self.assertTrue(any(line.startswith("4\u00a0cells · 4\u00a0answered · ") for line in counts), counts)
 
     def _check_first_visits(self, package: Path):
         for route, title in (("/coverage", "Coverage"), ("/sources", "Sources")):
