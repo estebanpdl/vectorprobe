@@ -1,0 +1,108 @@
+"""Offline interpreter, installed console and wheel contracts."""
+
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+from shutil import copy2
+import subprocess
+import sys
+import venv
+
+from tests.network_guard import sitecustomize
+from vectorprobe.adapter import fake_transport
+from vectorprobe.runner import resume
+from .support import EXAMPLE, StudyCase
+from .test_campaign import silent
+from .test_packaging import ROOT, build_wheel, copy_project_source
+from .test_saved_campaigns import unpack_campaign
+
+
+CATALOGS = ("prices.json", "prices-2026-11-26.2.json", "prices-2026-11-27.1.json",
+            "openrouter-models.json", "openrouter-model-aliases.json")
+PROBE = """
+import os, sys
+from pathlib import Path
+try:
+    sys.audit("socket.connect", None, ("192.0.2.1", 443))
+except AssertionError as exc:
+    assert "network disabled" in str(exc)
+else:
+    raise RuntimeError("offline network guard missing")
+home = Path(os.environ["VECTORPROBE_HOME"])
+assert home.is_absolute()
+print(home)
+"""
+
+
+class OfflineEntrypointTests(StudyCase):
+    def child(self, command, env, code=0):
+        result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result.stdout, result.stderr
+
+    def test_targeted_import_overrides_inherited_home_and_guards_children(self):
+        decoy = self.root / "parent-store"
+        env = dict(os.environ, PYTHONPATH=str(ROOT), VECTORPROBE_HOME=str(decoy),
+                   VECTORPROBE_TEST_TMPDIR=str(self.root))
+        script = ("import tests.test_study\n" + PROBE + "\nimport subprocess\n"
+                  f"os.environ['VECTORPROBE_HOME'] = {str(decoy)!r}\n"
+                  f"print(subprocess.check_output([sys.executable, '-c', {PROBE!r}], text=True).strip())")
+        stdout, _ = self.child([sys.executable, "-c", script], env)
+        parent, child = map(Path, stdout.splitlines())
+        self.assertEqual(parent, child)
+        self.assertTrue(parent.is_relative_to(self.root))
+        self.assertNotEqual(parent, decoy)
+        self.assertFalse(parent.parent.exists())
+        self.assertFalse(decoy.exists())
+
+    def test_isolated_wheel_console_and_module_from_foreign_directory(self):
+        self.assertFalse(self.root.resolve().is_relative_to(ROOT))
+        env = dict(os.environ, PYTHONPATH=str(Path(sitecustomize.__file__).parent),
+                   PIP_NO_INDEX="1", PIP_CONFIG_FILE=os.devnull, PIP_DISABLE_PIP_VERSION_CHECK="1")
+        self.child([sys.executable, "-c", PROBE], env)
+        source = self.root / "source"
+        copy_project_source(source)
+        wheel = build_wheel(source, self.root)
+        prefix = self.root / "installed"
+        venv.EnvBuilder(with_pip=False, system_site_packages=True).create(prefix)
+        scripts = prefix / ("Scripts" if os.name == "nt" else "bin")
+        python = scripts / ("python.exe" if os.name == "nt" else "python")
+        console = scripts / ("vectorprobe.exe" if os.name == "nt" else "vectorprobe")
+        self.child([sys.executable, "-m", "pip", "--python", str(python), "install",
+                    "--no-index", "--no-deps", "--no-cache-dir", "--ignore-installed", str(wheel)], env)
+        # Shared dependencies come from the locked environment. Prove the application,
+        # worker and every bundled catalog resolve to the wheel inside the private prefix.
+        probe = PROBE + """
+import json
+from hashlib import sha256
+from importlib.resources import files
+from vectorprobe.providers import worker
+prefix = Path(sys.argv[1])
+assert Path(worker.__file__).resolve().is_relative_to(prefix)
+resources = files("vectorprobe")
+assert Path(resources).resolve().is_relative_to(prefix)
+print(json.dumps({name: sha256(resources.joinpath(name).read_bytes()).hexdigest() for name in sys.argv[2:]}))
+"""
+        stdout, _ = self.child([str(python), "-c", probe, str(prefix), *CATALOGS], env)
+        self.assertEqual(json.loads(stdout.splitlines()[-1]),
+                         {name: sha256((ROOT / "src/vectorprobe" / name).read_bytes()).hexdigest() for name in CATALOGS})
+
+        def both(args, code=0):
+            cli = self.child([str(console), *args], env, code)
+            module = self.child([str(python), "-m", "vectorprobe", *args], env, code)
+            self.assertEqual(cli, module)
+            return cli[0]
+
+        example = copy2(EXAMPLE, self.root / "example.toml")
+        self.assertIn("16 cells", both(["validate", str(example)]))
+        self.assertIn("24 cells", both(["validate", str(example), "--runs", "3"]))
+        both(["validate", str(example), "--unknown-option"], code=2)
+        study, directory = unpack_campaign("interrupted", self.root / "saved")
+        for locator in (study, directory):
+            both(["export", str(locator), str(self.root / "cells.csv")])
+            for name in ("cells.csv", "cells.sources.csv"):
+                self.assertEqual((self.root / name).read_bytes(), (study.parent / "expected" / name).read_bytes())
+        resume(study, fake_transport, silent)
+        for locator in (study, directory):
+            self.assertIn("outcome_unknown=1", both(["resume", str(locator)], code=1))

@@ -2,12 +2,13 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+import atexit
 import os
+from pathlib import Path
 import socket
 import sys
+import tempfile
 
-# Fail closed when a test forgot its temporary credential home.
-os.environ.setdefault("VECTORPROBE_HOME", "offline-tests-require-an-absolute-temporary-home")
 if __name__ == "sitecustomize":
     # A guard loaded at interpreter startup must share the test's loopback scope.
     sys.modules.setdefault("tests.network_guard.sitecustomize", sys.modules[__name__])
@@ -40,3 +41,18 @@ def _deny_socket(event, arguments):
 
 
 sys.addaudithook(_deny_socket)
+
+# A console child shares the lifetime of the test process that created the
+# scratch directory. Never adopt an ambient credential home, even in a child.
+os.environ["VECTORPROBE_HOME"] = "offline-tests-require-an-absolute-temporary-home"
+scratch_parent = Path(os.environ.get("VECTORPROBE_TEST_TMPDIR", Path(__file__).resolve().parents[3])).resolve()
+scratch = Path(os.environ.get("_VECTORPROBE_TEST_SESSION", ""))
+if scratch.parent != scratch_parent or not scratch.name.startswith(".vectorprobe-tests-") or not scratch.is_dir():
+    _temporary = tempfile.TemporaryDirectory(prefix=".vectorprobe-tests-", dir=scratch_parent)
+    atexit.register(_temporary.cleanup)
+    scratch = Path(_temporary.name)
+    os.environ["_VECTORPROBE_TEST_SESSION"] = str(scratch)
+tempfile.tempdir = str(scratch)
+for name in ("TMPDIR", "TEMP", "TMP"):
+    os.environ[name] = str(scratch)
+os.environ["VECTORPROBE_HOME"] = str(scratch / "credentials")
