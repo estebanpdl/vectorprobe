@@ -21,14 +21,10 @@ def show_reader() -> None:
         st.info("No study selected. Open a study folder with `vectorprobe app STUDY_FOLDER`.")
         return
 
-    loading = st.empty()
     try:
-        with loading.container():
-            counts_line(None, key="study-counts-loading")
-            with st.spinner("Reading the study exports…"):
-                study = load_study(study_path)
+        with st.spinner("Reading the study exports…"):
+            study = load_study(study_path)
     except ExportError as exc:
-        loading.empty()
         st.title("Vectorprobe")
         counts_line(None)
         st.error("This study's exports can't be read.")
@@ -36,7 +32,6 @@ def show_reader() -> None:
         if st.button("Reload"):
             st.rerun()
         return
-    loading.empty()
 
     if not study.takes:
         st.title("Vectorprobe")
