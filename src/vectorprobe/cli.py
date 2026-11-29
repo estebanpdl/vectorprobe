@@ -12,7 +12,7 @@ from .auth.schema import AuthError
 from .campaign import Preview, preview
 from .exports import export_campaign, sources_path
 from .planner import Plan, compile_plan
-from .preflight import format_balance, proposal_costs, resume_costs, show_fixture_spend
+from .preflight import format_balance, proposal_costs, resume_costs, show_fixture_spend, show_gateway_pools
 from .reconcile import reconcile
 from .results import results_path
 from .runner import publish, resume
@@ -70,6 +70,7 @@ def _preflight(plan: Plan, view: Preview) -> None:
           f" | adapter upgrades {len(view.upgrades)}")
     coordinates = {cell.admission.coordinate for cell in plan.cells}
     proposed = [cell for cell in view.cells if cell.admission.coordinate in coordinates]
+    show_gateway_pools(cell.request for cell in proposed)
     coverage = Counter(c.admission.capability for c in proposed)
     print("Offline capability: " + ", ".join(f"{s}={coverage[s]}" for s in ("supported", "unsupported", "unverified")))
     eligible = sum(c.admission.capability == "supported" for c in view.additions)

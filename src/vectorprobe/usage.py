@@ -8,7 +8,7 @@ from .gateway_search_prices import search_price
 from .pricing import money, priced_units, token_rate, total_usd, usd
 from .providers.capabilities import sent_tool
 from .providers.search_evidence import complete_openai_output
-from .providers.route_evidence import gateway_credits, gateway_usage
+from .providers.route_evidence import fallback_charge, gateway_credits, gateway_usage
 from .providers.reasoning_evidence import reported_tokens
 
 
@@ -199,7 +199,8 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
     entry = prices.get("entry") or {}
     route_mismatch = outcome.get("status") == "route_mismatch"
     external = provider == "openrouter" and not gateway_credits(body, usage)
-    if route_mismatch or external:
+    fallback = "gateway_pool" in request
+    if route_mismatch or external or fallback:
         entry = {}
     counts = dict(units)
     costs, missing = {}, []
@@ -214,7 +215,7 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
         rate_input = 0
         missing.append("input tier of individual server-side turns")
     for name, count in units.items():
-        if failed_gateway and not external:
+        if failed_gateway and not external and not fallback:
             costs[name] = "0"
             continue
         rate = token_rate(entry, name, rate_input)
@@ -268,6 +269,11 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
                                                         inputs, per_million=True))
     if external:
         missing.append("gateway funding or external upstream charges are unverified")
+    charge = observation.get("reported_charge")
+    if fallback:
+        charge = fallback_charge(body, charge, failed=outcome["status"] == "received_error", search=request["web_search"])
+        if charge is None:
+            missing.append("gateway total for all endpoint attempts is unverified")
     search_evidence = outcome.get("search_evidence") or {}
     outside_request = not request["web_search"] and bool(search_evidence.get("off_condition_evidence"))
     if connector and not tool_sent and money(connector["value"]):
@@ -282,11 +288,11 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
             outside_request = True
             missing.append("reported search count exceeds the saved invocation limit")
     subtotal = total_usd(Decimal(value) for value in costs.values())
-    calculated = None if missing else usd(subtotal)
+    calculated = None if missing or fallback else usd(subtotal)
     details = {"catalog_version": prices.get("version"), "counts": counts, "token_counts": token_counts,
                "components_usd": costs, "known_subtotal_usd": usd(subtotal), "missing": missing,
-               "unbounded_exposure": (outside_request or route_mismatch or external) and bool(missing),
-               "calculated_usd": calculated, "reported_charge": observation.get("reported_charge")}
+               "unbounded_exposure": (outside_request or route_mismatch or external or fallback) and bool(missing),
+               "calculated_usd": calculated, "reported_charge": charge}
     rate = token_rate(entry, "output", rate_input)
     def output_cost(count):
         return usd(priced_units(rate, count, per_million=True)) if count is not None and rate is not None else None
@@ -295,7 +301,7 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
             "reasoning": output_cost(reasoning) if outputs is not None else None,
             "non_reasoning": output_cost(token_counts["non_reasoning_output"]),
             "basis": "reported token split at the saved output rate, included in output"}
-    if failed_gateway:
+    if failed_gateway and not fallback:
         details["token_billing_evidence"] = {"kind": "failed_gateway_model_tokens", "date": "2026-11-26",
                                              "source": "https://openrouter.ai/pricing"}
     if mistral_billing:
@@ -311,7 +317,7 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
     if unbilled == "proven_unsent":
         return "uncharged", "0", details | {"kind": unbilled, "known_subtotal_usd": "0", "calculated_usd": "0",
                                            "components_usd": {}, "missing": [], "unbounded_exposure": False}
-    if unbilled in ("documented_unbilled", "measured_unbilled"):
+    if not fallback and unbilled in ("documented_unbilled", "measured_unbilled"):
         return "uncharged", "0", details | {"kind": unbilled}
     if calculated is not None and outcome["status"] not in ("outcome_unknown", "received_error"):
         return "settled", calculated, details | {"kind": "calculated"}

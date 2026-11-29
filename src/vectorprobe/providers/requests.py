@@ -61,6 +61,11 @@ def prepare(request, *, check_matrix=True):
     if provider == "openrouter":
         facts = gateway_catalog.request_endpoint(request)
         routing = {"only": [facts["tag"]], "allow_fallbacks": False, "require_parameters": True}
+        if "gateway_pool" in request:
+            pool = [endpoint["tag"] for endpoint in request["gateway_pool"]]
+            if not pool or pool[0] != facts["tag"] or len(pool) != len(set(pool)):
+                raise StudyError("Invalid saved OpenRouter fallback pool")
+            routing.update(only=pool, order=[facts["tag"]], allow_fallbacks=True)
         if request.get("gateway_zdr") or (request.get("wire") or {}).get("provider", {}).get("zdr"):
             routing["zdr"] = True
         if "reasoning_effort" in generation:

@@ -150,6 +150,7 @@ This table also accepts the common provider keys above.
 | Key | Type and meaning | When omitted |
 | --- | --- | --- |
 | `zdr` | Boolean. `true` requires a strict ZDR-listed inference endpoint and sends `provider.zdr = true`. `false` omits that requirement from the request. | No study-imposed ZDR for a new selection. An already admitted model retains its saved strict requirement when the field is omitted. Gateway or account restrictions can still apply. |
+| `allow_fallbacks` | Boolean. Allow the gateway to serve the same literal model from another qualified endpoint. | `false`. |
 
 ### `[providers.<provider>.limits]`
 
@@ -182,8 +183,29 @@ This table also accepts the common provider keys above.
 | Key | Type and meaning | When omitted |
 | --- | --- | --- |
 | `route` | Nonblank exact endpoint tag from the public listing. A tag that also selects other variants is ambiguous. Pin the full tag, e.g. `"nebius/fp4"`. | Reuses the campaign's selected endpoint if available. For a new selection, Vectorprobe favors coverage of the requested reasoning/search conditions, then lower input price, lower output price and finally tag order. |
+| `allow_fallbacks` | Boolean. Override the study-wide fallback setting for this model. | Inherits `providers.openrouter.allow_fallbacks`, defaulting to `false`. |
 
-Both search conditions use the same pinned inference endpoint. Vectorprobe sends a single allowed endpoint, requires supported parameters and disables inference fallbacks. The public route listing supplies OpenRouter pricing. For a regional pin, use the exact `vendor/region` tag advertised by the model. [OpenRouter provider routing](https://openrouter.ai/docs/guides/routing/provider-selection)
+Both search conditions share a preferred inference endpoint. By default it is the only endpoint the gateway may use. For a regional pin, use the exact `vendor/region` tag advertised by the model. [OpenRouter provider routing](https://openrouter.ai/docs/guides/routing/provider-selection)
+
+### Allow fallbacks
+
+A study can prioritize answer coverage when its preferred deployment is busy. In this example DeepSeek can use qualified alternatives, while Beam stays pinned.
+
+```toml
+[providers.openrouter]
+models = ["deepseek/deepseek-v4.1-flash", "reflection/beam-1.0-501b-a23b"]
+allow_fallbacks = true
+
+[providers.openrouter.model_settings."reflection/beam-1.0-501b-a23b"]
+route = "nebius/fp4"
+allow_fallbacks = false
+```
+
+`validate` and `estimate` show the preferred endpoint and each candidate's eligibility, listed precision and rates. The wire prioritizes the preferred tag and permits only the saved pool for that cell. Gateway availability, account data policies and guardrails can narrow it further. Alternates can share capacity limits, use different precision, or use another search engine when the study leaves the engine at its default. A refusal remains a study outcome.
+
+The estimate uses the preferred price. A fallback can cost more. A finite spend cap blocks dispatch while the gateway supplies no aggregate bound for its billed attempts. An uncapped study settles from the receipt's gateway-credit total when verified. Resume and resend reuse the saved pool. Changing the policy or pool for an overlapping cell requires a new `run.key`.
+
+For a single-deployment comparison, filter by `route_evidence`, `served_tag` and `served_differs_from_requested`, and analyze alternate or unknown routes separately. A provider-only match can resolve the difference flag even when served precision remains unknown.
 
 ## Generation settings
 

@@ -4,7 +4,7 @@ import json
 
 from .journal import encode
 from .pricing import quote, usd
-from .providers.route_evidence import gateway_credits, gateway_mismatches, gateway_route, gateway_usage, obj
+from .providers.route_evidence import gateway_attempts, gateway_credits, gateway_mismatches, gateway_route, gateway_usage, obj
 from .settings import ENDPOINTS
 
 
@@ -84,9 +84,15 @@ def assess_rejection(request, observed):
             return "conflicting gateway status"
         route = gateway_route(request, body, upstream)
         policy = obj(obj(request.get("wire")).get("provider"))
-        if (not request.get("route") or policy.get("only") != [request["route"]]
-                or route["allow_fallbacks"] is not False
-                or not (route["reported_provider"] or route["reported_endpoint"])
+        fallback = "gateway_pool" in request
+        allowed = [e["tag"] for e in request["gateway_pool"]] if fallback else [request.get("route")]
+        identified = route["reported_provider"] or route["reported_endpoint"]
+        if fallback and not identified:
+            identified = any(any(hop.get(k) for k in ("provider", "provider_name", "tag", "endpoint_tag"))
+                             for hop in gateway_attempts(body, upstream, failed=True))
+        if (not request.get("route") or policy.get("only") != allowed
+                or route["allow_fallbacks"] is not fallback
+                or not identified
                 or gateway_mismatches(request, body, upstream)):
             return "unverified or mismatched route"
     else:
@@ -117,6 +123,9 @@ def bounded_retry(request, prices, observed, result, accounting, exposure, reaso
 
 
 def route_key(request):
+    if "gateway_pool" in request:
+        return encode([request["provider"], request["endpoint"], request.get("region"), request["model"],
+                       [e["tag"] for e in request["gateway_pool"]]])
     return encode([request["provider"], request["endpoint"], request.get("region"),
                    request.get("route") or request["model"]])
 

@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from .auth.protection import sync_directory
 from .campaign import locate, read_campaign
 from .export_schema import (
-    ATTEMPT_FIELDS, BLOCK_FIELDS, COLUMNS, EXPORT_SCHEMA_VERSION, SOURCE_COLUMNS, STRUCTS, project_fields,
+    ATTEMPT_FIELDS, BLOCK_FIELDS, COLUMNS, COLUMNS_V4, EXPORT_SCHEMA_VERSION, SOURCE_COLUMNS, STRUCTS, project_fields,
 )
 from .export_sources import source_projection
 from .export_xlsx import write_xlsx
@@ -100,7 +100,7 @@ def _listed_route_precision(request):
     return None
 
 
-def summary_row(result, attempts, *, source_fields=None):
+def summary_row(result, attempts, *, source_fields=None, version=EXPORT_SCHEMA_VERSION):
     exposures = {item["attempt_id"]: item for item in result["outstanding_exposure"]}
     history = []
     selected = {}
@@ -116,14 +116,15 @@ def summary_row(result, attempts, *, source_fields=None):
     if source_fields is None:
         source_fields, _ = source_projection(result)
     return project_fields(result | {
-        "schema_version": EXPORT_SCHEMA_VERSION,
+        "schema_version": version,
         "selected": selected, "attempts": history, "open_attempt_count": len(exposures),
         "reasoning_blocks": blocks, "reasoning_text": text or None,
-        "listed_route_precision": _listed_route_precision(result.get("effective_request") or {}),
+        "listed_route_precision": result.get("listed_route_precision") if "listed_route_precision" in result
+                                  else _listed_route_precision(result.get("effective_request") or {}),
         "search_signal_count": len(signals) if signals is not None else None,
         "search_occurrence_count": len(occurrences) if occurrences is not None else None,
         **source_fields,
-    }, COLUMNS)
+    }, COLUMNS_V4 if version == 4 else COLUMNS)
 
 
 def _csv_value(value):
@@ -238,14 +239,16 @@ def export_campaign(locator, output):
         stage = Path(staging)
         with TemporaryFile(mode="w+", encoding="utf-8", newline="\n", dir=stage) as spool:
             with _snapshot(directory, expected_run) as (db, campaign):
+                version = campaign.manifest.get("cell_export_schema", 4)
                 def cells():
                     for result, attempts in cell_records(db, campaign, revision_digests(db)):
                         fields, sources = source_projection(result)
                         for source in sources:
                             spool.write(encode(source) + "\n")
-                        yield summary_row(result, attempts, source_fields=fields)
+                        yield summary_row(result, attempts, source_fields=fields, version=version)
 
-                count = _write_table(stage / "cells", output, cells(), COLUMNS, "Cells")
+                columns = COLUMNS_V4 if version == 4 else COLUMNS
+                count = _write_table(stage / "cells", output, cells(), columns, "Cells")
             spool.seek(0)
             _write_table(stage / "sources", companion, map(json.loads, spool), SOURCE_COLUMNS, "Sources")
         _publish_pair(stage, output, companion)

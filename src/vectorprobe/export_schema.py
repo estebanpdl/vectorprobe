@@ -39,9 +39,9 @@ ATTEMPT_FIELDS = (
     Column("echoed_effort"), Column("echoed_effort_path"),
 )
 
-EXPORT_SCHEMA_VERSION = 4
+EXPORT_SCHEMA_VERSION = 5
 
-COLUMNS = (
+COLUMNS_V4 = (
     # Researcher view
     Column("schema_version", "int"), Column("study_id"), Column("query_id"), Column("language"),
     Column("narrative"), Column("prompt", source="effective_request.prompt"),
@@ -134,6 +134,18 @@ COLUMNS = (
     Column("raw_format"), Column("raw_issue"),
     Column("echoed_effort_path", source="selected.echoed_effort_path"), Column("attempts", "attempts"),
     Column("listed_route_precision"),
+)
+
+COLUMNS = tuple(column._replace(source="gateway_route.served_tag") if column.name == "served_tag" else column
+                for column in COLUMNS_V4) + (
+    Column("served_differs_from_requested", "bool"), Column("served_route_precision"),
+    Column("allowed_tags", "strings", "gateway_route.allowed_tags"),
+    Column("served_provider", source="gateway_route.served_provider"),
+    Column("serving_granularity", source="gateway_route.granularity"),
+    Column("served_provider_source", source="gateway_route.provider_source"),
+    Column("served_tag_source", source="gateway_route.tag_source"),
+    Column("listed_precision_source", source="gateway_route.listed_precision_source"),
+    Column("served_precision_source", source="gateway_route.served_precision_source"),
 )
 
 STRUCTS = {"blocks": BLOCK_FIELDS, "occurrences": OCCURRENCE_FIELDS, "attempts": ATTEMPT_FIELDS}

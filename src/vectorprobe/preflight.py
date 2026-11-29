@@ -3,6 +3,7 @@
 from collections import defaultdict
 from decimal import Decimal
 
+from .journal import encode
 from .pricing import money, quote, snapshot, total_usd, usd
 
 
@@ -36,6 +37,38 @@ def show_zero_rates(request_prices):
             zero_rates[request["provider"], request["model"]].update(components)
     for (provider, model), names in sorted(zero_rates.items()):
         print(f"{provider}/{model} configured zero rate: {', '.join(sorted(names))}")
+
+
+def show_gateway_pools(requests):
+    seen = set()
+    for request in requests:
+        if "gateway_pool" not in request:
+            continue
+        model = request["model"]
+        reasoning = request["reasoning"]["requested"]
+        key = (model, request["web_search"], reasoning, request["route"],
+               encode(request["gateway_pool"]), encode(request["gateway_candidates"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        facts = {e["tag"]: e for e in request["gateway_pool"]}
+        listing = request.get("gateway_endpoint") or {}
+        print(f"OpenRouter {model} | preferred {request['route']} | search={request['web_search']} reasoning={reasoning}")
+        print("  Estimate uses the preferred endpoint. A fallback may cost more."
+              " Account data policies, guardrails and availability may narrow this pool.")
+        print(f"  Listing {listing.get('source', 'unknown')} | {listing.get('retrieved_at', 'unknown')}")
+        for candidate in request["gateway_candidates"]:
+            tag = candidate["tag"]
+            note = f"precision {candidate['precision'] or 'unknown'} ({candidate['precision_source'] or 'unreported'})"
+            if tag in facts:
+                endpoint = facts[tag]
+                rates = endpoint["prices"]
+                costs = ", ".join(f"{name} {rates.get(name) or 'unknown'}"
+                                  for name in ("prompt", "completion", "input_cache_read", "input_cache_write"))
+                note += f" | USD/million tokens {costs} | USD/request {endpoint.get('per_request') or 'unknown'}"
+                if request["web_search"]:
+                    note += f" | listed native search USD {endpoint.get('published_prices', {}).get('web_search') or 'unknown'}"
+            print(f"  {tag} | {candidate['disposition']} | {note}")
 
 
 def show_costs(items, *, label):
@@ -115,6 +148,7 @@ def proposal_costs(view):
 
 def resume_costs(items, budget, balance):
     show_budget(budget, balance)
+    show_gateway_pools(request for _, request, _ in items)
     show_zero_rates((request, prices) for _, request, prices in items)
     show_costs(items, label="Selected resume work")
     new = [quote(request, prices).bound for reason, request, prices in items if not reason.startswith("prepared ")]

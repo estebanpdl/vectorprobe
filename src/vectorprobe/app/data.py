@@ -10,7 +10,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import streamlit as st
 
-from ..export_schema import COLUMNS
+from ..export_schema import COLUMNS, COLUMNS_V4, EXPORT_SCHEMA_VERSION
 
 
 class ExportError(ValueError):
@@ -87,11 +87,12 @@ def _read_pair(pair):
         if "schema_version" not in names or not pa.types.is_integer(parquet.schema_arrow.field("schema_version").type):
             raise ExportError(f"Unknown export schema in {pair.campaign}: expected an integer schema_version.")
         versions = parquet.read(columns=["schema_version"]).column(0).unique().to_pylist()
-        if versions and set(versions) != {4}:
-            raise ExportError(f"Unknown export schema in {pair.campaign}: expected 4, found {versions}.")
+        if versions and (len(versions) != 1 or versions[0] not in (4, EXPORT_SCHEMA_VERSION)):
+            raise ExportError(f"Unknown export schema in {pair.campaign}: expected 4 or {EXPORT_SCHEMA_VERSION}, found {versions}.")
         if not versions:
             current = {column.name for column in COLUMNS}
-            if names != current and names != current - {"listed_route_precision"}:
+            legacy = {column.name for column in COLUMNS_V4}
+            if names not in (current, legacy, legacy - {"listed_route_precision"}):
                 raise ExportError(f"Unknown export schema in empty campaign {pair.campaign}.")
         if missing := sorted(_CELL_KEYS - names):
             raise ExportError(f"Missing cell columns in {pair.campaign}: {', '.join(missing)}.")
