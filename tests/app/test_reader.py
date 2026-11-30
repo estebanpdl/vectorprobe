@@ -1,0 +1,199 @@
+from contextlib import redirect_stderr
+from importlib.util import find_spec
+import io
+import json
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from unittest import TestCase, skipUnless
+from unittest.mock import patch
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from tests.network_guard import sitecustomize
+from vectorprobe.cli import main
+from vectorprobe.reporting.exports import summary_row
+from tests.support.reader import APP, SOURCE_SCHEMA, cell, source, write_pair
+
+
+class ReaderLauncherTests(TestCase):
+    def test_missing_extra_message_from_cli(self):
+        err = io.StringIO()
+        with patch("vectorprobe.app.find_spec", return_value=None), redirect_stderr(err):
+            self.assertEqual(main(["app", "sample"]), 2)
+        self.assertIn('pip install "vectorprobe[app]"', err.getvalue())
+
+    def test_launches_same_interpreter_with_local_config_and_absolute_path(self):
+        with TemporaryDirectory() as directory, patch("vectorprobe.app.find_spec", return_value=object()), \
+                patch("vectorprobe.app.subprocess.run") as run:
+            run.return_value.returncode = 7
+            self.assertEqual(main(["app", directory]), 7)
+            run.assert_called_once_with([sys.executable, "-m", "streamlit", "run", str(APP / "reader.py"),
+                                         "--server.address=127.0.0.1", "--", str(Path(directory).resolve())],
+                                        cwd=APP, check=False)
+
+    def test_precision_requires_a_matching_frozen_gateway_endpoint(self):
+        def value(provider, route, endpoint):
+            req = {"provider": provider, "route": route, "gateway_endpoint": endpoint}
+            row = {"provider": provider, "outstanding_exposure": [], "search": {}, "effective_request": req}
+            return summary_row(row, [], source_fields={})["listed_route_precision"]
+
+        for precision in ("fp4", "fp8", "fp32"):
+            tag = "example/" + precision
+            snap = {"tag": tag, "retrieved_at": "2025-01-01T00:00:00Z"}
+            self.assertEqual(value("openrouter", tag, snap), precision)
+            self.assertIsNone(value("openrouter", "different", snap))
+            self.assertIsNone(value("openrouter", tag, {"tag": tag}))
+            self.assertIsNone(value("openai", tag, snap))
+        for unknown in ("example", "example/us-east-1"):
+            self.assertIsNone(value("openrouter", unknown, {"tag": unknown, "retrieved_at": "2025-01-01"}))
+
+
+@skipUnless(find_spec("streamlit"), "requires the app extra")
+class ReaderDataTests(TestCase):
+    def setUp(self):
+        from vectorprobe.app import data
+        self.data = data
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.study = Path(folder.name)
+
+    def test_recursive_pairs_latest_answer_sources_and_distinct_coordinates(self):
+        original = cell(source_count=2)
+        later = cell("retry", "new", "second", 1, reasoning_condition="provider_default", reasoning_requested=None)
+        failed = cell("final", "last", "third", 2, status="received_error", answer=None)
+        other = cell("other", job="another", requested_route="sample/fp4")
+        other_query = cell("original", job="different-question", query_id="question-two")
+        paths = write_pair(self.study, "study-main", [original, other_query], [source(original, 2), source(original, 1)])
+        write_pair(self.study, "nested/study-main", [later, failed, other])
+        write_pair(self.study, "nested/selection-copy", [original], [source(original, 1), source(original, 2)])
+        write_pair(self.study, "nested/study-linkage", [original])
+        (paths[0].parent / "study-orphan.parquet").touch()
+        lock = paths[0].parent / ".vectorprobe-export.lock"
+        lock.write_bytes(b"read-only sentinel")
+        before = {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in self.study.rglob("*") if p.is_file()}
+        result = self.data.load_study(self.study)
+        self.assertEqual(result.study_id, "sample")
+        self.assertEqual(len(result.campaigns), 3)
+        self.assertEqual(len(result.takes), 4)
+        takes = result.takes[self.data.coordinate(original)]
+        self.assertEqual([t.cell["attempt_id"] for t in takes], ["first", "third"])
+        default = self.data.coordinate(later)
+        self.assertEqual(default.reasoning_arm, "default")
+        self.assertEqual([t.cell["attempt_id"] for t in result.takes[default]], ["second"])
+        self.assertEqual([s["rank"] for s in result.sources["study-main", "job"]], [1, 2])
+        self.assertEqual(result.sources["nested/study-main", "new"], ())
+        self.assertEqual(before, {p: (p.stat().st_size, p.stat().st_mtime_ns)
+                                  for p in self.study.rglob("*") if p.is_file()})
+
+    def test_cache_tracks_both_files_and_falls_back_to_latest_gap(self):
+        first = cell(status="incomplete", answer=None, source_count=1)
+        newer = cell("retry", "new", "second", 1, status="received_error", answer=None)
+        cells, sources = write_pair(self.study, "study-main", [first, newer], [source(first, 1)])
+        key = self.data.coordinate(first)
+        before = self.data.load_study(self.study)
+        self.assertEqual(before.takes[key][0].cell["attempt_id"], "second")
+        reclassified = dict(first, status="answered", answer="Recovered.")
+        previous = cells.stat().st_mtime_ns
+        pq.write_table(pa.Table.from_pylist([reclassified, newer]), cells)
+        os.utime(cells, ns=(previous + 10_000_000, previous + 10_000_000))
+        self.assertEqual(self.data.load_study(self.study).takes[key][0].cell["attempt_id"], "first")
+        previous = sources.stat().st_mtime_ns
+        updated_source = source(first, 1) | {"kind": "returned"}
+        pq.write_table(pa.Table.from_pylist([updated_source], schema=SOURCE_SCHEMA), sources)
+        os.utime(sources, ns=(previous + 10_000_000, previous + 10_000_000))
+        self.assertEqual(self.data.load_study(self.study).sources["study-main", "job"][0]["kind"], "returned")
+
+    def test_rejects_mixed_versions_and_mismatched_sources(self):
+        write_pair(self.study, "study-first", [cell()])
+        write_pair(self.study, "deep/study-old", [cell(schema_version=3)])
+        with self.assertRaisesRegex(self.data.ExportError, "Unknown export schema"):
+            self.data.load_study(self.study)
+        write_pair(self.study, "deep/study-old", [cell(source_count=1)], [source(cell(attempt="other"), 1)])
+        with self.assertRaisesRegex(self.data.ExportError, "selected attempt"):
+            self.data.load_study(self.study)
+
+    def test_early_schema_four_and_single_study_guard(self):
+        early = cell()
+        del early["listed_route_precision"]
+        write_pair(self.study, "study-first", [early])
+        result = self.data.load_study(self.study)
+        self.assertIsNone(result.takes[self.data.coordinate(early)][0].cell["listed_route_precision"])
+        write_pair(self.study, "study-second", [cell(study_id="different")])
+        with self.assertRaisesRegex(self.data.ExportError, "more than one study"):
+            self.data.load_study(self.study)
+
+    def test_schema_four_and_five_keep_sources_on_their_own_takes(self):
+        first = cell(source_count=1)
+        second = cell(run="later", attempt="second", hour=1, schema_version=5, source_count=1,
+                      served_differs_from_requested=True, served_route_precision="fp4")
+        for stem, row in (("study-pinned", first), ("study-fallback", second)):
+            write_pair(self.study, stem, [row], [source(row, 1)])
+        result = self.data.load_study(self.study)
+        new, old = result.takes[self.data.coordinate(first)]
+        self.assertEqual((new.cell["served_differs_from_requested"], new.cell["served_route_precision"]), (True, "fp4"))
+        for take in (new, old):
+            item, = result.sources[take.campaign, take.cell["job_id"]]
+            self.assertEqual(item["attempt_id"], take.cell["attempt_id"])
+
+    def test_empty_campaign_requires_a_recognised_cell_schema(self):
+        from vectorprobe.reporting.export_schema import COLUMNS, SOURCE_COLUMNS
+        from vectorprobe.reporting.exports import _arrow_schema
+
+        cells, sources = write_pair(self.study, "study-empty", [cell()])
+        pq.write_table(pa.Table.from_pylist([], schema=_arrow_schema(pa, COLUMNS)), cells)
+        pq.write_table(pa.Table.from_pylist([], schema=_arrow_schema(pa, SOURCE_COLUMNS)), sources)
+        study = self.data.load_study(self.study)
+        self.assertEqual(study.campaigns, ("study-empty",))
+        self.assertFalse(study.takes)
+        pq.write_table(pa.table({"schema_version": pa.array([], type=pa.int64())}), cells)
+        with self.assertRaisesRegex(self.data.ExportError, "Unknown export schema"):
+            self.data.load_study(self.study)
+
+    def test_three_schema_versions_preserve_location_arms_and_per_take_source_joins(self):
+        def current(run, profile, fields, disposition, **changes):
+            evidence = {"disposition": disposition, "search_observed": "used", "native_comparison": True}
+            return cell(run=run, job=run, attempt=run, hour=2, schema_version=6, source_count=1,
+                        search_location_profile=profile, search_location_requested=json.dumps(fields),
+                        search_location_reported=None, search_location_evidence=json.dumps(evidence), **changes)
+
+        old = cell(source_count=1)
+        middle = cell(run="middle", job="middle", attempt="middle", schema_version=5, source_count=1)
+        neutral = current("neutral", "none", {}, "neutral")
+        good = current("good", "home", {"country": "CO", "city": "Medellín"}, "localized_request")
+        downgrade = current("downgrade", "home", {"city": "Medellín", "country": "CO"}, "excluded_non_native")
+        other = current("other", "home", {"country": "NZ"}, "localized_request")
+        default = current("default", "home", {"country": "NZ"}, "localized_request", reasoning_condition="provider_default")
+        legacy_us = cell(run="us", provider="openai", search_mechanism="web_search", source_count=1)
+        new_us = current("modern", "none", {}, "neutral", provider="openai")
+        off = current("off", None, None, "unused", search_requested=False)
+        for row in (old, middle, neutral, good, downgrade, other, default, legacy_us, new_us, off):
+            write_pair(self.study, "study-" + row["run_id"], [row], [source(row, 1)])
+        result = self.data.load_study(self.study)
+        self.assertEqual(len(result.takes), 7)
+        self.assertEqual(len(result.takes[self.data.coordinate(old)]), 3)
+        self.assertEqual(len(result.for_location("home")), 3)
+        self.assertEqual(len(result.for_location("home")[self.data.coordinate(good)]), 2)
+        self.assertEqual([t.cell["run_id"] for t in result.for_location("home", qualified_only=True)[self.data.coordinate(good)]], ["good"])
+        self.assertEqual(self.data.coordinate(legacy_us).historical_location, "historical_us_default")
+        self.assertEqual(self.data.coordinate(new_us).location_profile, "none")
+        self.assertIsNone(self.data.coordinate(off).location_profile)
+        self.assertEqual(self.data.coordinate(default).reasoning_arm, "default")
+        for takes in result.takes.values():
+            for take in takes:
+                joined, = result.sources[take.campaign, take.cell["job_id"]]
+                self.assertEqual((joined["run_id"], joined["attempt_id"]), (take.cell["run_id"], take.cell["attempt_id"]))
+
+    def test_streamlit_reader_opens_fixture_and_handles_missing_exports(self):
+        from streamlit.testing.v1 import AppTest
+        with sitecustomize.loopback_tcp(), patch.object(sys, "argv", [str(APP / "reader.py"), str(self.study)]):
+            at = AppTest.from_file(str(APP / "reader.py")).run()
+            self.assertFalse(at.exception)
+            self.assertIn("No paired Parquet exports", at.info[0].value)
+            write_pair(self.study, "study-main", [cell()])
+            at.run()
+            self.assertFalse(at.exception)
+            self.assertEqual(at.title[0].value, "Read")
+            self.assertIn("sample", [item.value for item in at.sidebar.text])

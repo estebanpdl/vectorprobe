@@ -9,8 +9,8 @@ from vectorprobe.auth import protection
 from vectorprobe.auth.commands import required_credentials
 from vectorprobe.auth.schema import AuthError
 from vectorprobe.providers.direct import dispatch_once
-from vectorprobe.providers.redaction import sanitize
-from vectorprobe.settings import ENDPOINTS
+from vectorprobe.evidence.redaction import sanitize
+from vectorprobe.configuration.settings import ENDPOINTS
 
 PROMPT = "What color is a clear daytime sky? Answer in one word."
 MODELS = (("openai", "gpt-6-luna"), ("anthropic", "claude-haiku-4-5-20251001"),

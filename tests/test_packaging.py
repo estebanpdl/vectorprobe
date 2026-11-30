@@ -1,11 +1,9 @@
 from collections import deque
 from email.parser import BytesParser
 from importlib import import_module, metadata
-import os
+from importlib.util import find_spec
 from pathlib import Path
 import platform
-from shutil import copy2, copytree, ignore_patterns
-import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import tomllib
@@ -15,28 +13,16 @@ from zipfile import ZipFile
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
-from tests.network_guard import sitecustomize
+from tests.support import ROOT
+from tests.support.packaging import build_wheel, copy_project_source
 
-ROOT = Path(__file__).resolve().parents[1]
 SDK_MODULES = {"openai": "openai", "anthropic": "anthropic", "google-genai": "google.genai",
                "xai-sdk": "xai_sdk", "mistralai": "mistralai.client", "openrouter": "openrouter"}
 
 
-def copy_project_source(source: Path) -> None:
-    copytree(ROOT / "src", source / "src", ignore=ignore_patterns("__pycache__", "*.egg-info"))
-    copy2(ROOT / "pyproject.toml", source)
-
-
-def build_wheel(source: Path, destination: Path) -> Path:
-    env = dict(os.environ, PYTHONPATH=str(Path(sitecustomize.__file__).parent),
-               PIP_DISABLE_PIP_VERSION_CHECK="1", PIP_NO_INDEX="1", PIP_CONFIG_FILE=os.devnull)
-    command = [sys.executable, "-m", "pip", "wheel", "--no-index", "--no-cache-dir", "--no-deps",
-               "--no-build-isolation", "--wheel-dir", str(destination), str(source)]
-    result = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
-    if result.returncode:
-        raise AssertionError(result.stderr)
-    wheel, = destination.glob("*.whl")
-    return wheel
+def locked_versions(path):
+    return dict(line.split("==") for line in path.read_text("utf-8").splitlines()
+                if line and not line.startswith("#"))
 
 
 class PackagingTests(TestCase):
@@ -60,18 +46,15 @@ class PackagingTests(TestCase):
                     if file.is_file() and "__pycache__" not in file.parts:
                         relative = file.relative_to(ROOT / "src").as_posix()
                         self.assertEqual(archive.read(relative), file.read_bytes(), relative)
-                self.assertEqual(archive.read("vectorprobe/prices.json"), (ROOT / "src/vectorprobe/prices.json").read_bytes())
-                for gateway in ("vectorprobe/openrouter-models.json", "vectorprobe/openrouter-model-aliases.json"):
-                    self.assertEqual(archive.read(gateway), (ROOT / "src" / gateway).read_bytes())
-                for catalog in (ROOT / "src/vectorprobe").glob("prices-*.json"):
-                    self.assertEqual(archive.read("vectorprobe/" + catalog.name), catalog.read_bytes())
+                for catalog in (ROOT / "src/vectorprobe/resources").rglob("*.json"):
+                    relative = catalog.relative_to(ROOT / "src").as_posix()
+                    self.assertEqual(archive.read(relative), catalog.read_bytes(), relative)
 
     @skipUnless(sys.platform == "win32" and sys.version_info[:2] == (3, 14) and platform.machine() == "AMD64",
                 "lock qualifies Windows x64 on CPython 3.14")
     def test_installed_build_runtime_and_extra_dependencies_match_lock(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
-        pins = dict(line.split("==") for line in (ROOT / "requirements.lock").read_text("utf-8").splitlines()
-                    if line and not line.startswith("#"))
+        pins = locked_versions(ROOT / "requirements.lock")
         requirements = project["project"]["dependencies"] + project["build-system"]["requires"]
         queue = deque(Requirement(raw) for raw in requirements)
         visited = set()
@@ -93,3 +76,10 @@ class PackagingTests(TestCase):
         self.assertEqual({name for name, _ in visited}, set(pins))
         for module in SDK_MODULES.values():
             self.assertIsNotNone(import_module(module))
+        if find_spec("streamlit") is not None:
+            app_pins = locked_versions(ROOT / "app/requirements.lock")
+            for raw in project["project"]["optional-dependencies"]["app"]:
+                req = Requirement(raw)
+                self.assertIn(app_pins[canonicalize_name(req.name)], req.specifier)
+            for name, version in app_pins.items():
+                self.assertEqual(metadata.version(name), version, name)

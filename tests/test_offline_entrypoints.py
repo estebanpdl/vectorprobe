@@ -10,16 +10,21 @@ import sys
 import venv
 
 from tests.network_guard import sitecustomize
-from vectorprobe.adapter import fake_transport
-from vectorprobe.runner import resume
-from .support import EXAMPLE, StudyCase
-from .test_campaign import silent
-from .test_packaging import ROOT, build_wheel, copy_project_source
-from .test_saved_campaigns import unpack_campaign
+from vectorprobe.execution.adapter import fake_transport
+from vectorprobe.execution.runner import resume
+from tests.support import EXAMPLE, ROOT, StudyCase
+from tests.support.campaigns import silent, unpack_campaign
+from tests.support.packaging import build_wheel, copy_project_source
 
 
-CATALOGS = ("prices.json", "prices-2026-11-26.2.json", "prices-2026-11-27.1.json",
-            "openrouter-models.json", "openrouter-model-aliases.json")
+CATALOGS = (
+    "resources/pricing/prices.json",
+    "resources/pricing/prices-2026-11-26.2.json",
+    "resources/pricing/prices-2026-11-27.1.json",
+    "resources/pricing/prices-2026-11-27.2.json",
+    "resources/openrouter/openrouter-models.json",
+    "resources/openrouter/openrouter-model-aliases.json",
+)
 PROBE = """
 import os, sys
 from pathlib import Path
@@ -45,7 +50,7 @@ class OfflineEntrypointTests(StudyCase):
         decoy = self.root / "parent-store"
         env = dict(os.environ, PYTHONPATH=str(ROOT), VECTORPROBE_HOME=str(decoy),
                    VECTORPROBE_TEST_TMPDIR=str(self.root))
-        script = ("import tests.test_study\n" + PROBE + "\nimport subprocess\n"
+        script = ("import tests.configuration.test_study\n" + PROBE + "\nimport subprocess\n"
                   f"os.environ['VECTORPROBE_HOME'] = {str(decoy)!r}\n"
                   f"print(subprocess.check_output([sys.executable, '-c', {PROBE!r}], text=True).strip())")
         stdout, _ = self.child([sys.executable, "-c", script], env)
@@ -71,22 +76,46 @@ class OfflineEntrypointTests(StudyCase):
         console = scripts / ("vectorprobe.exe" if os.name == "nt" else "vectorprobe")
         self.child([sys.executable, "-m", "pip", "--python", str(python), "install",
                     "--no-index", "--no-deps", "--no-cache-dir", "--ignore-installed", str(wheel)], env)
-        # Shared dependencies come from the locked environment. Prove the application,
-        # worker and every bundled catalog resolve to the wheel inside the private prefix.
+        aliases = str(ROOT / "tests" / "support" / "module_aliases.py")
+        for interpreter, child_env, package_root in (
+            (sys.executable, os.environ, ROOT / "src"), (str(python), env, prefix),
+        ):
+            with self.subTest(module_identity=str(package_root)):
+                self.child([interpreter, "-P", aliases, str(package_root)], child_env)
+        # The worker, catalog loaders and reader assets must resolve inside the wheel.
         probe = PROBE + """
 import json
 from hashlib import sha256
 from importlib.resources import files
+from vectorprobe.providers.openrouter import catalog as gateway_catalog
+from vectorprobe.accounting import pricing
 from vectorprobe.providers import worker
 prefix = Path(sys.argv[1])
 assert Path(worker.__file__).resolve().is_relative_to(prefix)
-resources = files("vectorprobe")
-assert Path(resources).resolve().is_relative_to(prefix)
-print(json.dumps({name: sha256(resources.joinpath(name).read_bytes()).hexdigest() for name in sys.argv[2:]}))
+package = Path(files("vectorprobe")).resolve()
+assert package.is_relative_to(prefix)
+assert pricing.BUILTIN == package / "resources/pricing/prices.json"
+assert gateway_catalog.BUNDLED == package / "resources/openrouter/openrouter-models.json"
+assert pricing.load_catalog()["version"] == json.loads(pricing.BUILTIN.read_text("utf-8"))["version"]
+for path in pricing.BUILTIN.parent.glob("prices-*.json"):
+    assert pricing.load_catalog(path)["version"] == path.stem.removeprefix("prices-"), path.name
+assert gateway_catalog.read_snapshot(gateway_catalog.BUNDLED)["models"]
+aliases = gateway_catalog.BUNDLED.with_name("openrouter-model-aliases.json")
+for listing in json.loads(aliases.read_text("utf-8")):
+    for tag, provider in listing["endpoints"].items():
+        facts = dict(model=listing["model"], source=listing["source"], retrieved_at=listing["snapshot_at"],
+                     tag=tag, provider=provider)
+        assert gateway_catalog.endpoint_alias(listing["model"], facts) == listing["model_alias"]
+print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for name in sys.argv[2:]}))
 """
-        stdout, _ = self.child([str(python), "-c", probe, str(prefix), *CATALOGS], env)
-        self.assertEqual(json.loads(stdout.splitlines()[-1]),
-                         {name: sha256((ROOT / "src/vectorprobe" / name).read_bytes()).hexdigest() for name in CATALOGS})
+        package = ROOT / "src/vectorprobe"
+        reader = package / "app/streamlit_app"
+        assets = sorted(path.relative_to(package).as_posix() for path in reader.rglob("*")
+                        if path.is_file() and "__pycache__" not in path.parts)
+        names = (*CATALOGS, *assets)
+        stdout, _ = self.child([str(python), "-c", probe, str(prefix), *names], env)
+        expected = {name: sha256((package / name).read_bytes()).hexdigest() for name in names}
+        self.assertEqual(json.loads(stdout.splitlines()[-1]), expected)
 
         def both(args, code=0):
             cli = self.child([str(console), *args], env, code)

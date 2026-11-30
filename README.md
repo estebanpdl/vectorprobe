@@ -4,14 +4,22 @@ Vectorprobe expands multilingual studies into individual model requests. It supp
 
 For every configuration table, accepted value and default, see the [study.toml reference](docs/study-reference.md).
 
-Install the reader with `python -m pip install -e ".[app]"`, then open a study with `vectorprobe app path/to/study`. [Reader and export interface](app/README.md)
+## Install
+
+Vectorprobe requires Python 3.11 or later. The core dependency lock was qualified on Windows x64 with CPython 3.14.7. In that environment, run these commands from the repository root. [Core dependency lock](requirements.lock)
+
+```sh
+python -m pip install -r requirements.lock
+python -m pip install --no-deps --no-build-isolation -e .
+```
+
+For the optional reader, also run `python -m pip install -r app/requirements.lock` in the same environment. Open a study with `vectorprobe app path/to/study`. [Reader lock](app/requirements.lock) · [Reader and export interface](app/README.md)
 
 ## Run the example
 
-Use Python 3.11 or later and run these commands from the repository root.
+From the repository root, validate the example, estimate its cost and run the offline campaign. The example writes its journal and projections to `examples/results/<run_id>/`.
 
 ```sh
-python -m pip install -e .
 vectorprobe validate examples/study.toml
 vectorprobe estimate examples/study.toml
 vectorprobe validate examples/study.toml --runs 3
@@ -49,7 +57,7 @@ Read the final response in `answer` and returned reasoning in `reasoning.blocks`
 
 ## Configure direct-provider credentials
 
-Vectorprobe reads provider keys exclusively from the per-user store at `~/.vectorprobe/credentials.json`. Use the masked prompt for each provider selected for a direct run. Before the next live check, migrate any OpenAI and Gemini keys previously supplied through environment variables.
+Vectorprobe reads provider keys exclusively from the per-user store at `~/.vectorprobe/credentials.json`. For each provider selected for a direct run, enter its key at the masked `vectorprobe auth set` prompt and verify it with `vectorprobe auth status`.
 
 ```sh
 vectorprobe auth set openai
@@ -119,21 +127,22 @@ An ad-hoc query replaces the inputs for this invocation. Its ID uses the SHA-256
 
 ## Read the output
 
-Export a campaign by passing its study TOML or its journal directory and a destination file. The suffix selects the format.
+Pass the study TOML or campaign journal directory and a destination file to `export`. Create the ignored `exports/` directory once in the repository root for ad hoc exports. The destination suffix selects the format.
 
 ```sh
-vectorprobe export examples/study.toml summary.csv
-vectorprobe export examples/study.toml summary.xlsx
-vectorprobe export examples/study.toml summary.parquet
+mkdir exports
+vectorprobe export examples/study.toml exports/study-summary.csv
+vectorprobe export examples/study.toml exports/study-summary.xlsx
+vectorprobe export examples/study.toml exports/study-summary.parquet
 ```
 
-Each export keeps one row per admitted cell, including unfinished work and unsupported conditions. After the outcome fields, `cited_count` shows how many distinct URLs the answer cited and `media_count` counts media URLs. Each line of `source_kinds` classifies the corresponding line of `source_urls`. Open `summary.sources.csv`, `summary.sources.xlsx` or `summary.sources.parquet` to filter individual URLs by domain and evidence kind. Join on `run_id`, `job_id` and `attempt_id` to see the answer or inspect its receipt. A workbook names its overflow file on the Overflow sheet when a value exceeds Excel's limits. [Export data dictionary](docs/export-data-dictionary.md)
+Each export keeps one row per admitted cell, including unfinished work and unsupported conditions. After the outcome fields, `cited_count` shows how many distinct URLs the answer cited and `media_count` counts media URLs. Each line of `source_kinds` classifies the corresponding line of `source_urls`. Open `study-summary.sources.csv`, `study-summary.sources.xlsx` or `study-summary.sources.parquet` in the same directory to filter individual URLs by domain and evidence kind. Join on `run_id`, `job_id` and `attempt_id` to see the answer or inspect its receipt. A workbook names its overflow file on the Overflow sheet when a value exceeds Excel's limits. [Export data dictionary](docs/export-data-dictionary.md)
 
 Each campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. Offline attempts carry `cost_kind = "fixture"`.
 
 `run`, `resume` and `estimate` show settled spend, the known subtotal and outstanding exposure. The known subtotal includes the priced portions of open receipts. A Gemini search-on receipt can leave an unbounded charge even when it contains usage and zero visible queries.
 
-To update an existing campaign from saved receipts, run `vectorprobe reconcile CAMPAIGN_DIRECTORY` or `vectorprobe reconcile STUDY.toml`. The command recalculates derived search evidence, gateway classification and accounting locally, then rebuilds the exports. When rehearsing on a copy, pass the copied campaign directory. A copied TOML with an absolute output path still points to its original campaign.
+To update an existing campaign from saved receipts, run `vectorprobe reconcile CAMPAIGN_DIRECTORY` or `vectorprobe reconcile STUDY.toml`. The command recalculates derived search evidence, gateway classification and accounting locally, then rebuilds `results.jsonl`, `attempts.jsonl` and `study.snapshot.json`. Run `vectorprobe export` again for each CSV, XLSX or Parquet pair you want to refresh. When rehearsing on a copy, pass the copied campaign directory. A copied TOML with an absolute output path still points to its original campaign.
 
 For a successful Mistral attempt, `vectorprobe reconcile CAMPAIGN_DIRECTORY --billing-evidence FILE.toml` accepts one `[[attempts]]` table per receipt. Supply the exported `attempt_id`, a `date`, a statement or invoice `source` and the documented `cached_input_tokens` or total `connector_charge_usd`, or both. Omit unknown components. The exports retain each supplied value and its source in `accounting.mistral_billing_evidence`. A receipt with a missing cache split keeps its token lower bound.
 
@@ -153,6 +162,6 @@ Use the project environment from the repository root. Run the saved-campaign and
 python -m tests tests.test_saved_campaigns tests.test_offline_entrypoints
 ```
 
-The runner accepts standard `unittest` arguments. Use `python -m tests tests.test_study` for one module or `python -m tests discover` for discovery. It installs the socket guard before collecting tests and gives console subprocesses the same guard. Each invocation uses a fresh credential home and scratch directory beside the checkout. To select another scratch parent, set `VECTORPROBE_TEST_TMPDIR` to an existing writable directory outside the checkout.
+The runner accepts standard `unittest` arguments. Use `python -m tests tests.configuration.test_study` for one module or `python -m tests discover` for discovery. It installs the socket guard before collecting tests and gives console subprocesses the same guard. Each invocation uses a fresh credential home and scratch directory beside the checkout. To select another scratch parent, set `VECTORPROBE_TEST_TMPDIR` to an existing writable directory outside the checkout.
 
 The gate compares disposable copies of historical journals with frozen projection and export files. The wheel check builds and installs locally, uses the environment’s existing dependencies, and exercises both CLI entry points from a separate directory. [Fixture inventory and producer commits](tests/fixtures/campaigns/README.md)

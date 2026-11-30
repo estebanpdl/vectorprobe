@@ -6,20 +6,20 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from .adapter import Transport, fake_transport
+from .execution.adapter import Transport, fake_transport
 from .auth.commands import manage
 from .auth.schema import AuthError
-from .campaign import Preview, preview
-from .exports import export_campaign, sources_path
-from .planner import Plan, compile_plan
+from .execution.campaign import Preview, preview
+from .reporting.exports import export_campaign, sources_path
+from .planning.planner import Plan, compile_plan
 from .preflight import format_balance, proposal_costs, resume_costs, show_fixture_spend, show_gateway_pools
-from .reconcile import reconcile
-from .results import results_path
-from .runner import publish, resume
-from .schema import StudyError
-from .settings import ENDPOINTS
-from .study import load_study
-from .gateway_catalog import refresh
+from .accounting.reconcile import reconcile
+from .execution.results import results_path
+from .execution.runner import publish, resume
+from .configuration.schema import StudyError
+from .configuration.settings import ENDPOINTS
+from .configuration.study import load_study
+from .providers.openrouter.catalog import refresh
 
 
 class _AuthParser(argparse.ArgumentParser):

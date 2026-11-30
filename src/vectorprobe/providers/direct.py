@@ -7,9 +7,9 @@ import subprocess
 import sys
 
 from ..auth.schema import Credential, require_key
-from ..schema import integer
-from ..request_policy import transport_deadlines
-from .redaction import sanitize
+from ..configuration.schema import integer
+from ..planning.request_policy import transport_deadlines
+from ..evidence.redaction import sanitize
 from .requests import prepare
 
 _BOOTSTRAP = ("import sys; sys.path.insert(0, sys.argv[1]); "

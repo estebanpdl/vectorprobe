@@ -11,7 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import streamlit as st
 
-from ..export_schema import COLUMNS_BY_VERSION, COLUMNS_V4
+from ..reporting.export_schema import COLUMNS_BY_VERSION, COLUMNS_V4
 
 
 class ExportError(ValueError):

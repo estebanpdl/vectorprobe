@@ -1,11 +1,11 @@
 """Versioned qualification of direct request shapes against offline fixtures."""
 
-from .. import gateway_catalog, gateway_search
-from ..family_rules import check_generation
-from ..request_policy import effective_generation
-from ..schema import StudyError
-from ..search_locations import qualification
-from ..settings import ENDPOINTS
+from .openrouter import catalog as gateway_catalog, search as gateway_search
+from ..model_metadata.family_rules import check_generation
+from ..planning.request_policy import effective_generation
+from ..configuration.schema import StudyError
+from ..configuration.search_locations import qualification
+from ..configuration.settings import ENDPOINTS
 
 MATRIX_VERSION = "2026-11-26.6"
 ANTHROPIC_SEARCH = "web_search_20250305"

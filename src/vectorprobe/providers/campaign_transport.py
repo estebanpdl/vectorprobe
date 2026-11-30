@@ -1,9 +1,9 @@
 """Adapt a direct SDK exchange to the durable campaign receipt boundary."""
 
-from ..adapter import TransportReceipt
+from ..execution.adapter import TransportReceipt
 from ..auth.commands import required_credentials
 from .direct import dispatch_once
-from ..request_policy import transport_deadlines
+from ..planning.request_policy import transport_deadlines
 
 
 def direct_transport(request, timeout, dispatch=None, *, credential=None):

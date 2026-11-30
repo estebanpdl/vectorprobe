@@ -2,12 +2,12 @@
 
 import re
 
-from ..adapter import wire_request
-from ..schema import StudyError
-from ..family_rules import check_generation
-from ..request_policy import effective_generation
-from ..settings import ENDPOINTS, generation_settings, search_settings
-from .. import gateway_catalog, gateway_search
+from ..execution.adapter import wire_request
+from ..configuration.schema import StudyError
+from ..model_metadata.family_rules import check_generation
+from ..planning.request_policy import effective_generation
+from ..configuration.settings import ENDPOINTS, generation_settings, search_settings
+from .openrouter import catalog as gateway_catalog, search as gateway_search
 from .capabilities import ANTHROPIC_SEARCH, assess
 
 PACKAGES = {"openai": "openai", "anthropic": "anthropic", "gemini": "google-genai",
@@ -48,7 +48,7 @@ def prepare(request, *, check_matrix=True):
         if capability != "supported":
             raise StudyError(reason)
     if provider == "xai":
-        from .xai_rpc import arguments
+        from .xai.rpc import arguments
         return endpoint, arguments(model, prompt, system, generation, search, fields) | capture
     if provider == "mistral":
         completion = generation.copy()
@@ -141,7 +141,7 @@ def fixture_wire(request):
     """Serialize the provider body locally without resolving a key."""
     _, args = prepare(request, check_matrix=False)
     if request["provider"] == "xai":
-        from .xai_rpc import request_wire
+        from .xai.rpc import request_wire
         return request_wire(args)
     if request["provider"] == "mistral":
         return args | {"stream": False}
