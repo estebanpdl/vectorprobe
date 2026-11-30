@@ -54,4 +54,4 @@ def search_price(request, entry, *, reported_engine=None):
     if (entry.get("search_engine") == "exa" and entry.get("enforced_search_unit") == "invocation"
             and pinned == "exa" and mode == "fast" and results == 1):
         return SearchPrice(engine, entry.get("usd_per_search"), uses=uses, issues=tuple(issues))
-    return SearchPrice(engine, None, issues=tuple(issues))
+    return SearchPrice(engine, None, uses=uses, issues=tuple(issues))

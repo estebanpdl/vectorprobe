@@ -22,8 +22,10 @@ def validate_options(options, where):
         raise StudyError(f"{where}.mode: native search does not accept an Exa mode")
 
 
-def wire_fields(options):
+def wire_fields(options, location=None):
     parameters = {k: v for k, v in options.items() if k != "max_tool_calls"}
+    if location:
+        parameters["user_location"] = {"type": "approximate", **location}
     tool = {"type": TOOL}
     if parameters:
         tool["parameters"] = parameters

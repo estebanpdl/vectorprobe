@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .queries import Query, expand_queries
 from .schema import StudyError, integer, languages, table, text
+from .search_locations import profiles
 from .settings import Target, generation_settings, resolve_targets
 
 
@@ -42,6 +43,8 @@ class Study:
     transport: str | None = None
     source_path: Path | None = None
     reasoning: tuple[bool | None, ...] = (None,)
+    search_location: tuple[str, ...] | None = None
+    search_locations: dict = field(default_factory=dict)
 
 
 def _conditions(run: dict, name: str) -> tuple:
@@ -88,14 +91,15 @@ def load_study(path: Path, *, runs: int | None = None, query: str | None = None,
     if type(raw.get("schema_version")) is not int or raw["schema_version"] != 1:
         raise StudyError("schema_version: expected the integer 1")
     table(raw, "study file", {"schema_version", "study", "run", "output", "defaults",
-                              "providers", "operations", "budget", "queries"})
+                              "providers", "operations", "budget", "queries", "search_locations"})
     cfg = table(raw.get("study"), "study", {"id", "languages", "system_prompt"})
     study_id = text(cfg.get("id"), "study.id")
     langs = languages(cfg.get("languages"))
     system = cfg.get("system_prompt")
     if system is not None and not isinstance(system, str):
         raise StudyError("study.system_prompt: expected a string")
-    run = table(raw.get("run", {}), "run", {"key", "repetitions", "web_search", "reasoning", "transport"})
+    run = table(raw.get("run", {}), "run", {"key", "repetitions", "web_search", "reasoning", "transport", "search_location"})
+    selected, locations = profiles(raw, run)
     transport = run.get("transport")
     if transport is not None and transport not in ("fake", "direct"):
         raise StudyError("run.transport: expected fake or direct")
@@ -114,4 +118,5 @@ def load_study(path: Path, *, runs: int | None = None, query: str | None = None,
     hashes = {}
     queries = expand_queries(raw.get("queries", {}), path.parent, langs, query, language, hashes)
     return Study(study_id, key, langs, system, queries, targets, conditions, repetitions,
-                 output_dir, ops, budget, {"toml": study_hash, "query_files": hashes}, transport, path, reasoning)
+                 output_dir, ops, budget, {"toml": study_hash, "query_files": hashes}, transport, path, reasoning,
+                 selected, locations)

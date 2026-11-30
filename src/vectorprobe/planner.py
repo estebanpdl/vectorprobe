@@ -7,7 +7,7 @@ from itertools import product
 from typing import Iterable
 
 from .adapter import wire_request
-from . import gateway_catalog, gateway_pool
+from . import gateway_catalog, gateway_pool, search_locations
 from .providers import capabilities
 from .providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess
 from .providers.requests import OPERATIONS, fixture_wire
@@ -37,6 +37,26 @@ class ReasoningCoordinate(Coordinate):
     reasoning_requested: bool
 
 
+@dataclass(frozen=True)
+class LocationCoordinate(Coordinate):
+    search_location_profile: str
+
+
+@dataclass(frozen=True)
+class ReasoningLocationCoordinate(ReasoningCoordinate):
+    search_location_profile: str
+
+
+def coordinate(query_id, provider, requested_model, search_requested, repetition_index,
+               reasoning_requested=None, search_location_profile=None):
+    parts = (query_id, provider, requested_model, search_requested, repetition_index)
+    if search_location_profile not in (None, "none"):
+        if reasoning_requested is None:
+            return LocationCoordinate(*parts, search_location_profile)
+        return ReasoningLocationCoordinate(*parts, reasoning_requested, search_location_profile)
+    return Coordinate(*parts) if reasoning_requested is None else ReasoningCoordinate(*parts, reasoning_requested)
+
+
 def job_identity(run_id: str, coordinate: Coordinate, request_digest: str) -> str:
     return digest("job", {"run_id": run_id, "coordinate": asdict(coordinate), "request_digest": request_digest})
 
@@ -47,6 +67,9 @@ def research_digest(request: dict) -> str:
     provenance = {"adapter", "sdk", "sdk_version", "capability_matrix", "capability_reason", "gateway_endpoint",
                   "gateway_zdr", "gateway_candidates", "reasoning", "generation_policy", "request_timeout"}
     material = {key: value for key, value in request.items() if key not in provenance}
+    location = material.pop("search_location", None)
+    if location and location["fields"]:
+        material["search_location"] = {"profile": location["profile"], "fields": location["fields"]}
     if "gateway_pool" in material:
         material["gateway_pool"] = gateway_pool.material_pool(request)
     return digest("research-request", material)
@@ -123,7 +146,11 @@ def requires_zdr(request):
 def same_intent(old, proposed):
     fields = ("provider", "model", "api_version", "endpoint", "region", "route", "generation", "system_prompt",
               "prompt", "web_search", "search_options")
-    return (all(old[k] == proposed[k] for k in fields) and requires_zdr(old) == requires_zdr(proposed)
+    def location(req):
+        spec = req.get("search_location") or {}
+        return spec.get("profile", "none"), spec.get("fields", {}), spec.get("paired_profiles", [])
+    return (all(old[k] == proposed[k] for k in fields) and location(old) == location(proposed)
+            and requires_zdr(old) == requires_zdr(proposed)
             and gateway_pool.material_pool(old) == gateway_pool.material_pool(proposed))
 
 
@@ -157,18 +184,34 @@ def _gateway_targets(study, admitted):
                                                         any(study.search), reasoning=study.reasoning, searches=study.search,
                                                         options=target.search)
             except StudyError as exc:
-                if study.reasoning == (None,):
+                if study.reasoning == (None,) and not study.search_location:
                     raise
-                facts = {"unavailable": str(exc)}
+                if study.search_location:
+                    # Resolve the pin without the search tool so the search-off control
+                    # can still run and qualification can account for each search cell.
+                    try:
+                        facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation, False)
+                    except StudyError:
+                        facts = {"unavailable": str(exc)}
+                else:
+                    facts = {"unavailable": str(exc)}
         selected[target.model] = facts, zdr, catalog if target.allow_fallbacks else None
     return selected
 
 
-def _request(study, query, target, search, gateway):
+def _request(study, query, target, search, gateway, profile):
     request = {"provider": target.provider, "model": target.model, "api_version": target.api_version,
                "endpoint": target.endpoint, "region": target.region, "route": target.route,
                "generation": target.generation, "system_prompt": study.system_prompt, "prompt": query.text,
                "web_search": search, "search_options": target.search if search else {}}
+    if search:
+        location = search_locations.design(target.provider, profile, study.search_locations.get(profile, {}))
+        if gateway and profile == "none" and study.search_location:
+            paired = [fields for name in study.search_location if (fields := study.search_locations.get(name))
+                      and search_locations.gateway_issue(request, gateway[0], [fields]) is None]
+            if paired:
+                location["paired_profiles"] = paired
+        request["search_location"] = location
     if gateway:
         facts, zdr, _ = gateway
         if "tag" in facts:
@@ -195,7 +238,8 @@ def _qualify(request, study, assignment, catalogs, gateway):
             request.update(gateway_pool=[], gateway_candidates=[])
         else:
             gateway_pool.qualify_pool(request, gateway[2], assignment)
-    if (assignment is None and "eligibility" not in request["reasoning"]
+    if (assignment is None and "eligibility" not in request["reasoning"] and not search_locations.qualification(request)
+            and not (study.search_location and request["web_search"])
             and (request["provider"] == "openrouter" or study.transport == "direct")):
         status, reason = capabilities.assess(request)
         if status != "supported":
@@ -217,16 +261,17 @@ def compile_plan(study: Study) -> Plan:
     conditions = list(product(study.search, study.reasoning))
     if len(conditions) == 4:
         conditions = [conditions[i] for i in (0, 3, 1, 2)]
+    conditions = [(search, assignment, profile) for search, assignment in conditions
+                  for profile in ((study.search_location or ("none",)) if search else (None,))]
     cells = []
     for group, (query, target) in enumerate(product(study.queries, study.targets)):
         mappings = {}
         gateway = gateways.get(target.model) if target.provider == "openrouter" else None
         for repetition in range(1, study.repetitions + 1):
             offset = (group + repetition - 1) % len(conditions) if study.reasoning != (None,) else 0
-            for search, assignment in conditions[offset:] + conditions[:offset]:
-                parts = (query.id, target.provider, target.model, search, repetition)
-                coord = Coordinate(*parts) if assignment is None else ReasoningCoordinate(*parts, assignment)
-                request = _request(study, query, target, search, gateway)
+            for search, assignment, profile in conditions[offset:] + conditions[:offset]:
+                coord = coordinate(query.id, target.provider, target.model, search, repetition, assignment, profile)
+                request = _request(study, query, target, search, gateway, profile)
                 prior = saved.get(coord)
                 if (prior and not target.allow_fallbacks and prior.request["adapter"] != "unimplemented/1"
                         and same_intent(prior.request, request)):
@@ -239,9 +284,10 @@ def compile_plan(study: Study) -> Plan:
                         if (mapping["wire"], mapping["operation"]) == (prior.request["wire"], prior.request["operation"]):
                             cells.append(prior)
                             continue
-                if (search, assignment) not in mappings:
-                    mappings[search, assignment] = _qualify(request, study, assignment, catalogs, gateway)
-                request, fingerprint, capability = mappings[search, assignment]
+                condition = (search, assignment, profile)
+                if condition not in mappings:
+                    mappings[condition] = _qualify(request, study, assignment, catalogs, gateway)
+                request, fingerprint, capability = mappings[condition]
                 job_id = job_identity(run_id, coord, fingerprint)
                 admission = Admission(run_id, job_id, coord, fingerprint, query.language, query.narrative,
                                       query.variant, query.tags, capability)

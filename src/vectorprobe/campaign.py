@@ -12,6 +12,7 @@ from .planner import Admission, Cell, Comparison, Coordinate, ReasoningCoordinat
 from .pricing import load_catalog, snapshot
 from .providers.capabilities import LEGACY_OPENAI
 from .schema import StudyError, text
+from .search_locations import qualification
 from .spend import Balance, balance, proposed_budget
 from .study import read_toml
 
@@ -35,7 +36,7 @@ def decode_cell(data: str) -> Cell:
     value = json.loads(data)
     fields = value["admission"]
     coord = fields["coordinate"]
-    fields["coordinate"] = ReasoningCoordinate(**coord) if "reasoning_requested" in coord else Coordinate(**coord)
+    fields["coordinate"] = planner.coordinate(**coord)
     fields["tags"] = tuple(fields["tags"])
     return Cell(Admission(**fields), value["request"], value["endpoint_explicit"])
 
@@ -46,6 +47,7 @@ def verify_cell(cell: Cell, *, active: bool):
     if (research_digest(request) != admission.request_digest or
         (coord.provider, coord.requested_model, coord.search_requested) !=
         (request["provider"], request["model"], request["web_search"]) or
+        getattr(coord, "search_location_profile", "none") != (request.get("search_location") or {}).get("profile", "none") or
         (isinstance(coord, ReasoningCoordinate) and request.get("reasoning", {}).get("requested")
          != ("on" if coord.reasoning_requested else "off"))):
         raise StudyError(f"Saved request digest or coordinate mismatch for {admission.job_id}")
@@ -154,7 +156,11 @@ def _upgrade_allowed(db, job: Job, proposed: Cell) -> bool:
     if not (old.endpoint_explicit or proposed.endpoint_explicit):
         derived.add("endpoint")
     def intent(request):
-        return {k: v for k, v in request.items() if k not in derived}
+        material = {k: v for k, v in request.items() if k not in derived}
+        location = material.pop("search_location", None)
+        if location and location["fields"]:
+            material["search_location"] = (location["profile"], location["fields"])
+        return material
     if (old.request["adapter"] != "unimplemented/1" or old.admission.capability != "unverified" or
             proposed.admission.capability != "supported" or proposed.request["adapter"] == "unimplemented/1" or
             intent(old.request) != intent(proposed.request) or
@@ -189,6 +195,31 @@ def _legacy_openai_cell(cell, existing):
         job_id=job_identity(admission.run_id, admission.coordinate, fingerprint)))
 
 
+def _check_location_growth(retained, additions):
+    if not additions:
+        return
+    profiles = {}
+    legacy_openai = False
+    for cell in retained:
+        request = cell.request
+        location = request.get("search_location")
+        if location and location["fields"]:
+            profiles[location["profile"]] = location["fields"]
+        if request["provider"] == "openai" and request["web_search"]:
+            legacy_openai |= any(t.get("type") == "web_search" and t.get("user_location") is None
+                                 for t in (request.get("wire") or {}).get("tools", []))
+    for cell in additions:
+        request = cell.request
+        location = request.get("search_location")
+        if not location:
+            continue
+        if location["profile"] in profiles and profiles[location["profile"]] != location["fields"]:
+            raise StudyError(f"Changed admitted location profile {location['profile']!r}. Use a new run.key.")
+        if legacy_openai and request["provider"] == "openai" and request.get("wire"):
+            raise StudyError("Retained OpenAI search cells omit user_location and use the historical US default. "
+                             "Use a new run.key to admit the new search location wire.")
+
+
 def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
     mode = campaign.manifest.get("transport_mode", plan.study.transport or "fake")
     if mode not in ("fake", "direct") or (plan.study.transport is not None and plan.study.transport != mode):
@@ -208,7 +239,8 @@ def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
         if job is None and legacy_grok and cell.request["provider"] == "xai" and cell.request["model"] == "grok-4.3":
             raise StudyError("This campaign contains Grok 4.3 with legacy EFFORT_NONE. Use a new run key for new Grok 4.3 cells.")
         if (mode == "direct" and plan.study.transport is None and not isinstance(cell.admission.coordinate, ReasoningCoordinate)
-                and "eligibility" not in cell.request.get("reasoning", {})):
+                and "eligibility" not in cell.request.get("reasoning", {}) and not qualification(cell.request)
+                and not (plan.study.search_location and cell.request["web_search"])):
             status, reason = planner.assess(cell.request)
             if status != "supported":
                 raise StudyError(f"{cell.request['provider']} {cell.request['model']}: {reason}")
@@ -236,6 +268,7 @@ def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
     comparison = compare_cells((c.admission for c in active.values()), (c.admission for c in candidates))
     comparison = replace(comparison, matched=comparison.matched - len(upgrades))
     additions = [c for c in candidates if c.admission.coordinate not in known]
+    _check_location_growth(active.values(), additions)
     previous = campaign.manifest.get("policy", {}).get("budget", {})
     return Preview(comparison, additions, upgrades, [*active.values(), *additions], mode,
                    previous.get("max_usd"), proposed_budget(plan, previous), balance(db))
@@ -260,8 +293,11 @@ def _manifest(plan, campaign, view):
     if operations["request_timeout_seconds"] is None and "operations" in previous:
         operations["request_timeout_seconds"] = previous["operations"].get("request_timeout_seconds")
     version = campaign.manifest.get("cell_export_schema", 4)
-    if not campaign.revision or any("gateway_pool" in c.request for c in view.additions + view.upgrades):
+    changes = view.additions + view.upgrades
+    if not campaign.revision or any("search_location" in c.request for c in changes):
         version = EXPORT_SCHEMA_VERSION
+    elif any("gateway_pool" in c.request for c in changes):
+        version = max(version, 5)
     return {"schema_version": 1, **({"cell_export_schema": version} if version != 4 else {}),
             "transport_mode": view.transport, "study_id": plan.study.id, "key": plan.study.key,
             "run_id": plan.run_id, "repetitions": plan.study.repetitions,

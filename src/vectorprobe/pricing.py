@@ -80,6 +80,22 @@ def load_catalog(path=None):
                 raise ValueError("invalid OpenRouter search tariff")
             date.fromisoformat(tariff["date"])
         calibrated = set()
+        search_scenario = catalog.get("search_estimate")
+        if search_scenario is not None:
+            date.fromisoformat(search_scenario["date"])
+            if not isinstance(search_scenario.get("source"), str) or not isinstance(search_scenario.get("samples"), list):
+                raise ValueError("invalid search estimate assumptions")
+            samples = set()
+            for row in search_scenario["samples"]:
+                if (not isinstance(row, dict) or row.get("provider") not in INPUT_RATES or not all(isinstance(row.get(k), str) and row[k]
+                        for k in ("model", "route")) or row.get("engine") not in (None, "native", "exa")
+                        or any(type(row.get(k)) is not int or row[k] < 0 for k in ("input_floor", "output", "searches"))
+                        or type(row.get("receipts")) is not int or row["receipts"] < 1):
+                    raise ValueError("invalid search receipt sample")
+                key = row["provider"], row["model"], row["route"], row.get("engine")
+                if key in samples:
+                    raise ValueError("duplicate search receipt sample")
+                samples.add(key)
         scenario = catalog.get("reasoning_estimate")
         if scenario is not None:
             if (not isinstance(scenario, dict) or not isinstance(scenario.get("models"), list)
@@ -171,6 +187,12 @@ def snapshot(catalog, request, *, as_of=None):
         result["reasoning_estimate"] = {k: v for k, v in scenario.items() if k != "models"}
     if (route == ENDPOINTS.get(provider) and not request.get("region")
             and (provider == "openrouter" or not request.get("route"))):
+        if request.get("web_search"):
+            scenario = catalog.get("search_estimate") or {}
+            for row in scenario.get("samples", []):
+                if (row["provider"], row["model"], row["route"]) == (provider, request["model"], upstream):
+                    result["search_estimate"] = row | {"date": scenario["date"], "source": scenario["source"]}
+                    break
         for row in catalog.get("input_allowances", []):
             if (row["provider"], row["model"], row["route"]) == (provider, request["model"], upstream):
                 result["input_allowance"] = row
@@ -221,6 +243,7 @@ class Quote:
     reasoning_usd: Decimal | None
     output_basis: str
     assumed_search_engine: str | None = None
+    search_basis: str | None = None
 
 
 def quote(request, prices, *, gateway_credits_confirmed=False):
@@ -262,6 +285,33 @@ def quote(request, prices, *, gateway_credits_confirmed=False):
     elif policy.get("effective_enabled") is False:
         visible, thoughts = expected_out, 0
         basis = "disabled-mode estimate"
+    gateway = search_price(request, entry) if search and provider == "openrouter" else None
+    sample = prices.get("search_estimate") if search else None
+    if sample and sample.get("engine") != (gateway.engine if gateway else None):
+        sample = None
+    searches = int(search)
+    search_basis = None
+    if search:
+        search_basis = "One search unit per call without a matching receipt sample."
+    if sample:
+        expected_in = max(expected_in, sample["input_floor"])
+        searches = sample["searches"]
+        wire = request.get("wire") or {}
+        if provider == "anthropic":
+            tool = next((t for t in wire.get("tools", []) if t.get("name") == "web_search"), {})
+            searches = min(searches, tool.get("max_uses", searches))
+        elif gateway and gateway.engine == "exa":
+            searches = min(searches, gateway.uses or searches, wire.get("max_tool_calls", searches))
+        elif gateway and gateway.engine == "native" and request["model"].startswith("anthropic/"):
+            searches = min(searches, gateway.uses or searches)
+        if not scenario:
+            expected_out = min(sample["output"], maximum_out) if maximum_out is not None else sample["output"]
+            if visible is not None:
+                visible = expected_out
+            basis = "Mean aggregate output from saved search-on receipts, rounded up"
+        search_basis = (f"{sample['date']} | {sample['receipts']} receipts for this model and requested route. "
+                        f"{sample['source']}. Input floor {sample['input_floor']}, "
+                        f"output sample {sample['output']}, {searches} estimated search units per call.")
     missing, limits = [], []
     subtotal = money(entry.get("usd_per_request")) or Decimal(0)
     for name, count in (("input", expected_in), ("output", expected_out)):
@@ -270,7 +320,6 @@ def quote(request, prices, *, gateway_credits_confirmed=False):
             missing.append(f"missing {name} price")
         else:
             subtotal = total_usd((subtotal, priced_units(rate, count, per_million=True)))
-    gateway = search_price(request, entry) if search and provider == "openrouter" else None
     search_rate = money(gateway.base_usd if gateway else entry.get("usd_per_search"))
     if gateway and search_rate is not None and gateway.extra_results:
         search_rate = total_usd((search_rate, priced_units(money(gateway.extra_usd), gateway.extra_results)))
@@ -278,7 +327,7 @@ def quote(request, prices, *, gateway_credits_confirmed=False):
         if search_rate is None:
             missing.append("missing search price")
         else:
-            subtotal = total_usd((subtotal, search_rate))
+            subtotal = total_usd((subtotal, priced_units(search_rate, searches)))
     if entry and maximum_in is not None and maximum_out is not None:
         rates = [token_rate(entry, k, maximum_in) for k in INPUT_RATES[provider]]
         if provider == "openrouter" and entry.get("usd_per_million", {}).get("write_short") is not None:
@@ -331,6 +380,7 @@ def quote(request, prices, *, gateway_credits_confirmed=False):
         if count == 0:
             return Decimal(0)
         return priced_units(rate, count, per_million=True) if rate is not None and count is not None else None
-    return Quote(expected_in, expected_out, maximum_out, int(search), search_rate if search else Decimal(0), subtotal,
+    tool_cost = priced_units(search_rate, searches) if search_rate is not None else None
+    return Quote(expected_in, expected_out, maximum_out, searches, tool_cost if search else Decimal(0), subtotal,
                  missing, None if limits else bound, limits, visible, thoughts, component(visible), component(thoughts),
-                 basis, gateway.engine if gateway else None)
+                 basis, gateway.engine if gateway else None, search_basis)

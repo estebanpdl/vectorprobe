@@ -54,6 +54,7 @@ dispatch_state delivery http_status grpc_status error_code error_message raw_for
 echoed_effort_path attempts listed_route_precision
 served_differs_from_requested served_route_precision allowed_tags served_provider serving_granularity
 served_provider_source served_tag_source listed_precision_source served_precision_source
+search_location_profile search_location_requested search_location_reported search_location_evidence
 """.split()
 
 
@@ -136,7 +137,7 @@ class ExportTests(StudyCase):
             self.assertNotIn(marker, str(rows))
             for row, raw in zip(rows, expected):
                 attempt_id = row["attempt_id"] if row["attempt_id"] != CSV_NULL else None
-                self.assertEqual(int(row["schema_version"]), 5)
+                self.assertEqual(int(row["schema_version"]), 6)
                 self.assertEqual(raw["schema_version"], 1)
                 self.assertEqual(row["run_id"], raw["run_id"])
                 self.assertEqual((attempt_id, row["status"]), (raw["attempt_id"], raw["status"]))

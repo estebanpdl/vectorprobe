@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from ..gateway_search import recorded_settings
 from .capabilities import sent_tool
 from . import route_search
+from .route_evidence import executed_engines
 from .route_search import indexed_objects as _objects
 
 
@@ -219,13 +220,15 @@ def _complete_anthropic_message_without_tools(body):
     return True
 
 
-def search_evidence(provider, body, requested):
+def search_evidence(provider, body, requested, *, execution_engines=True):
     body = body if isinstance(body, dict) else {}
     found = Evidence()
     {"openai": _openai, "anthropic": _anthropic, "gemini": _gemini,
      "xai": route_search.xai, "mistral": route_search.mistral, "openrouter": _openai}[provider](body, found)
     if provider == "openrouter":
-        route_search.openrouter(body, found)
+        route_search.openrouter(body, found, engine_paths=execution_engines)
+        if execution_engines:
+            found.signals.extend(executed_engines(body))
     states = {signal["state"] for signal in found.signals}
     observed = "unknown"
     if "failed" in states:
@@ -240,7 +243,7 @@ def search_evidence(provider, body, requested):
             "off_condition_evidence": not requested and bool(states & {"failed", "used", "attempted", "attributed"})}
 
 
-def search_record(request, delivery, evidence, scope):
+def search_record(request, delivery, evidence, scope, *, legacy_engines=False):
     requested = request["web_search"]
     mechanism, version = sent_tool(request)
     sent = mechanism is not None and delivery in ("received", "received_error")
@@ -249,9 +252,11 @@ def search_record(request, delivery, evidence, scope):
     observed = "unknown" if delivery in ("received", "received_error", "missing") else "not_applicable"
     routing = {}
     if request["provider"] == "openrouter":
+        signals = (evidence or {}).get("signals") or []
+        executed = [s["raw"] for s in signals if s["type"] == "executed_search_engine"]
+        returned = [s["raw"] for s in signals if s["type"] == "returned_search_engine"]
         routing = {"configured_engine": version, "settings": recorded_settings(request.get("wire")),
-                   "reported_engines": [s["raw"] for s in (evidence or {}).get("signals", [])
-                                        if s["type"] == "returned_search_engine"]}
+                   "reported_engines": executed or returned or ([] if legacy_engines else None)}
     return {"requested": requested, "scope": scope, "sent": sent, "mechanism": mechanism, "version": version, **routing,
             "observed": observed, "off_condition_evidence": None, "signals": None, "occurrences": None,
             **(evidence or {})}

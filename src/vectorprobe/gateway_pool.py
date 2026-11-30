@@ -3,6 +3,7 @@
 from . import gateway_catalog, gateway_search
 from .request_policy import admission_policy, effective_generation
 from .schema import StudyError
+from .search_locations import gateway_issue
 
 
 def material_pool(request):
@@ -26,6 +27,10 @@ def _qualify_endpoint(request, facts, assignment):
             raise StudyError("requested output exceeds the context length")
     if search:
         options = request["search_options"]
+        location = request.get("search_location") or {}
+        profiles = [location["fields"]] if location.get("fields") else location.get("paired_profiles")
+        if profiles and (issue := gateway_issue(request, facts, profiles)):
+            raise StudyError(issue[1])
         gateway_search.check_native(facts, model, options)
         engine = options.get("engine")
         if engine is None and {"mode", "max_uses", "max_results"} & options.keys():

@@ -21,6 +21,7 @@ dependencies = [
     "googleapis-common-protos>=1.76.0,<2",
     "pyarrow==26.0.1",
     "XlsxWriter==3.3.4",
+    "tzdata; sys_platform == 'win32'",
 ]
 
 [project.scripts]

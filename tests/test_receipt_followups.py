@@ -1,6 +1,7 @@
 from contextlib import redirect_stdout
 from dataclasses import replace
 from decimal import Decimal
+from pathlib import Path
 import io
 from unittest.mock import Mock, patch
 
@@ -30,7 +31,7 @@ ALIAS = BEAM + "-20261016"
 
 class ReceiptTests(StudyCase):
     def test_both_allowances_follow_the_model_and_route_and_leave_bounds_alone(self):
-        catalog = load_catalog()
+        catalog = load_catalog(Path(__file__).parents[1] / "src/vectorprobe/prices-2026-11-27.2.json")
         for cell in compile_plan(self.study(BEAM_MATRIX)).cells:
             req = cell.request | {"prompt": SKY, "system_prompt": None}
             prices = snapshot(catalog, req)

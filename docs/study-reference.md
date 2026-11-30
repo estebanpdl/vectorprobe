@@ -32,6 +32,7 @@ The file uses UTF-8 TOML. Paths supplied in the file resolve relative to the TOM
 | `output` | Table locating the campaign on disk. | Required. |
 | `queries` | Table of prompt sources. | A prompt from `--query` is required. |
 | `providers` | Table of provider configurations. | Required. Select at least one provider and model. |
+| `search_locations` | Named geographic hints defined in this study. | Only the reserved neutral profile is available. |
 | `defaults` | Table of shared settings. | Each provider starts with empty study-supplied generation settings. |
 | `operations` | Table of local scheduling and timeout settings. | Vectorprobe uses the defaults listed below. |
 | `budget` | Table of USD spending and pricing settings. | A new campaign uses the bundled catalog and has no cap. An existing campaign keeps its saved pricing policy. |
@@ -51,10 +52,37 @@ The file uses UTF-8 TOML. Paths supplied in the file resolve relative to the TOM
 | `key` | Nonblank string. Choose a distinct value for a different experiment with the same study ID. | `"default"`. |
 | `repetitions` | Integer ≥ 1 per prompt, model and condition. `--runs N` overrides it for one invocation. | `1`. |
 | `web_search` | Nonempty array of distinct booleans. Use `[false]`, `[true]` or both in either order. | `[false]`. |
+| `search_location` | Nonempty array of distinct profile names. Use `"none"` for the neutral request. Each other name refers to a definition in this study. | One neutral search-on cell per other coordinate. |
 | `reasoning` | Nonempty array of distinct booleans. `false` requests a disabled condition and `true` requests the enabled, default-effort condition. | One `provider_default` condition. Explicit generation controls, where supported, still apply. |
 | `transport` | `"fake"` for local fixtures or `"direct"` for provider requests. | `"fake"` for a new campaign. An existing campaign keeps its saved transport. |
 
-A cell is one prompt × provider/model × search condition × reasoning condition × repetition. Mandatory reasoning can make an off cell unsupported. A model whose default effort is `none` can require a separate run with explicit effort to turn reasoning on. `validate` names unsupported and unverified cells. They can remain in the results with zero attempts.
+Each search-on condition expands across its selected locations. Search-off always has one location-inapplicable cell. One prompt and model with search off/on, reasoning off/on, three locations and three repetitions produces 24 cells. Mandatory reasoning can make an off cell unsupported. A model whose default effort is `none` can require a separate run with explicit effort to turn reasoning on. `validate` shows support by profile. Unsupported and unverified cells remain in the results with zero attempts.
+
+### `[search_locations.<name>]`
+
+Define at least one field for each named profile. Omit the definition for the reserved name `none`. For example, select `search_location = ["none", "bogota"]` in `[run]` and put `country = "CO"` and `timezone = "America/Bogota"` under `[search_locations.bogota]`. An unused definition does not activate the dimension.
+
+| Key | Type and meaning | When omitted |
+| --- | --- | --- |
+| `country` | Two ASCII letters, normalized to uppercase. Provider qualification checks the code against the tool's country format and supported mapping. | Omitted. |
+| `region` | Nonblank region text. | Omitted. |
+| `city` | Nonblank city text. | Omitted. |
+| `timezone` | IANA timezone ID such as `Europe/Paris`. | Omitted. |
+
+An omitted location selection and `["none"]` have the same coordinate and request. The provider rules below were checked on 2026-11-29.
+
+| Search tool | Neutral request | Named request |
+| --- | --- | --- |
+| OpenAI Responses | `tools[].user_location = {"type":"approximate"}`. The historical omission selects the documented US default. | Add the supplied fields to the approximate object on a qualified search model. [Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create) |
+| Anthropic Messages | Omit `user_location`. | Add `type="approximate"` and all supplied fields on the pinned `web_search_20250305` tool. [Messages localization](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool#localization) |
+| xAI native chat | Omit the `web_search.user_location` protobuf message. | Populate its country, region, city and timezone fields as supplied. [Web Search](https://docs.x.ai/developers/tools/web-search) |
+| Gemini Developer Google Search | Send the bare `googleSearch` tool. | Named profiles are unsupported on this adapter. [Google Search grounding](https://aistudio.google.com/docs/google-search) |
+| Mistral Conversations | Send the current `web_search` tool. | Named profiles are unsupported on this adapter. [Conversations schemas](https://docs.mistral.ai/api/endpoint/beta/conversations) |
+| OpenRouter server tool | Omit `parameters.user_location`. The upstream geographic default may vary. | Native comparisons require an explicit `engine="native"` on the named and paired neutral cells, an exact listed native endpoint with qualified field translation, and receipt evidence of the executed engine. Named routes currently await qualification. [Server-tool location](https://openrouter.ai/docs/guides/features/server-tools/web-search#user-location) |
+
+The CLI qualifies the full profile and model together. When no gateway route qualifies for a named profile, a supported neutral cell can still run as a standalone control. Only a baseline with a qualified native pool can join a named gateway comparison. A provider can still reject a request. Its error stays with the submitted profile. A returned tool configuration can echo a hint even when search never runs. Compare answers and sources within the same search engine and serving route where the receipt identifies them.
+
+`estimate` prices each supported profile separately. On measured models and requested routes it prints the dated sample size, input floor, output assumption and expected billed search units per call. These values are rounded-up means from saved search-on receipts. The estimate uses a single unit when it has no matching sample. It prices prompt tokens at the input rate. Actual cache discounts, search counts and output length affect settlement. Published limits continue to determine reservations.
 
 ### `[output]`
 
@@ -313,6 +341,8 @@ A missing rate can leave an estimate incomplete or a receipt partly priced. `vec
 | Add a prompt, model, repetition or previously absent search/reasoning condition | A compatible `run` can append new coordinates under the existing key. Previously admitted rows are retained even if the new TOML omits them. A provider-default reasoning cell and an explicitly assigned cell have distinct coordinates. |
 | An existing cell's capability changes | A previously unverified cell can qualify in place if it has never had an attempt or exposure and its study settings and labels still match. Other changes to an overlapping cell's capability require a new run key. |
 | Change the cap, supplement prices, or resume an interrupted run | Keep the study ID, output location and run key for that campaign. A compatible cap-only `run` saves the new policy and dispatches zero cells. `resume` uses the saved plan. Deadlines and ordinary attempt limits were fixed for each cell at admission. |
+
+Historical OpenAI search-on requests omitted `user_location`, which selected the documented US default. Resume and explicit resends retain that admitted wire. A campaign containing it needs a fresh `run.key` before adding OpenAI search-on cells using the new location wire, including a disjoint new query. Compatible additions can grow an existing campaign. Keep the normalized fields of an admitted named profile fixed under the same key.
 
 ## Annotated bilingual study
 

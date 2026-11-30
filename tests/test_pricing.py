@@ -1,7 +1,7 @@
 from decimal import Decimal
 from unittest import TestCase
 
-from vectorprobe.pricing import load_catalog, quote, snapshot
+from vectorprobe.pricing import BUILTIN, load_catalog, quote, snapshot
 from vectorprobe.providers.search_evidence import search_evidence
 from vectorprobe.usage import account
 from .test_providers import BODIES, request
@@ -10,9 +10,9 @@ from .test_providers import BODIES, request
 MODELS = {"openai": "gpt-6-luna", "anthropic": "claude-haiku-4-5-20251001", "gemini": "gemini-3.5-flash-lite"}
 
 
-def priced(provider, search=False, **patch):
+def priced(provider, search=False, *, catalog=None, **patch):
     req = request(provider, model=MODELS[provider], web_search=search, **patch)
-    return req, snapshot(load_catalog(), req)
+    return req, snapshot(load_catalog(catalog), req)
 
 
 def observed(provider, body, *, search=False, charge=None):
@@ -102,7 +102,8 @@ class PricingTests(TestCase):
         prompt = "What color is a clear daytime sky? Answer in one word."
         for provider, previous, off, on in (("openai", 30, 19, 4455), ("anthropic", 526, 21, 2227), ("gemini", 30, 14, 14)):
             with self.subTest(provider=provider):
-                req, prices = priced(provider, True, prompt=prompt, system_prompt=None, wire={"tools": [{"max_uses": 1}]})
+                req, prices = priced(provider, True, catalog=BUILTIN.with_name("prices-2026-11-27.2.json"),
+                                     prompt=prompt, system_prompt=None, wire={"tools": [{"max_uses": 1}]})
                 current = quote(req, prices)
                 self.assertEqual(current.expected_input, on)
                 self.assertEqual(quote(req | {"web_search": False}, prices).expected_input, off)

@@ -73,16 +73,24 @@ def _preflight(plan: Plan, view: Preview) -> None:
     show_gateway_pools(cell.request for cell in proposed)
     coverage = Counter(c.admission.capability for c in proposed)
     print("Offline capability: " + ", ".join(f"{s}={coverage[s]}" for s in ("supported", "unsupported", "unverified")))
+    if plan.study.search_location is not None:
+        profiles = Counter(((c.request.get("search_location") or {}).get("profile", "none") if c.request["web_search"]
+                            else None, c.admission.capability) for c in proposed)
+        for (profile, status), count in profiles.items():
+            exposure = "" if status == "supported" else " | zero dispatch and exposure"
+            print(f"  Search location {profile if profile is not None else '(search off)'} | {status}={count}{exposure}")
     eligible = sum(c.admission.capability == "supported" for c in view.additions)
     print(f"{view.transport} transport: {eligible} eligible new calls")
     new_ids = {c.admission.job_id for c in view.additions}
     existing = Counter(c.request["web_search"] for c in view.cells if c.admission.job_id not in new_ids)
     print(f"Existing cells: search-off={existing[False]}, search-on={existing[True]}")
     unavailable = Counter((c.admission.coordinate.provider, c.admission.coordinate.requested_model,
+                           (c.request.get("search_location") or {}).get("profile"),
                            c.admission.capability, c.request.get("capability_reason", "No offline mapping"))
                           for c in proposed if c.admission.capability != "supported")
-    for (provider, model, capability, reason), count in unavailable.items():
-        print(f"  {provider}/{model}: {count} {capability} ({reason})")
+    for (provider, model, profile, capability, reason), count in unavailable.items():
+        label = f" location={profile}" if profile is not None else ""
+        print(f"  {provider}/{model}: {count} {capability}{label} ({reason})")
     if view.upgrades:
         print("Newly qualified mappings are eligible on resume.")
     elif not view.additions:

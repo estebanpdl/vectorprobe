@@ -146,13 +146,14 @@ class SearchCampaignTests(StudyCase):
             db.execute("UPDATE attempts SET outcome=?", (json.dumps(outcome),))
         proposal = compile_plan(replace(study, search=(False, True)))
         send = Mock(return_value=openai_response())
-        self.assertEqual(publish(proposal, send, silent), {"answered": 2})
-        send.assert_called_once()
+        self.assertEqual(publish(proposal, send, silent), {"answered": 1, "unverified": 1})
+        send.assert_not_called()
         off, on = records(directory)
         self.assertEqual((off["job_id"], off["active_revision"], off["search"]["off_condition_evidence"]),
                          (old.cells[0].admission.job_id, 1, True))
         self.assertEqual(len(off["search"]["occurrences"]), 8)
-        self.assertIsNotNone(on["attempt_id"])
+        self.assertIsNone(on["attempt_id"])
+        self.assertIn("not been qualified", on["capability_reason"])
         self.assertTrue(on["search_requested"])
 
     def test_saved_anthropic_and_gemini_placeholders_activate_only_on_resume(self):

@@ -74,7 +74,7 @@ def mistral(body, found):
         _counter(found, "$.usage.connectors.web_search", "web_search_connector", connectors["web_search"])
 
 
-def openrouter(body, found):
+def openrouter(body, found, *, engine_paths=True):
     metadata = obj(body.get("openrouter_metadata"))
     for stage, path in indexed_objects(metadata.get("pipeline"), "$.openrouter_metadata.pipeline"):
         tools = obj(stage.get("data")).get("tools")
@@ -88,8 +88,10 @@ def openrouter(body, found):
         state = {"completed": "used", "failed": "failed"}.get(item.get("status"), "attempted")
         found.signal(path, item["type"], item, "failed" if item.get("error") else state)
         engine = item.get("engine") or obj(item.get("action")).get("engine")
-        if isinstance(engine, str):
-            found.signal(path, "returned_search_engine", engine)
+        if isinstance(engine, str) and engine.strip():
+            engine_path = path + (".engine" if item.get("engine") else ".action.engine")
+            found.signal(engine_path if engine_paths else path, "returned_search_engine", engine,
+                         "used" if engine_paths and state == "used" and not item.get("error") else None)
         found.tool_sources(item.get("action"), path + ".action")
     details = obj(gateway_usage(body).get("server_tool_use_details"))
     if "web_search_requests" in details:
