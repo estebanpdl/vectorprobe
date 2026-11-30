@@ -4,12 +4,12 @@ import io
 import json
 from unittest.mock import Mock, patch
 
-from vectorprobe.adapter import fake_transport
+from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
-from vectorprobe.journal import connect, encode, timestamp
+from vectorprobe.execution.journal import connect, encode, timestamp
 from vectorprobe.planning.planner import compile_plan
-from vectorprobe.runner import publish
+from vectorprobe.execution.runner import publish
 from vectorprobe.spend import balance, outstanding
 from tests.support import StudyCase
 from tests.support.billing import paired_receipt

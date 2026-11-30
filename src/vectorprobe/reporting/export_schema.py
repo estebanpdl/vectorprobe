@@ -2,7 +2,7 @@
 
 from typing import NamedTuple
 
-from ..journal import encode
+from ..execution.journal import encode
 
 
 class Column(NamedTuple):

@@ -2,14 +2,14 @@ from decimal import Decimal
 import json
 from unittest.mock import Mock, patch
 
-from vectorprobe.adapter import fake_transport
+from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.auth.store import CredentialStore
-from vectorprobe.journal import connect
+from vectorprobe.execution.journal import connect
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.evidence import received_error
 from vectorprobe.providers.route_evidence import reported_charge
-from vectorprobe.runner import publish, resume
+from vectorprobe.execution.runner import publish, resume
 from vectorprobe.spend import balance, CapStop, check_cap
 from tests.support import ROW, StudyCase
 from tests.support.campaigns import TestClock, records, silent

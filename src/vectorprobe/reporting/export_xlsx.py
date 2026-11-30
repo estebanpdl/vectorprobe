@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .export_schema import COLUMNS
-from ..journal import encode
+from ..execution.journal import encode
 from ..configuration.schema import StudyError
 
 MAX_ROWS = 1_048_576

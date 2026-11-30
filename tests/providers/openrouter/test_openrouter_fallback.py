@@ -11,16 +11,16 @@ import pyarrow.parquet as pq
 
 from vectorprobe import gateway_catalog
 from vectorprobe.auth.store import CredentialStore
-from vectorprobe.campaign import preview
+from vectorprobe.execution.campaign import preview
 from vectorprobe.cli import main
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign
-from vectorprobe.journal import connect
+from vectorprobe.execution.journal import connect
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.evidence import successful
 from vectorprobe.providers.route_evidence import gateway_mismatches, serving_evidence
 from vectorprobe.providers.sdk import collect
-from vectorprobe.runner import publish, resume
+from vectorprobe.execution.runner import publish, resume
 from vectorprobe.configuration.schema import StudyError
 from vectorprobe.configuration.study import load_study
 from vectorprobe.usage import account

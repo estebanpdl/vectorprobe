@@ -19,7 +19,7 @@ from vectorprobe.providers.evidence import successful
 from vectorprobe.providers.requests import fixture_wire
 from vectorprobe.providers.route_evidence import gateway_mismatches
 from vectorprobe.providers.sdk import collect
-from vectorprobe.runner import publish, resume
+from vectorprobe.execution.runner import publish, resume
 from vectorprobe.configuration.schema import StudyError
 from vectorprobe.configuration.settings import search_settings
 from vectorprobe.usage import account

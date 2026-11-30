@@ -2,8 +2,8 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
-from vectorprobe.campaign import locate
-from vectorprobe.journal import writer_lock
+from vectorprobe.execution.campaign import locate
+from vectorprobe.execution.journal import writer_lock
 from . import FIXTURE_ROOT
 
 

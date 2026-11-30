@@ -6,15 +6,15 @@ from unittest.mock import Mock, patch
 
 import pyarrow.parquet as pq
 
-from vectorprobe.adapter import fake_transport
-from vectorprobe.campaign import admit, compare, preview, read_campaign
+from vectorprobe.execution.adapter import fake_transport
+from vectorprobe.execution.campaign import admit, compare, preview, read_campaign
 from vectorprobe.reporting.exports import export_campaign
 from vectorprobe.gateway_catalog import BUNDLED, read_snapshot, sidecar
-from vectorprobe.journal import connect, writer_lock
+from vectorprobe.execution.journal import connect, writer_lock
 from vectorprobe.planning.planner import Plan, compile_plan, job_identity, research_digest
 from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.reasoning_evidence import reasoning_record
-from vectorprobe.runner import publish, resume
+from vectorprobe.execution.runner import publish, resume
 from vectorprobe.configuration.schema import StudyError
 from vectorprobe.usage import account
 from tests.support import BASE, ROW, StudyCase
@@ -120,7 +120,7 @@ class ReasoningCampaignTests(StudyCase):
             old = read_campaign(db)
             view = compare(plan, old, db) if provider == "openai" else None
             if view is None:
-                with patch("vectorprobe.campaign.verify_cell"):
+                with patch("vectorprobe.execution.campaign.verify_cell"):
                     view = compare(plan, old, db)
             admit(db, plan, old, view, 10, silent)
         return directory, cell

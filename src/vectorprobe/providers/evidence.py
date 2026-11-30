@@ -1,7 +1,7 @@
 """Interpret direct-provider JSON while retaining the original receipt."""
 
-from ..adapter import Outcome, extract
-from ..rate_limits import error_tags, pressure_reason, receipt_conflict
+from ..execution.adapter import Outcome, extract
+from ..execution.rate_limits import error_tags, pressure_reason, receipt_conflict
 from . import route_evidence
 from .search_evidence import search_evidence
 

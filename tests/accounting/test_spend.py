@@ -8,16 +8,16 @@ from unittest.mock import Mock, patch
 
 import httpx2
 
-from vectorprobe import attempts
-from vectorprobe.adapter import TransportReceipt, fake_transport
+from vectorprobe.execution import attempts
+from vectorprobe.execution.adapter import TransportReceipt, fake_transport
 from vectorprobe.auth.store import CredentialStore
-from vectorprobe.campaign import read_campaign
+from vectorprobe.execution.campaign import read_campaign
 from vectorprobe.cli import main
-from vectorprobe.journal import connect
+from vectorprobe.execution.journal import connect
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.sdk import collect
-from vectorprobe.runner import publish, resume
+from vectorprobe.execution.runner import publish, resume
 from vectorprobe.spend import Balance, CapStop, balance
 from tests.support import StudyCase
 from tests.support.billing import answer, dispatch_for

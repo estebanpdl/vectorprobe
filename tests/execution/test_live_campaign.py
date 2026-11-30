@@ -6,13 +6,13 @@ from unittest.mock import Mock, patch
 
 import httpx2
 
-from vectorprobe.adapter import fake_transport
+from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.auth.schema import Credential
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
-from vectorprobe.journal import connect
+from vectorprobe.execution.journal import connect
 from vectorprobe.providers.sdk import collect
-from vectorprobe.runner import publish
+from vectorprobe.execution.runner import publish
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import load_catalog
 from tests.support import BASE, PROVIDER_KEY_VARIABLES, ROW, StudyCase, forbid_provider_key_reads

@@ -2,7 +2,7 @@
 
 import re
 
-from ..adapter import wire_request
+from ..execution.adapter import wire_request
 from ..configuration.schema import StudyError
 from ..model_metadata.family_rules import check_generation
 from ..planning.request_policy import effective_generation

@@ -5,13 +5,13 @@ from unittest.mock import Mock, patch
 
 import httpx
 
-from vectorprobe.campaign import preview
+from vectorprobe.execution.campaign import preview
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import BUILTIN, load_catalog, quote, snapshot
 from vectorprobe.providers.capabilities import assess
 from vectorprobe.providers.requests import prepare
 from vectorprobe.providers.sdk import collect
-from vectorprobe.runner import publish
+from vectorprobe.execution.runner import publish
 from vectorprobe.configuration.schema import StudyError
 from tests.support import StudyCase
 from tests.support.campaigns import records, silent

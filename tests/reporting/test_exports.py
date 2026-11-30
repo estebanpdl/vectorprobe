@@ -9,15 +9,15 @@ from zipfile import ZipFile
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from vectorprobe.adapter import TransportReceipt, fake_transport
+from vectorprobe.execution.adapter import TransportReceipt, fake_transport
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.reporting.export_schema import COLUMNS
 from vectorprobe.reporting.export_xlsx import write_xlsx
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign, summary_row
-from vectorprobe.journal import connect
+from vectorprobe.execution.journal import connect
 from vectorprobe.planning.planner import compile_plan
-from vectorprobe.runner import publish, resume
+from vectorprobe.execution.runner import publish, resume
 from tests.support import BASE, ROW, SECOND, StudyCase, forbid_provider_key_reads
 from tests.support.billing import answer, dispatch_for
 from tests.support.campaigns import Interrupted, TestClock, image, interrupt, records, silent
@@ -82,7 +82,7 @@ class ExportTests(StudyCase):
         self.write('[study]\nid="canopy"\n[output]\ndirectory="observations"\n')
         original = image(directory)
         outputs = {}
-        with forbid_provider_key_reads(), patch("vectorprobe.runner.required_credentials", side_effect=AssertionError):
+        with forbid_provider_key_reads(), patch("vectorprobe.execution.runner.required_credentials", side_effect=AssertionError):
             for suffix in ("csv", "xlsx", "parquet"):
                 path = self.root / f"cells.{suffix}"
                 for locator in (self.path, directory):

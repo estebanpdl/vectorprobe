@@ -3,7 +3,7 @@
 from collections import defaultdict
 from decimal import Decimal
 
-from .journal import encode
+from .execution.journal import encode
 from .pricing import money, quote, snapshot, total_usd, usd
 
 

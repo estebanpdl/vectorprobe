@@ -3,10 +3,10 @@ from email.utils import formatdate
 from threading import Event, Lock
 from unittest.mock import Mock
 
-from vectorprobe.adapter import TransportReceipt, fake_transport
-from vectorprobe.attempts import retry_hint
+from vectorprobe.execution.adapter import TransportReceipt, fake_transport
+from vectorprobe.execution.attempts import retry_hint
 from vectorprobe.planning.planner import compile_plan
-from vectorprobe.runner import publish, resume
+from vectorprobe.execution.runner import publish, resume
 from tests.support import BASE, ROW, SECOND, StudyCase
 from tests.support.campaigns import Interrupted, TestClock, interrupt, records, silent
 

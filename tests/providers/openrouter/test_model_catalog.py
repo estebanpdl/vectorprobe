@@ -11,7 +11,7 @@ from vectorprobe.cli import main
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.route_evidence import gateway_mismatches
-from vectorprobe.runner import publish
+from vectorprobe.execution.runner import publish
 from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, ROW, StudyCase, forbid_provider_key_reads
 from tests.support.campaigns import silent

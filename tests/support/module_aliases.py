@@ -19,6 +19,13 @@ MODULE_ALIASES = (
     ("vectorprobe.request_policy", "vectorprobe.planning.request_policy"),
     ("vectorprobe.family_rules", "vectorprobe.model_metadata.family_rules"),
     ("vectorprobe.reasoning_modes", "vectorprobe.model_metadata.reasoning_modes"),
+    ("vectorprobe.adapter", "vectorprobe.execution.adapter"),
+    ("vectorprobe.journal", "vectorprobe.execution.journal"),
+    ("vectorprobe.campaign", "vectorprobe.execution.campaign"),
+    ("vectorprobe.attempts", "vectorprobe.execution.attempts"),
+    ("vectorprobe.runner", "vectorprobe.execution.runner"),
+    ("vectorprobe.rate_limits", "vectorprobe.execution.rate_limits"),
+    ("vectorprobe.results", "vectorprobe.execution.results"),
 )
 
 

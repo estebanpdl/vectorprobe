@@ -7,13 +7,13 @@ from zipfile import ZipFile
 
 import pyarrow.parquet as pq
 
-from vectorprobe.adapter import fake_transport
+from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.reporting.export_schema import SOURCE_COLUMNS
 from vectorprobe.reporting.export_sources import source_projection
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign, sources_path
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.providers.search_evidence import search_evidence
-from vectorprobe.runner import publish
+from vectorprobe.execution.runner import publish
 from tests.support import StudyCase, forbid_provider_key_reads
 from tests.support.campaigns import image, records, silent
 from tests.support.exports import csv_rows, xlsx_cells, xlsx_rows

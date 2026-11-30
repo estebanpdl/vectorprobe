@@ -3,11 +3,11 @@ import io
 import json
 from unittest.mock import Mock, patch
 
-from vectorprobe.adapter import TransportReceipt, fake_transport
+from vectorprobe.execution.adapter import TransportReceipt, fake_transport
 from vectorprobe.cli import main
-from vectorprobe.journal import FORMAT, connect
+from vectorprobe.execution.journal import FORMAT, connect
 from vectorprobe.planning.planner import compile_plan
-from vectorprobe.runner import publish
+from vectorprobe.execution.runner import publish
 from vectorprobe.spend import Balance, balance, outstanding
 from tests.support import BASE, ROW, StudyCase
 from tests.support.campaigns import Interrupted, image, records, silent

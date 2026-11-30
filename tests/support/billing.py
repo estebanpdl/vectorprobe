@@ -2,7 +2,7 @@ import json
 
 import httpx2
 
-from vectorprobe.adapter import TransportReceipt, fake_transport
+from vectorprobe.execution.adapter import TransportReceipt, fake_transport
 from vectorprobe.providers.sdk import collect
 from .providers import BODIES
 

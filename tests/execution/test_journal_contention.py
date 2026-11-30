@@ -5,12 +5,12 @@ from contextlib import contextmanager
 from threading import Event
 from unittest.mock import Mock, patch
 
-from vectorprobe import attempts, runner
-from vectorprobe.adapter import fake_transport
-from vectorprobe.campaign import preview
-from vectorprobe.journal import connect
+from vectorprobe.execution import attempts, runner
+from vectorprobe.execution.adapter import fake_transport
+from vectorprobe.execution.campaign import preview
+from vectorprobe.execution.journal import connect
 from vectorprobe.planning.planner import compile_plan
-from vectorprobe.runner import publish, resume
+from vectorprobe.execution.runner import publish, resume
 from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, ROW, StudyCase
 from tests.support.campaigns import Interrupted, interrupt, records, silent

@@ -10,8 +10,8 @@ import sys
 import venv
 
 from tests.network_guard import sitecustomize
-from vectorprobe.adapter import fake_transport
-from vectorprobe.runner import resume
+from vectorprobe.execution.adapter import fake_transport
+from vectorprobe.execution.runner import resume
 from tests.support import EXAMPLE, ROOT, StudyCase
 from tests.support.campaigns import silent, unpack_campaign
 from tests.support.packaging import build_wheel, copy_project_source

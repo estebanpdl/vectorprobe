@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from tests.network_guard import sitecustomize  # Activate the same guard in-process.
-from vectorprobe.adapter import fake_transport
+from vectorprobe.execution.adapter import fake_transport
 from tests.support import BASE, EXAMPLE, PROVIDER_KEY_VARIABLES, ROW, SECOND, StudyCase
 
 
@@ -85,7 +85,7 @@ class CliTests(StudyCase):
         with patch.dict(os.environ, env | {"VECTORPROBE_HOME": "invalid-relative-home"}):
             result = self.child([shutil.which("vectorprobe"), "run", str(self.path)], startup=startup)
             from vectorprobe.planning.planner import compile_plan
-            from vectorprobe.runner import publish
+            from vectorprobe.execution.runner import publish
             from vectorprobe.configuration.study import load_study
             pending = compile_plan(load_study(self.path, runs=3))
             def interrupt(point):
@@ -165,7 +165,7 @@ class CliTests(StudyCase):
         startup.mkdir()
         (startup / "sitecustomize.py").write_text(
             f"import runpy\nrunpy.run_path({sitecustomize.__file__!r})\n"
-            "from vectorprobe import adapter\n"
+            "from vectorprobe.execution import adapter\n"
             "adapter.fake_transport = lambda request: "
             "{'error': {'code': 'fixture_error', 'message': 'synthetic'}, 'extra': [17]}\n",
             encoding="utf-8",
@@ -187,11 +187,11 @@ class CliTests(StudyCase):
         transport.assert_called_once()
 
     def test_resend_flag_reports_both_classes_before_handoff(self):
-        from vectorprobe.adapter import TransportReceipt
+        from vectorprobe.execution.adapter import TransportReceipt
         from tests.support.campaigns import TestClock
         self.write(BASE + ROW + SECOND + "[operations]\nmax_attempts=1\n")
         responses = [TimeoutError("lost"), TransportReceipt({"error": {"code": "slow_down"}}, 429)]
-        with patch("vectorprobe.runner.Clock", return_value=TestClock()):
+        with patch("vectorprobe.execution.runner.Clock", return_value=TestClock()):
             self.assertEqual(self.cli("run", transport=Mock(side_effect=responses))[0], 1)
             idle = Mock(side_effect=AssertionError)
             code, out, _ = self.cli("resume", transport=idle)

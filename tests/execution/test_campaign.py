@@ -8,11 +8,11 @@ from threading import Event
 from unittest.mock import Mock, patch
 
 from vectorprobe.planning import planner
-from vectorprobe.adapter import fake_transport
-from vectorprobe.campaign import preview
-from vectorprobe.journal import connect
+from vectorprobe.execution.adapter import fake_transport
+from vectorprobe.execution.campaign import preview
+from vectorprobe.execution.journal import connect
 from vectorprobe.planning.planner import compile_plan
-from vectorprobe.runner import publish, resume
+from vectorprobe.execution.runner import publish, resume
 from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, ROW, SECOND, StudyCase
 from tests.support.campaigns import Interrupted, image, interrupt, records, silent
@@ -118,9 +118,9 @@ class CampaignTests(StudyCase):
     def test_hard_process_exit_after_receipt_releases_lock_and_recovers_answer(self):
         plan = compile_plan(self.study())
         script = (
-            "import os,sys; from pathlib import Path; from vectorprobe.runner import publish; "
+            "import os,sys; from pathlib import Path; from vectorprobe.execution.runner import publish; "
             "from vectorprobe.planning.planner import compile_plan; from vectorprobe.configuration.study import load_study; "
-            "from vectorprobe.adapter import fake_transport; "
+            "from vectorprobe.execution.adapter import fake_transport; "
             "publish(compile_plan(load_study(Path(sys.argv[1]))),fake_transport,lambda *_:None,"
             "fault=lambda p:os._exit(42) if p=='after_receipt' else None)"
         )

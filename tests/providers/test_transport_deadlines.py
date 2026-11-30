@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import httpx
 import httpx2
 
-from vectorprobe.attempts import normalize
+from vectorprobe.execution.attempts import normalize
 from vectorprobe.auth.schema import Credential
 from vectorprobe.providers.campaign_transport import direct_transport
 from vectorprobe.providers.direct import dispatch_once

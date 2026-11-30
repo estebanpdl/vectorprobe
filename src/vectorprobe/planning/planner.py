@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from itertools import product
 from typing import Iterable
 
-from ..adapter import wire_request
+from ..execution.adapter import wire_request
 from .. import gateway_catalog, gateway_pool
 from ..configuration import search_locations
 from ..providers import capabilities
@@ -133,8 +133,8 @@ def _saved_cells(study, run_id):
     directory = study.output / run_id
     if not (directory / "journal.sqlite").is_file():
         return {}
-    from ..campaign import read_campaign
-    from ..journal import connect
+    from ..execution.campaign import read_campaign
+    from ..execution.journal import connect
     with connect(directory, readonly=True) as db:
         jobs = read_campaign(db, run_id).jobs.values()
         return {job.cell.admission.coordinate: job.cell for job in jobs}

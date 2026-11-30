@@ -8,7 +8,7 @@ import httpx2
 
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
-from vectorprobe.journal import connect
+from vectorprobe.execution.journal import connect
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import load_catalog, snapshot, token_rate
 from vectorprobe.providers.requests import fixture_wire, prepare
