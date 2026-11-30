@@ -10,8 +10,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from tests.network_guard import sitecustomize
-from tests.test_reader import APP, cell, source, write_pair
 from vectorprobe.app.text import neutralize_markdown
+from tests.support.reader import APP, cell, source, write_pair
 
 
 class ReaderMarkdownTests(TestCase):

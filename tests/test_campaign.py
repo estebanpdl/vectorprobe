@@ -14,35 +14,8 @@ from vectorprobe.journal import connect
 from vectorprobe.planner import compile_plan
 from vectorprobe.runner import publish, resume
 from vectorprobe.schema import StudyError
-from .support import BASE, ROW, SECOND, StudyCase
-
-
-def silent(*args):
-    pass
-
-
-class Interrupted(RuntimeError):
-    pass
-
-
-def interrupt(at):
-    def check(point):
-        if point == at:
-            raise Interrupted(at)
-    return check
-
-
-def records(directory, name="results.jsonl"):
-    return [json.loads(line) for line in (directory / name).read_text("utf-8").splitlines()]
-
-
-def image(directory):
-    # A read-only WAL snapshot can create a shared-memory index and an empty log.
-    # Compare the database, every nonempty WAL, and all published files byte for byte.
-    files = {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file() and p.name != "journal.sqlite-shm"}
-    if files.get("journal.sqlite-wal") == b"":
-        del files["journal.sqlite-wal"]
-    return files
+from tests.support import BASE, ROW, SECOND, StudyCase
+from tests.support.campaigns import Interrupted, image, interrupt, records, silent
 
 
 class CampaignTests(StudyCase):

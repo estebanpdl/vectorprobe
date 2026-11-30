@@ -4,7 +4,7 @@ from unittest import TestCase
 from vectorprobe.pricing import BUILTIN, load_catalog, quote, snapshot
 from vectorprobe.providers.search_evidence import search_evidence
 from vectorprobe.usage import account
-from .test_providers import BODIES, request
+from tests.support.providers import BODIES, request
 
 
 MODELS = {"openai": "gpt-6-luna", "anthropic": "claude-haiku-4-5-20251001", "gemini": "gemini-3.5-flash-lite"}

@@ -12,8 +12,8 @@ from vectorprobe.journal import connect
 from vectorprobe.planner import compile_plan
 from vectorprobe.runner import publish, resume
 from vectorprobe.schema import StudyError
-from .support import BASE, ROW, StudyCase
-from .test_campaign import Interrupted, interrupt, records, silent
+from tests.support import BASE, ROW, StudyCase
+from tests.support.campaigns import Interrupted, interrupt, records, silent
 
 
 class JournalContentionTests(StudyCase):

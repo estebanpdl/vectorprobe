@@ -13,12 +13,12 @@ from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.route_evidence import gateway_mismatches
 from vectorprobe.runner import publish
 from vectorprobe.schema import StudyError
-from .support import BASE, ROW, StudyCase, forbid_provider_key_reads
-from .test_campaign import silent
-from .test_extended_providers import http_body
+from tests.support import BASE, ROW, StudyCase, forbid_provider_key_reads
+from tests.support.campaigns import silent
+from tests.support.openrouter import MODEL, public_listing
+from tests.support.providers import http_body
 
 
-MODEL = "example/new-text-model"
 CFG = BASE + ROW + f'''
 [run]
 web_search=[false,true]
@@ -28,21 +28,6 @@ max_output_tokens=32
 models=["{MODEL}"]
 zdr=true
 '''
-
-
-def public_listing():
-    endpoint = {"model_id": MODEL, "provider_name": "Example Cloud", "tag": "example/fp8",
-                "context_length": 8000, "max_completion_tokens": 300,
-                "supported_parameters": ["max_tokens", "reasoning_effort", "tools", "tool_choice"],
-                "supports_tool_choice": {"auto": True},
-                "pricing": {"prompt": "0.0000004", "completion": "0.0000008", "request": "0.001"}}
-    endpoints = [endpoint, endpoint | {"tag": "example/fp4"},
-                 endpoint | {"tag": "other/fast", "pricing": {"prompt": "0", "completion": "0"}}]
-    return {f"{gateway.ROOT}/models": [{"id": MODEL, "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
-                                        "reasoning": {"supported_efforts": ["high"], "mandatory": True}}],
-            f"{gateway.ROOT}/endpoints/zdr": [{"model_id": MODEL, "tag": r["tag"], "safety_retention": i == 2}
-                                              for i, r in enumerate(endpoints)],
-            f"{gateway.ROOT}/models/{MODEL}/endpoints": {"id": MODEL, "endpoints": endpoints}}
 
 
 class GatewayCatalogTests(StudyCase):

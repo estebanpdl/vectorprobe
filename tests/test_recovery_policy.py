@@ -7,26 +7,8 @@ from vectorprobe.adapter import TransportReceipt, fake_transport
 from vectorprobe.attempts import retry_hint
 from vectorprobe.planner import compile_plan
 from vectorprobe.runner import publish, resume
-from .support import BASE, ROW, SECOND, StudyCase
-from .test_campaign import Interrupted, interrupt, records, silent
-
-
-class TestClock:
-    def __init__(self):
-        self.t = 1000.0
-        self.sleeps = []
-
-    def now(self):
-        return self.t
-
-    monotonic = now
-
-    def sleep(self, seconds):
-        self.sleeps.append(seconds)
-        self.t += seconds
-
-    def jitter(self, low, high):
-        return high
+from tests.support import BASE, ROW, SECOND, StudyCase
+from tests.support.campaigns import Interrupted, TestClock, interrupt, records, silent
 
 
 class RecoveryPolicyTests(StudyCase):

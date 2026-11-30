@@ -12,10 +12,9 @@ import venv
 from tests.network_guard import sitecustomize
 from vectorprobe.adapter import fake_transport
 from vectorprobe.runner import resume
-from .support import EXAMPLE, StudyCase
-from .test_campaign import silent
-from .test_packaging import ROOT, build_wheel, copy_project_source
-from .test_saved_campaigns import unpack_campaign
+from tests.support import EXAMPLE, ROOT, StudyCase
+from tests.support.campaigns import silent, unpack_campaign
+from tests.support.packaging import build_wheel, copy_project_source
 
 
 CATALOGS = ("prices.json", "prices-2026-11-26.2.json", "prices-2026-11-27.1.json",
@@ -71,7 +70,7 @@ class OfflineEntrypointTests(StudyCase):
         console = scripts / ("vectorprobe.exe" if os.name == "nt" else "vectorprobe")
         self.child([sys.executable, "-m", "pip", "--python", str(python), "install",
                     "--no-index", "--no-deps", "--no-cache-dir", "--ignore-installed", str(wheel)], env)
-        aliases = str(ROOT / "tests" / "module_aliases.py")
+        aliases = str(ROOT / "tests" / "support" / "module_aliases.py")
         for interpreter, child_env, package_root in (
             (sys.executable, os.environ, ROOT / "src"), (str(python), env, prefix),
         ):

@@ -9,8 +9,8 @@ from vectorprobe.journal import FORMAT, connect
 from vectorprobe.planner import compile_plan
 from vectorprobe.runner import publish
 from vectorprobe.spend import Balance, balance, outstanding
-from .support import BASE, ROW, StudyCase
-from .test_campaign import Interrupted, image, records, silent
+from tests.support import BASE, ROW, StudyCase
+from tests.support.campaigns import Interrupted, image, records, silent
 
 
 class FixtureSpendTests(StudyCase):

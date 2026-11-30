@@ -1,11 +1,8 @@
 from collections import deque
 from email.parser import BytesParser
 from importlib import import_module, metadata
-import os
 from pathlib import Path
 import platform
-from shutil import copy2, copytree, ignore_patterns
-import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import tomllib
@@ -15,28 +12,11 @@ from zipfile import ZipFile
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
-from tests.network_guard import sitecustomize
+from tests.support import ROOT
+from tests.support.packaging import build_wheel, copy_project_source
 
-ROOT = Path(__file__).resolve().parents[1]
 SDK_MODULES = {"openai": "openai", "anthropic": "anthropic", "google-genai": "google.genai",
                "xai-sdk": "xai_sdk", "mistralai": "mistralai.client", "openrouter": "openrouter"}
-
-
-def copy_project_source(source: Path) -> None:
-    copytree(ROOT / "src", source / "src", ignore=ignore_patterns("__pycache__", "*.egg-info"))
-    copy2(ROOT / "pyproject.toml", source)
-
-
-def build_wheel(source: Path, destination: Path) -> Path:
-    env = dict(os.environ, PYTHONPATH=str(Path(sitecustomize.__file__).parent),
-               PIP_DISABLE_PIP_VERSION_CHECK="1", PIP_NO_INDEX="1", PIP_CONFIG_FILE=os.devnull)
-    command = [sys.executable, "-m", "pip", "wheel", "--no-index", "--no-cache-dir", "--no-deps",
-               "--no-build-isolation", "--wheel-dir", str(destination), str(source)]
-    result = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
-    if result.returncode:
-        raise AssertionError(result.stderr)
-    wheel, = destination.glob("*.whl")
-    return wheel
 
 
 class PackagingTests(TestCase):

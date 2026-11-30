@@ -23,10 +23,10 @@ from vectorprobe.runner import publish, resume
 from vectorprobe.schema import StudyError
 from vectorprobe.settings import search_settings
 from vectorprobe.usage import account
-from .support import ROW, StudyCase, forbid_provider_key_reads
-from .test_campaign import Interrupted, image, interrupt, silent
-from .test_extended_providers import KEYS, http_body
-from .test_model_catalog import MODEL, public_listing
+from tests.support import ROW, StudyCase, forbid_provider_key_reads
+from tests.support.campaigns import Interrupted, image, interrupt, silent
+from tests.support.openrouter import MODEL, public_listing
+from tests.support.providers import KEYS, http_body
 
 
 CFG = f'''schema_version=1

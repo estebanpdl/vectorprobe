@@ -11,11 +11,10 @@ from vectorprobe.providers.evidence import received_error
 from vectorprobe.providers.route_evidence import reported_charge
 from vectorprobe.runner import publish, resume
 from vectorprobe.spend import balance, CapStop, check_cap
-from .support import ROW, StudyCase
-from .test_campaign import records, silent
-from .test_extended_providers import http_body
-from .test_recovery_policy import TestClock
-from .test_spend import CONFIG
+from tests.support import ROW, StudyCase
+from tests.support.campaigns import TestClock, records, silent
+from tests.support.providers import http_body
+from tests.support.studies import CONFIG
 
 
 MODEL = "deepseek/deepseek-v4.1-flash"

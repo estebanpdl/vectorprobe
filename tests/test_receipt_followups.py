@@ -16,12 +16,11 @@ from vectorprobe.reconcile import reconcile
 from vectorprobe.runner import publish
 from vectorprobe.schema import StudyError
 from vectorprobe.usage import account
-from .support import StudyCase
-from .test_campaign import records, silent
-from .test_extended_campaign import MATRIX
-from .test_extended_providers import KEYS, MODELS, http_body, target
-from .test_openrouter_beam import BEAM, NEBIUS, SKY
-from .test_reconcile import original_records
+from tests.support import StudyCase
+from tests.support.campaigns import original_records, records, silent
+from tests.support.openrouter import BEAM, NEBIUS, SKY
+from tests.support.providers import KEYS, MODELS, http_body, target
+from tests.support.studies import MATRIX
 
 
 BEAM_MATRIX = MATRIX.replace(MODELS["openrouter"], BEAM).replace("mistral/zdr", NEBIUS).replace(

@@ -22,61 +22,10 @@ from vectorprobe.reconcile import reconcile
 from vectorprobe.runner import publish, resume
 from vectorprobe.schema import StudyError
 from vectorprobe.usage import account
-from .support import PROVIDER_KEY_VARIABLES, ROW, StudyCase, forbid_provider_key_reads
-from .test_campaign import Interrupted, interrupt, records, silent
-from .test_extended_providers import KEYS, MODELS, http_body, rpc_channel, target, xai_body
-
-
-MATRIX = '''schema_version=1
-[study]
-id="route-pair"
-languages=["en"]
-[output]
-directory="observations"
-[defaults.generation]
-max_output_tokens=48
-[run]
-web_search=[false,true]
-transport="direct"
-[operations]
-max_attempts=1
-max_in_flight=1
-[providers.xai]
-models=["grok-4.3"]
-[providers.xai.generation]
-reasoning_effort="none"
-[providers.mistral]
-models=["mistral-small-2603"]
-[providers.openrouter]
-models=["mistralai/mistral-small-2603"]
-[providers.openrouter.model_settings."mistralai/mistral-small-2603"]
-route="mistral/zdr"
-''' + ROW
-
-
-def direct_fixture(req, credential, *, timeout):
-    provider = req["provider"]
-    if credential.value != KEYS[provider] or credential.source != "store":
-        raise AssertionError("Credential did not come from the store")
-    if provider == "xai":
-        body = xai_body()
-        if not req["web_search"]:
-            del body.usage.server_side_tools_used[:]
-            del body.citations[:]
-            del body.outputs[0].message.citations[:]
-        channel, rpc = rpc_channel(body)
-        channel.__enter__.return_value = channel
-        with patch("grpc.secure_channel", return_value=channel):
-            receipt = collect(req, credential.value, timeout)
-        if rpc.with_call.call_count != 1 or rpc.with_call.call_args.kwargs["metadata"] != (("authorization", "Bearer " + KEYS[provider]),):
-            raise AssertionError("Unexpected chat RPC")
-        return receipt
-    class LocalBoundary(httpx.BaseTransport):
-        def handle_request(self, call):
-            if call.headers["authorization"] != "Bearer " + KEYS[provider]:
-                raise AssertionError("Unexpected HTTP credential")
-            return httpx.Response(200, json=http_body(provider, req["web_search"]))
-    return collect(req, credential.value, timeout, LocalBoundary())
+from tests.support import PROVIDER_KEY_VARIABLES, StudyCase, forbid_provider_key_reads
+from tests.support.campaigns import Interrupted, interrupt, records, silent
+from tests.support.providers import KEYS, MODELS, direct_fixture, http_body, target, xai_body
+from tests.support.studies import MATRIX
 
 
 class ExtendedCampaignTests(StudyCase):

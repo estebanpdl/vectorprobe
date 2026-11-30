@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pyarrow as pa
 
 from tests.network_guard import sitecustomize
-from tests.test_reader import APP, SOURCE_SCHEMA, cell, source, write_pair
+from tests.support.reader import APP, SOURCE_SCHEMA, cell, source, write_pair
 
 
 SOURCE_FIELDS = SOURCE_SCHEMA.append(pa.field("domain", pa.string())).append(pa.field("title", pa.string()))
@@ -38,7 +38,7 @@ class ReaderSourcesTests(TestCase):
         self.study = Path(folder.name)
 
     def _write(self, name, rows, sources=()):
-        with patch("tests.test_reader.SOURCE_SCHEMA", SOURCE_FIELDS):
+        with patch("tests.support.reader.SOURCE_SCHEMA", SOURCE_FIELDS):
             write_pair(self.study, name, rows, sources)
 
     def _fixture(self):

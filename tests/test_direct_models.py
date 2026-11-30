@@ -14,10 +14,10 @@ from vectorprobe.pricing import load_catalog, snapshot, token_rate
 from vectorprobe.providers.requests import fixture_wire, prepare
 from vectorprobe.reconcile import _supplement
 from vectorprobe.schema import StudyError
-from .support import BASE, ROW, StudyCase
-from .test_campaign import records
-from .test_providers import BODIES, exchange, request
-from .test_reconcile import original_records, paired_receipt
+from tests.support import BASE, ROW, StudyCase
+from tests.support.billing import paired_receipt
+from tests.support.campaigns import original_records, records
+from tests.support.providers import BODIES, exchange, request
 
 
 MODEL = "ft:sample:unpublished"

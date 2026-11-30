@@ -2,83 +2,23 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from unittest import TestCase
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import Mock, patch
 
 from tests.network_guard import sitecustomize
 import grpc
 import httpx
 from google.protobuf.any_pb2 import Any
 from google.rpc import error_details_pb2, status_pb2
-from xai_sdk.proto import chat_pb2, chat_pb2_grpc
+from xai_sdk.proto import chat_pb2_grpc
 
 from vectorprobe.auth.schema import AuthError
 from vectorprobe.providers.capabilities import assess
 from vectorprobe.providers.direct import worker_environment
-from vectorprobe.providers.requests import OPERATIONS, fixture_wire, prepare
+from vectorprobe.providers.requests import prepare
 from vectorprobe.providers.sdk import collect
 from vectorprobe.schema import StudyError
-from .support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
-from .test_providers import request
-
-
-MODELS = {"xai": "grok-4.3", "mistral": "mistral-small-2603", "openrouter": "mistralai/mistral-small-2603"}
-KEYS = {p: f"stored-fixture-{p}" for p in MODELS}
-
-
-def target(provider, search=False, **changes):
-    options = dict(model=MODELS[provider], web_search=search, search_options={},
-                   route="mistral/zdr" if provider == "openrouter" else None)
-    req = request(provider, **(options | changes))
-    return req | {"wire": fixture_wire(req)}
-
-
-def xai_body():
-    return chat_pb2.GetChatCompletionResponse(
-        id="rpc-id", model=MODELS["xai"], citations=["https://source.example/a"],
-        outputs=[{"finish_reason": "REASON_STOP", "message": {"role": "ROLE_ASSISTANT", "content": "Oak",
-                 "citations": [{"start_index": 1, "end_index": 3, "web_citation": {"url": "https://source.example/a"}}]}}],
-        usage={"prompt_tokens": 19, "completion_tokens": 3, "total_tokens": 22, "cost_in_usd_ticks": 1234567,
-               "server_side_tools_used": ["SERVER_SIDE_TOOL_WEB_SEARCH"]})
-
-
-def http_body(provider, search=True, *, model=None, upstream="Mistral"):
-    if provider == "mistral":
-        items = [{"type": "tool.execution", "name": "web_search", "completed_at": "2026-11-01T10:00:00Z",
-                  "info": {"sources": [{"url": "https://source.example/one"}]}}] if search else []
-        parts = [{"type": "text", "text": "Oak"}]
-        if search:
-            parts.append({"type": "tool_reference", "tool": "web_search", "title": "Trees", "url": "https://source.example/t"})
-        return {"object": "conversation.response", "conversation_id": "conversation-id",
-                "outputs": items + [{"type": "message.output", "role": "assistant", "model": MODELS[provider],
-                                     "content": parts}],
-                "usage": {"prompt_tokens": 20, "completion_tokens": 3, "total_tokens": 23,
-                          "connectors": {"web_search": int(search)}}}
-    items = [{"type": "openrouter:web_search", "id": "search", "status": "completed",
-              "action": {"type": "search", "query": "tree", "sources": [{"type": "url", "url": "https://source.example/t"}]}}] if search else []
-    model = model or MODELS["openrouter"]
-    return {"id": "gateway-id", "status": "completed", "model": model,
-            "openrouter_metadata": {"region": "eu", "endpoints": {"available": [
-                {"selected": True, "model": model, "provider": upstream}]}},
-            "output": items + [{"type": "message", "role": "assistant", "content": [
-                {"type": "output_text", "text": "Oak", "annotations": [{"type": "url_citation",
-                 "url": "https://source.example/t", "start_index": 0, "end_index": 3}] if search else []}]}],
-            "usage": {"input_tokens": 20, "output_tokens": 3, "total_tokens": 23, "cost": 0.007005 if search else 0.000005,
-                      "is_byok": False, "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
-                      "server_tool_use_details": {"web_search_requests": int(search)}}}
-
-
-def rpc_channel(reply):
-    channel = MagicMock()
-    rpc = Mock()
-    def unary(method, *args, **kwargs):
-        if method == OPERATIONS["xai"]:
-            return rpc
-        return Mock(side_effect=AssertionError("unexpected RPC"))
-    channel.unary_unary.side_effect = unary
-    call = Mock(code=lambda: grpc.StatusCode.OK, initial_metadata=lambda: (("x-request-id", "rpc-header"),),
-                trailing_metadata=lambda: (("x-served-region", "us"),))
-    rpc.with_call.return_value = (reply, call)
-    return channel, rpc
+from tests.support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
+from tests.support.providers import KEYS, MODELS, http_body, rpc_channel, target, xai_body
 
 
 class ExtendedProviderTests(TestCase):

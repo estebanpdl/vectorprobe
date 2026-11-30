@@ -14,10 +14,10 @@ from vectorprobe.reporting.exports import CSV_NULL, export_campaign, sources_pat
 from vectorprobe.planner import compile_plan
 from vectorprobe.providers.search_evidence import search_evidence
 from vectorprobe.runner import publish
-from .support import StudyCase, forbid_provider_key_reads
-from .test_campaign import image, records, silent
-from .test_exports import csv_rows, xlsx_cells, xlsx_rows
-from .test_search_evidence import openai_response
+from tests.support import StudyCase, forbid_provider_key_reads
+from tests.support.campaigns import image, records, silent
+from tests.support.exports import csv_rows, xlsx_cells, xlsx_rows
+from tests.support.search import openai_response
 
 
 def from_body(provider, body):

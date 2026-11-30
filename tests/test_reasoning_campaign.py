@@ -17,10 +17,10 @@ from vectorprobe.providers.reasoning_evidence import reasoning_record
 from vectorprobe.runner import publish, resume
 from vectorprobe.schema import StudyError
 from vectorprobe.usage import account
-from .support import BASE, ROW, StudyCase
-from .test_campaign import Interrupted, image, interrupt, records, silent
-from .test_exports import csv_rows, xlsx_rows
-from .test_reasoning_providers import TRACE, body_for, study_text
+from tests.support import BASE, ROW, StudyCase
+from tests.support.campaigns import Interrupted, image, interrupt, records, silent
+from tests.support.exports import csv_rows, xlsx_rows
+from tests.support.reasoning import TRACE, body_for, study_text
 
 
 LEGACY_IDS = {

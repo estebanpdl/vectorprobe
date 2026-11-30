@@ -7,35 +7,13 @@ from vectorprobe.adapter import TransportReceipt, fake_transport
 from vectorprobe.campaign import preview
 from vectorprobe.journal import connect
 from vectorprobe.planner import compile_plan
-from vectorprobe.providers.capabilities import ANTHROPIC_SEARCH, LEGACY_OPENAI, MATRIX_VERSION
+from vectorprobe.providers.capabilities import ANTHROPIC_SEARCH, MATRIX_VERSION
 from vectorprobe.runner import publish, resume
 from vectorprobe.schema import StudyError
-from .support import BASE, ROW, StudyCase
-from .test_campaign import Interrupted, image, interrupt, records, silent
-from .test_search_evidence import anthropic_response, gemini_response, openai_response
-
-
-PAIRED = BASE + ROW + """
-[run]
-web_search=[false,true]
-[defaults.generation]
-max_output_tokens=128
-[providers.anthropic]
-models=["claude-haiku-4-5-20251001"]
-[providers.anthropic.search]
-max_uses=3
-[providers.anthropic.model_settings.claude-haiku-4-5-20251001.search]
-max_uses=1
-[providers.gemini]
-models=["gemini-3.5-flash-lite"]
-"""
-
-
-def previous_mapping(request):
-    if request["provider"] == "openai":
-        return {"adapter": LEGACY_OPENAI, "operation": "responses.create",
-                "wire": {"model": request["model"], "input": request["prompt"]}}
-    return {"adapter": "unimplemented/1", "operation": None, "wire": None}
+from tests.support import BASE, ROW, StudyCase
+from tests.support.campaigns import Interrupted, image, interrupt, records, silent
+from tests.support.search import anthropic_response, gemini_response, openai_response, previous_mapping
+from tests.support.studies import PAIRED
 
 
 class SearchCampaignTests(StudyCase):

@@ -3,43 +3,26 @@
 from dataclasses import asdict
 from hashlib import sha256
 import json
-from pathlib import Path
 from unittest.mock import Mock, patch
-from zipfile import ZipFile
 
 import pyarrow.parquet as pq
 
 from vectorprobe import planner
 from vectorprobe.adapter import fake_transport
 from vectorprobe.auth.store import CredentialStore
-from vectorprobe.campaign import locate, preview, read_campaign
+from vectorprobe.campaign import preview, read_campaign
 from vectorprobe.reporting.exports import export_campaign
-from vectorprobe.journal import FORMAT, connect, upgrade, writer_lock
+from vectorprobe.journal import FORMAT, connect, upgrade
 from vectorprobe.results import project
 from vectorprobe.runner import publish, resume
 from vectorprobe.schema import StudyError
 from vectorprobe.study import load_study
-from .support import StudyCase
-from .test_campaign import image, records, silent
-from .test_recovery_policy import TestClock
+from tests.support import StudyCase
+from tests.support.campaigns import TestClock, image, records, silent, unpack_campaign
 
 
-FIXTURES = Path(__file__).parent / "fixtures" / "campaigns"
 FORMATS = {"activation": 1, "interrupted": 2, "legacy-grok": 3, "legacy-gateway": 3,
            "gateway-ledger": 4, "openai-pair": 4, "paused-route": 4}
-
-
-def unpack_campaign(name, root):
-    with ZipFile(FIXTURES / (name + ".zip")) as archive:
-        study = Path(archive.extract("study.toml", root))
-        directory, _ = locate(study)
-        if name == "pre-journal":
-            archive.extractall(root)
-        else:
-            # The ZIP has no filesystem ACLs. Create the campaign as the CLI does.
-            with writer_lock(directory):
-                archive.extractall(root)
-    return study, directory
 
 
 class SavedCampaignTests(StudyCase):

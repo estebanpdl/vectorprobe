@@ -13,8 +13,8 @@ from vectorprobe.auth import protection
 from vectorprobe.auth.schema import AuthError
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.providers.sdk import collect
-from .test_providers import BODIES
-from .support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
+from tests.support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
+from tests.support.providers import BODIES
 
 
 class SmokeTests(TestCase):

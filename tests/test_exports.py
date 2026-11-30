@@ -1,12 +1,9 @@
 from contextlib import redirect_stderr, redirect_stdout
-import csv
 from decimal import Decimal
 from hashlib import sha256
 import io
 import json
-import re
 from unittest.mock import Mock, patch
-from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 import pyarrow as pa
@@ -21,10 +18,11 @@ from vectorprobe.reporting.exports import CSV_NULL, export_campaign, summary_row
 from vectorprobe.journal import connect
 from vectorprobe.planner import compile_plan
 from vectorprobe.runner import publish, resume
-from .support import BASE, ROW, SECOND, StudyCase, forbid_provider_key_reads
-from .test_campaign import Interrupted, image, interrupt, records, silent
-from .test_recovery_policy import TestClock
-from .test_spend import CONFIG, answer, dispatch_for
+from tests.support import BASE, ROW, SECOND, StudyCase, forbid_provider_key_reads
+from tests.support.billing import answer, dispatch_for
+from tests.support.campaigns import Interrupted, TestClock, image, interrupt, records, silent
+from tests.support.exports import csv_rows, xlsx_cells, xlsx_rows
+from tests.support.studies import CONFIG
 
 
 GOLDEN_HEADER = """
@@ -56,37 +54,6 @@ served_differs_from_requested served_route_precision allowed_tags served_provide
 served_provider_source served_tag_source listed_precision_source served_precision_source
 search_location_profile search_location_requested search_location_reported search_location_evidence
 """.split()
-
-
-def csv_rows(path):
-    with path.open(encoding="utf-8", newline="") as stream:
-        return list(csv.DictReader(stream))
-
-
-def xlsx_cells(archive, sheet=1):
-    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-    xml = ET.fromstring(archive.read(f"xl/worksheets/sheet{sheet}.xml"))
-    rows = []
-    for row in xml.findall(f"{ns}sheetData/{ns}row"):
-        fields = {}
-        for cell in row.findall(f"{ns}c"):
-            col = cell.attrib["r"].rstrip("0123456789")
-            assert cell.find(f"{ns}f") is None, "formula in analytical workbook"
-            if cell.get("t") == "inlineStr":
-                raw = cell.findtext(f"{ns}is/{ns}t", default="")
-                fields[col] = re.sub(r"_x([0-9a-fA-F]{4})_", lambda m: chr(int(m[1], 16)), raw)
-            elif cell.get("t") == "b":
-                fields[col] = cell.findtext(f"{ns}v") == "1"
-            else:
-                fields[col] = Decimal(cell.findtext(f"{ns}v"))
-        rows.append(fields)
-    return rows
-
-
-def xlsx_rows(path):
-    with ZipFile(path) as archive:
-        header, *rows = xlsx_cells(archive)
-    return [{name: row.get(col) for col, name in header.items()} for row in rows]
 
 
 class ExportTests(StudyCase):

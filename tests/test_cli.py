@@ -188,7 +188,7 @@ class CliTests(StudyCase):
 
     def test_resend_flag_reports_both_classes_before_handoff(self):
         from vectorprobe.adapter import TransportReceipt
-        from .test_recovery_policy import TestClock
+        from tests.support.campaigns import TestClock
         self.write(BASE + ROW + SECOND + "[operations]\nmax_attempts=1\n")
         responses = [TimeoutError("lost"), TransportReceipt({"error": {"code": "slow_down"}}, 429)]
         with patch("vectorprobe.runner.Clock", return_value=TestClock()):

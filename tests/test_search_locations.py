@@ -22,32 +22,12 @@ from vectorprobe.runner import publish, resume
 from vectorprobe.schema import StudyError
 from vectorprobe.settings import ENDPOINTS
 from vectorprobe.study import load_study
-from .support import BASE, ROW, StudyCase
-from .test_campaign import image, records, silent
-from .test_exports import csv_rows, xlsx_rows
-from .test_extended_providers import rpc_channel, xai_body
-from .test_model_catalog import MODEL
-from .test_openrouter_fallback import ALTERNATE, ENABLED, PREFERRED, endpoint
-from .test_saved_campaigns import unpack_campaign
-
-
-DEFINITIONS = '''
-[search_locations.colombia]
-country="co"
-[search_locations.city]
-country="CO"
-region="Antioquia"
-city="Medellín"
-timezone="America/Bogota"
-'''
-CITY = {"country": "CO", "region": "Antioquia", "city": "Medellín", "timezone": "America/Bogota"}
-SELECT = 'search_location=["none","colombia","city"]\n'
-MATRIX = BASE + ROW + "[run]\nweb_search=[false,true]\n"
-
-
-def configured(provider, model, selection="", definitions=DEFINITIONS):
-    return (MATRIX.replace("providers.openai", "providers." + provider).replace("gpt-6-luna", model)
-            + selection + definitions)
+from tests.support import StudyCase
+from tests.support.campaigns import image, records, silent, unpack_campaign
+from tests.support.exports import csv_rows, xlsx_rows
+from tests.support.openrouter import ALTERNATE, ENABLED, MODEL, PREFERRED, endpoint
+from tests.support.providers import rpc_channel, xai_body
+from tests.support.search import CITY, DEFINITIONS, MATRIX, SELECT, configured
 
 
 class SearchLocationTests(StudyCase):

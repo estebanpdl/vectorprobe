@@ -21,8 +21,7 @@ from vectorprobe.providers.sdk import collect
 from vectorprobe.request_policy import MAX_TRANSPORT_SECONDS, WORKER_GRACE
 from vectorprobe.usage import account
 from .network_guard.sitecustomize import loopback_tcp
-from .test_extended_providers import http_body, rpc_channel, target, xai_body
-from .test_providers import BODIES, KEY, request
+from tests.support.providers import BODIES, KEY, http_body, request, rpc_channel, target, xai_body
 
 
 LONG_DEADLINE = 2_228_524

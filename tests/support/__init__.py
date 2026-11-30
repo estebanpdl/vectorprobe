@@ -5,9 +5,11 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+from tests import ROOT
 from vectorprobe.study import load_study
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "study.toml"
+FIXTURE_ROOT = ROOT / "tests" / "fixtures"
+EXAMPLE = ROOT / "examples" / "study.toml"
 PROVIDER_KEY_VARIABLES = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
                           "XAI_API_KEY", "MISTRAL_API_KEY", "OPENROUTER_API_KEY")
 

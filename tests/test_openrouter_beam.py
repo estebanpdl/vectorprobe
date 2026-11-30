@@ -13,15 +13,13 @@ from vectorprobe.providers.requests import prepare
 from vectorprobe.providers.sdk import collect
 from vectorprobe.runner import publish
 from vectorprobe.schema import StudyError
-from .support import StudyCase
-from .test_campaign import records, silent
-from .test_extended_campaign import MATRIX
-from .test_extended_providers import KEYS, MODELS, http_body, target
+from tests.support import StudyCase
+from tests.support.campaigns import records, silent
+from tests.support.openrouter import BEAM, NEBIUS, SKY
+from tests.support.providers import KEYS, MODELS, http_body, target
+from tests.support.studies import MATRIX
 
 
-BEAM = "reflection/beam-1.0-501b-a23b"
-NEBIUS = "nebius/fp4"
-SKY = "What color is a clear daytime sky? Answer in one word."
 PREVIOUS_CATALOG = BUILTIN.with_name("prices-2026-11-26.2.json")
 
 

@@ -4,7 +4,6 @@ from unittest.mock import Mock, patch
 
 import httpx
 import httpx2
-from xai_sdk.proto import chat_pb2
 
 from vectorprobe.auth.schema import Credential
 from vectorprobe.gateway_catalog import BUNDLED, read_snapshot, sidecar
@@ -14,43 +13,12 @@ from vectorprobe.providers.reasoning_evidence import reasoning_record
 from vectorprobe.providers.sdk import collect
 from vectorprobe.providers.search_evidence import search_evidence
 from vectorprobe.reasoning_modes import gateway_modes, model_modes
-from .support import BASE, ROW, StudyCase
-from .test_extended_providers import rpc_channel
-from .test_providers import BODIES
+from tests.support import StudyCase
+from tests.support.providers import BODIES, rpc_channel
+from tests.support.reasoning import TRACE, body_for, study_text
 
 
-def study_text(provider, model, reasoning=None, extra=""):
-    base = BASE.replace("providers.openai", "providers." + provider).replace("gpt-6-luna", model)
-    assignment = "" if reasoning is None else "reasoning=" + json.dumps(reasoning) + "\n"
-    return base + ROW + "\n[run]\n" + assignment + extra
-
-
-TRACE = "fixture notes at https://trace.example/only"
 SECRET = "stored-fixture-key"
-
-
-def body_for(provider, model):
-    if provider in ("openai", "openrouter"):
-        part = {"type": "reasoning_text", "text": TRACE}
-        return {"status": "incomplete", "model": model, "incomplete_details": {"reason": "max_output_tokens"},
-                "output": [{"type": "reasoning", "summary": [{"type": "summary_text", "text": TRACE}],
-                            "content": [part] if provider == "openrouter" else [], "encrypted_content": "opaque"}],
-                "usage": {"input_tokens": 10, "output_tokens": 7, "output_tokens_details": {"reasoning_tokens": 7}}}
-    if provider == "gemini":
-        return {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [
-            {"text": TRACE, "thought": True, "thoughtSignature": "b3BhcXVl"}]}}],
-                "usageMetadata": {"thoughtsTokenCount": 7}}
-    if provider == "anthropic":
-        return {"type": "message", "model": model, "stop_reason": "max_tokens",
-                "content": [{"type": "thinking", "thinking": TRACE, "signature": "opaque-signature"}],
-                "usage": {"output_tokens": 7, "output_tokens_details": {"thinking_tokens": 7}}}
-    if provider == "mistral":
-        return {"outputs": [{"type": "message.output", "role": "assistant", "model": model,
-                             "finish_reason": "length", "content": [{"type": "thinking", "thinking": [
-                                 {"type": "text", "text": TRACE}]}]}], "usage": {"completion_tokens": 7}}
-    return chat_pb2.GetChatCompletionResponse(model=model, outputs=[{"finish_reason": "REASON_MAX_LEN",
-        "message": {"role": "ROLE_ASSISTANT", "reasoning_content": TRACE, "encrypted_content": b"opaque"}}],
-        usage={"reasoning_tokens": 7})
 
 
 class ReasoningProviderTests(StudyCase):

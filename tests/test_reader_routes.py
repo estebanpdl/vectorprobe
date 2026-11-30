@@ -15,8 +15,8 @@ from urllib.request import ProxyHandler, build_opener
 from zipfile import ZipFile
 
 from tests.network_guard import sitecustomize
-from tests.test_packaging import build_wheel, copy_project_source
-from tests.test_reader import cell, write_pair
+from tests.support.packaging import build_wheel, copy_project_source
+from tests.support.reader import cell, write_pair
 
 
 # Use the packaged launcher with Streamlit in the same child process for teardown.

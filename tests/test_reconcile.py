@@ -11,33 +11,11 @@ from vectorprobe.journal import connect, encode, timestamp
 from vectorprobe.planner import compile_plan
 from vectorprobe.runner import publish
 from vectorprobe.spend import balance, outstanding
-from .support import StudyCase
-from .test_campaign import Interrupted, interrupt, records, silent
-from .test_live_campaign import LIVE
-from .test_providers import BODIES
-
-
-def paired_receipt(request, credential, *, timeout):
-    provider, search = request["provider"], request["web_search"]
-    if provider == "openai":
-        usage = {"input_tokens": 4455 if search else 19, "output_tokens": 5 if search else 19,
-                 "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 4452 if search else 0}}
-    elif provider == "anthropic":
-        usage = {"input_tokens": 2227 if search else 21, "output_tokens": 5}
-    else:
-        usage = {"promptTokenCount": 14, "candidatesTokenCount": 1, "totalTokenCount": 15}
-    body = BODIES[provider] | {"usageMetadata" if provider == "gemini" else "usage": usage}
-    return {"receipt": "received", "http_status": 200, "raw_response": body, "raw_request": request["wire"],
-            "transport_mode": "direct", "raw_format": "http_json"}
-
-
-def original_records(db):
-    tables = []
-    for table, derived in (("attempts", {"outcome"}), ("exposures", {"state", "cost_usd", "accounting"}),
-                           ("jobs", set()), ("revisions", set()), ("cooldowns", set())):
-        columns = [r["name"] for r in db.execute(f"PRAGMA table_info({table})") if r["name"] not in derived]
-        tables.append(list(map(tuple, db.execute(f"SELECT {','.join(columns)} FROM {table} ORDER BY rowid"))))
-    return tables
+from tests.support import StudyCase
+from tests.support.billing import paired_receipt
+from tests.support.campaigns import Interrupted, interrupt, original_records, records, silent
+from tests.support.providers import BODIES
+from tests.support.studies import LIVE
 
 
 class ReconcileTests(StudyCase):

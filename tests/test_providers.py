@@ -16,41 +16,8 @@ from vectorprobe.providers.sdk import collect
 from vectorprobe.providers.transport import Exchange
 from vectorprobe.schema import StudyError
 from vectorprobe.settings import ENDPOINTS
-from .support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
-
-KEY = "synthetic-provider-key+%42"
-PROMPT = "  ¿Dónde?\n🌳  "
-SYSTEM = "  Answer verbatim.\n"
-
-BODIES = {
-    "openai": {"id": "response-1", "model": "returned-alias", "status": "completed", "output": [
-        {"type": "message", "content": [{"type": "output_text", "text": "one"}, {"type": "output_text", "text": "two"}]}],
-        "usage": {"input_tokens": 10, "output_tokens": 3, "future": 8}},
-    "anthropic": {"id": "response-2", "model": "returned-alias", "type": "message", "role": "assistant",
-                  "stop_reason": "end_turn", "content": [{"type": "text", "text": "one"}, {"type": "text", "text": "two"}],
-                  "usage": {"input_tokens": 10, "output_tokens": 3, "future": 8}},
-    "gemini": {"responseId": "response-3", "modelVersion": "returned-revision", "candidates": [
-        {"finishReason": "STOP", "content": {"parts": [{"thought": True, "text": "reason"},
-                                                      {"text": "one"}, {"text": "two"}]}}],
-        "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 3, "future": 8}},
-}
-
-
-def request(provider, **changes):
-    endpoint, api_version = ENDPOINTS[provider]
-    return {"provider": provider, "endpoint": endpoint, "api_version": api_version, "model": "fixture-model",
-            "prompt": PROMPT, "system_prompt": SYSTEM, "generation": {"max_output_tokens": 43},
-            "web_search": False, **changes}
-
-
-def exchange(provider, handler, **changes):
-    calls = []
-    def record(req):
-        calls.append(req)
-        return handler(req)
-    result = collect(request(provider, **changes), KEY, 12, httpx2.MockTransport(record))
-    return result, calls
-
+from tests.support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
+from tests.support.providers import BODIES, KEY, PROMPT, SYSTEM, exchange, request
 
 class ProviderTests(TestCase):
     def test_exact_sdk_wire_and_raw_receipts(self):

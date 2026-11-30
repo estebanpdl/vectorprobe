@@ -15,13 +15,10 @@ from vectorprobe.providers.sdk import collect
 from vectorprobe.runner import publish
 from vectorprobe.planner import compile_plan
 from vectorprobe.pricing import load_catalog
-from .support import BASE, ROW, PROVIDER_KEY_VARIABLES, StudyCase, forbid_provider_key_reads
-from .test_campaign import Interrupted, interrupt, records, silent
-from .test_providers import BODIES
-from .test_search_campaign import PAIRED
-
-
-LIVE = PAIRED.replace("[run]", '[run]\ntransport="direct"') + "[operations]\nmax_attempts=1\n"
+from tests.support import BASE, PROVIDER_KEY_VARIABLES, ROW, StudyCase, forbid_provider_key_reads
+from tests.support.campaigns import Interrupted, interrupt, records, silent
+from tests.support.providers import BODIES
+from tests.support.studies import LIVE, PAIRED
 
 
 class LiveCampaignTests(StudyCase):

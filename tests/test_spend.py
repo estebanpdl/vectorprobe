@@ -19,45 +19,15 @@ from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.sdk import collect
 from vectorprobe.runner import publish, resume
 from vectorprobe.spend import Balance, CapStop, balance
-from .support import BASE, ROW, StudyCase
-from .test_campaign import Interrupted, image, interrupt, records, silent
-from .test_recovery_policy import TestClock
-from .test_search_campaign import PAIRED, previous_mapping
-
-
-CONFIG = BASE + ROW + '[defaults.generation]\nmax_output_tokens=128\n[run]\ntransport="direct"\n'
+from tests.support import StudyCase
+from tests.support.billing import answer, dispatch_for
+from tests.support.campaigns import Interrupted, TestClock, image, interrupt, records, silent
+from tests.support.search import previous_mapping
+from tests.support.studies import CONFIG, PAIRED
 
 
 def budget(cap):
     return f'[budget]\nmax_usd="{cap}"\n'
-
-
-def answer(wire):
-    return fake_transport(wire) | {"usage": {"input_tokens": 32, "output_tokens": 16}}
-
-
-class ReceiptHTTP(httpx2.BaseTransport):
-    def __init__(self, respond):
-        self.respond = respond
-        self.evidence = {}
-
-    def handle_request(self, request):
-        response = self.respond(json.loads(request.read()))
-        receipt = response if isinstance(response, TransportReceipt) else TransportReceipt(response)
-        if receipt.delivery == "missing":
-            raise httpx2.ReadTimeout("response lost", request=request)
-        if receipt.billing_evidence:
-            self.evidence["billing_evidence"] = receipt.billing_evidence
-        if receipt.reported_charge:
-            self.evidence["reported_charge"] = receipt.reported_charge
-        return httpx2.Response(receipt.http_status, json=receipt.body)
-
-
-def dispatch_for(respond):
-    def dispatch(request, credential, *, timeout):
-        http = ReceiptHTTP(respond)
-        return collect(request, credential.value, timeout, http) | http.evidence
-    return dispatch
 
 
 class SpendTests(StudyCase):

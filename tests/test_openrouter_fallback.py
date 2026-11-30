@@ -3,7 +3,6 @@ from copy import deepcopy
 from dataclasses import replace
 import io
 import json
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 import httpx
@@ -25,39 +24,10 @@ from vectorprobe.runner import publish, resume
 from vectorprobe.schema import StudyError
 from vectorprobe.study import load_study
 from vectorprobe.usage import account
-from .support import BASE, ROW, SECOND, StudyCase
-from .test_campaign import Interrupted, interrupt, records, silent
-from .test_exports import csv_rows, xlsx_rows
-from .test_model_catalog import MODEL
-from .test_recovery_policy import TestClock
-from .test_saved_campaigns import unpack_campaign
-
-
-PREFERRED = "vendor-a/fp8"
-ALTERNATE = "vendor-b/fp4"
-ROUTER = f'[providers.openrouter]\nmodels=["{MODEL}"]'
-STUDY = BASE.replace('[providers.openai]\nmodels = ["gpt-6-luna"]', ROUTER) + ROW + f'''
-[run]
-web_search=[false]
-transport="direct"
-[providers.openrouter.model_settings."{MODEL}"]
-route="{PREFERRED}"
-'''
-ENABLED = STUDY.replace(ROUTER, ROUTER + '\nallow_fallbacks=true')
-FIXTURES = Path(__file__).parent / "fixtures" / "openrouter"
-
-
-def receipt(name):
-    return json.loads((FIXTURES / (name + "-served.json")).read_text("utf-8"))
-
-
-def endpoint(tag, provider, **fields):
-    return {"tag": tag, "provider": provider, "context": 8000, "max_output": 300, "zdr": True,
-            "auto_tools": True, "parameters": ["max_tokens", "reasoning", "temperature", "tool_choice", "tools"],
-            "native_web_search": True, "reasoning": {"default_enabled": True, "mandatory": False,
-                                                     "default_effort": "medium", "supported_efforts": ["none", "medium"]},
-            "prices": {"prompt": "1", "completion": "2", "input_cache_read": "0.5", "input_cache_write": None},
-            "per_request": "0", **fields}
+from tests.support import BASE, ROW, SECOND, StudyCase
+from tests.support.campaigns import Interrupted, TestClock, interrupt, records, silent, unpack_campaign
+from tests.support.exports import csv_rows, xlsx_rows
+from tests.support.openrouter import ALTERNATE, ENABLED, MODEL, PREFERRED, ROUTER, STUDY, endpoint, receipt
 
 
 class FallbackTests(StudyCase):
