@@ -13,7 +13,7 @@ from .execution.campaign import Preview, preview
 from .reporting.exports import export_campaign, sources_path
 from .planning.planner import Plan, compile_plan
 from .preflight import format_balance, proposal_costs, resume_costs, show_fixture_spend, show_gateway_pools
-from .reconcile import reconcile
+from .accounting.reconcile import reconcile
 from .execution.results import results_path
 from .execution.runner import publish, resume
 from .configuration.schema import StudyError

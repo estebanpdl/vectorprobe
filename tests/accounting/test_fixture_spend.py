@@ -8,7 +8,7 @@ from vectorprobe.cli import main
 from vectorprobe.execution.journal import FORMAT, connect
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.execution.runner import publish
-from vectorprobe.spend import Balance, balance, outstanding
+from vectorprobe.accounting.spend import Balance, balance, outstanding
 from tests.support import BASE, ROW, StudyCase
 from tests.support.campaigns import Interrupted, image, records, silent
 

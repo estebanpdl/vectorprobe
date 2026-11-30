@@ -14,14 +14,14 @@ from vectorprobe.auth.store import CredentialStore
 from vectorprobe.execution.campaign import preview
 from vectorprobe.cli import main
 from vectorprobe.execution.journal import connect
-from vectorprobe.pricing import load_catalog, quote, snapshot, token_rate
+from vectorprobe.accounting.pricing import load_catalog, quote, snapshot, token_rate
 from vectorprobe.providers.evidence import successful
 from vectorprobe.providers.route_evidence import reported_charge
 from vectorprobe.providers.sdk import collect
-from vectorprobe.reconcile import reconcile
+from vectorprobe.accounting.reconcile import reconcile
 from vectorprobe.execution.runner import publish, resume
 from vectorprobe.configuration.schema import StudyError
-from vectorprobe.usage import account
+from vectorprobe.accounting.usage import account
 from tests.support import PROVIDER_KEY_VARIABLES, StudyCase, forbid_provider_key_reads
 from tests.support.campaigns import Interrupted, interrupt, records, silent
 from tests.support.providers import KEYS, MODELS, direct_fixture, http_body, target, xai_body

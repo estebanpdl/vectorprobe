@@ -14,7 +14,7 @@ from vectorprobe.execution.campaign import preview
 from vectorprobe.cli import main
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign
 from vectorprobe.planning.planner import Plan, compile_plan
-from vectorprobe.pricing import BUILTIN, load_catalog, quote, snapshot
+from vectorprobe.accounting.pricing import BUILTIN, load_catalog, quote, snapshot
 from vectorprobe.providers.location_evidence import location_record
 from vectorprobe.providers.route_evidence import gateway_mismatches
 from vectorprobe.providers.sdk import collect

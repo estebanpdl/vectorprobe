@@ -19,7 +19,7 @@ from vectorprobe.providers.campaign_transport import direct_transport
 from vectorprobe.providers.direct import dispatch_once
 from vectorprobe.providers.sdk import collect
 from vectorprobe.planning.request_policy import MAX_TRANSPORT_SECONDS, WORKER_GRACE
-from vectorprobe.usage import account
+from vectorprobe.accounting.usage import account
 from tests.network_guard.sitecustomize import loopback_tcp
 from tests.support.providers import BODIES, KEY, http_body, request, rpc_channel, target, xai_body
 

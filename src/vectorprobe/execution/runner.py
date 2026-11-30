@@ -12,10 +12,10 @@ from .adapter import capture
 from ..auth.commands import required_credentials
 from .campaign import admit, compare, locate, pin_legacy_prices, read_campaign, verify_cell
 from .journal import connect, enable_wal, timestamp, upgrade, writer_lock
-from ..pricing import snapshot
+from ..accounting.pricing import snapshot
 from .results import project
 from ..configuration.schema import StudyError
-from ..spend import CapStop, balance, outstanding
+from ..accounting.spend import CapStop, balance, outstanding
 
 
 class Clock:

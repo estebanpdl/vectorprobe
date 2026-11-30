@@ -5,7 +5,7 @@ from contextlib import ExitStack
 import re
 from unittest.mock import Mock, patch
 
-from vectorprobe import model_prices
+from vectorprobe.accounting import model_prices
 from vectorprobe.configuration import queries, schema, search_locations, settings, study
 from vectorprobe.planning.planner import compile_plan
 from tests.support import EXAMPLE, StudyCase

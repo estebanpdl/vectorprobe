@@ -134,7 +134,7 @@ def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[T
             gateway_search.validate_options(effective_search, f"{name}.search")
         price = opts.get("price")
         if "price" in opts:
-            from ..model_prices import operator_price
+            from ..accounting.model_prices import operator_price
             price = operator_price(provider, model, price)
         targets.append(Target(provider, model, endpoint, ENDPOINTS[provider][1], region,
                               route, effective, effective_search, rpm, concurrency, "endpoint" in cfg, zdr, price, fallbacks))

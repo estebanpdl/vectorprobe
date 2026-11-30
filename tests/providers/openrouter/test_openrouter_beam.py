@@ -7,7 +7,7 @@ import httpx
 
 from vectorprobe.execution.campaign import preview
 from vectorprobe.planning.planner import compile_plan
-from vectorprobe.pricing import BUILTIN, load_catalog, quote, snapshot
+from vectorprobe.accounting.pricing import BUILTIN, load_catalog, quote, snapshot
 from vectorprobe.providers.capabilities import assess
 from vectorprobe.providers.requests import prepare
 from vectorprobe.providers.sdk import collect

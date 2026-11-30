@@ -26,6 +26,13 @@ MODULE_ALIASES = (
     ("vectorprobe.runner", "vectorprobe.execution.runner"),
     ("vectorprobe.rate_limits", "vectorprobe.execution.rate_limits"),
     ("vectorprobe.results", "vectorprobe.execution.results"),
+    ("vectorprobe.pricing", "vectorprobe.accounting.pricing"),
+    ("vectorprobe.model_prices", "vectorprobe.accounting.model_prices"),
+    ("vectorprobe.gateway_search_prices", "vectorprobe.accounting.gateway_search_prices"),
+    ("vectorprobe.usage", "vectorprobe.accounting.usage"),
+    ("vectorprobe.spend", "vectorprobe.accounting.spend"),
+    ("vectorprobe.mistral_billing", "vectorprobe.accounting.mistral_billing"),
+    ("vectorprobe.reconcile", "vectorprobe.accounting.reconcile"),
 )
 
 

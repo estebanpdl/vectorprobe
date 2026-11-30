@@ -87,7 +87,8 @@ class OfflineEntrypointTests(StudyCase):
 import json
 from hashlib import sha256
 from importlib.resources import files
-from vectorprobe import gateway_catalog, pricing
+from vectorprobe import gateway_catalog
+from vectorprobe.accounting import pricing
 from vectorprobe.providers import worker
 prefix = Path(sys.argv[1])
 assert Path(worker.__file__).resolve().is_relative_to(prefix)

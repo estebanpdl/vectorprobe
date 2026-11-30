@@ -10,7 +10,7 @@ from vectorprobe.cli import main
 from vectorprobe.execution.journal import connect, encode, timestamp
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.execution.runner import publish
-from vectorprobe.spend import balance, outstanding
+from vectorprobe.accounting.spend import balance, outstanding
 from tests.support import StudyCase
 from tests.support.billing import paired_receipt
 from tests.support.campaigns import Interrupted, interrupt, original_records, records, silent
@@ -59,7 +59,7 @@ class ReconcileTests(StudyCase):
             self.assertEqual((initial.settled, initial.known_subtotal, initial.reserved, initial.unknown),
                              (Decimal("0.0006234"), known, Decimal("0.81128"), 1))
         self.store.side_effect = AssertionError("unexpected credential read")
-        with patch("vectorprobe.spend.load_catalog", side_effect=AssertionError("read current prices")):
+        with patch("vectorprobe.accounting.spend.load_catalog", side_effect=AssertionError("read current prices")):
             self.assertIn("Reconciled 2 changed attempt(s)", self.cli("reconcile"))
             (self.directory / "results.jsonl").unlink()
             self.assertIn("Reconciled 0 changed attempt(s)", self.cli("reconcile"))
@@ -94,7 +94,7 @@ class ReconcileTests(StudyCase):
         with connect(self.directory) as db, db:
             self.restore_original_search_fields(db)
         first_time = 1800000000
-        with patch("vectorprobe.reconcile.time", return_value=first_time):
+        with patch("vectorprobe.accounting.reconcile.time", return_value=first_time):
             self.assertIn("Reconciled 2 changed attempt(s)", self.cli("reconcile"))
 
         def check_history(attempt_id, accounting):
@@ -116,7 +116,7 @@ class ReconcileTests(StudyCase):
             projections[name] = (self.directory / name).read_bytes()
             for row in records(self.directory, name):
                 check_history(row["attempt_id"], row["accounting"])
-        with patch("vectorprobe.reconcile.time", return_value=first_time + 60):
+        with patch("vectorprobe.accounting.reconcile.time", return_value=first_time + 60):
             self.assertIn("Reconciled 0 changed attempt(s)", self.cli("reconcile"))
         for name, first in projections.items():
             self.assertEqual((self.directory / name).read_bytes(), first)

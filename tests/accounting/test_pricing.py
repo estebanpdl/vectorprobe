@@ -1,9 +1,9 @@
 from decimal import Decimal
 from unittest import TestCase
 
-from vectorprobe.pricing import BUILTIN, load_catalog, quote, snapshot
+from vectorprobe.accounting.pricing import BUILTIN, load_catalog, quote, snapshot
 from vectorprobe.providers.search_evidence import search_evidence
-from vectorprobe.usage import account
+from vectorprobe.accounting.usage import account
 from tests.support.providers import BODIES, request
 
 

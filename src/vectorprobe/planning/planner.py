@@ -12,7 +12,7 @@ from ..configuration import search_locations
 from ..providers import capabilities
 from ..providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess
 from ..providers.requests import OPERATIONS, fixture_wire
-from ..pricing import load_catalog, snapshot
+from ..accounting.pricing import load_catalog, snapshot
 from .request_policy import admission_policy
 from ..configuration.schema import StudyError
 from ..configuration.study import Study

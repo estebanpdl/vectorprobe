@@ -9,11 +9,11 @@ from .adapter import wire_request
 from ..reporting.export_schema import EXPORT_SCHEMA_VERSION
 from .journal import check_directory, connect, encode
 from ..planning.planner import Admission, Cell, Comparison, Coordinate, ReasoningCoordinate, Plan, campaign_id, compare_cells, job_identity, research_digest
-from ..pricing import load_catalog, snapshot
+from ..accounting.pricing import load_catalog, snapshot
 from ..providers.capabilities import LEGACY_OPENAI
 from ..configuration.schema import StudyError, text
 from ..configuration.search_locations import qualification
-from ..spend import Balance, balance, proposed_budget
+from ..accounting.spend import Balance, balance, proposed_budget
 from ..configuration.study import read_toml
 
 

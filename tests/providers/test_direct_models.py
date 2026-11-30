@@ -10,9 +10,9 @@ from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.execution.journal import connect
 from vectorprobe.planning.planner import compile_plan
-from vectorprobe.pricing import load_catalog, snapshot, token_rate
+from vectorprobe.accounting.pricing import load_catalog, snapshot, token_rate
 from vectorprobe.providers.requests import fixture_wire, prepare
-from vectorprobe.reconcile import _supplement
+from vectorprobe.accounting.reconcile import _supplement
 from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, ROW, StudyCase
 from tests.support.billing import paired_receipt

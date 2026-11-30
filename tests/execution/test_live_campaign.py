@@ -14,7 +14,7 @@ from vectorprobe.execution.journal import connect
 from vectorprobe.providers.sdk import collect
 from vectorprobe.execution.runner import publish
 from vectorprobe.planning.planner import compile_plan
-from vectorprobe.pricing import load_catalog
+from vectorprobe.accounting.pricing import load_catalog
 from tests.support import BASE, PROVIDER_KEY_VARIABLES, ROW, StudyCase, forbid_provider_key_reads
 from tests.support.campaigns import Interrupted, interrupt, records, silent
 from tests.support.providers import BODIES

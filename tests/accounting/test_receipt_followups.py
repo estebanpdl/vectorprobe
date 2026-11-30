@@ -8,13 +8,13 @@ from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.execution.journal import connect
 from vectorprobe.planning.planner import compile_plan
-from vectorprobe.pricing import BUILTIN, load_catalog, quote, snapshot
+from vectorprobe.accounting.pricing import BUILTIN, load_catalog, quote, snapshot
 from vectorprobe.providers.evidence import successful
 from vectorprobe.providers.route_evidence import gateway_route, reported_charge
-from vectorprobe.reconcile import reconcile
+from vectorprobe.accounting.reconcile import reconcile
 from vectorprobe.execution.runner import publish
 from vectorprobe.configuration.schema import StudyError
-from vectorprobe.usage import account
+from vectorprobe.accounting.usage import account
 from tests.support import StudyCase
 from tests.support.campaigns import original_records, records, silent
 from tests.support.openrouter import BEAM, NEBIUS, SKY

@@ -15,10 +15,10 @@ from vectorprobe.execution.campaign import read_campaign
 from vectorprobe.cli import main
 from vectorprobe.execution.journal import connect
 from vectorprobe.planning.planner import compile_plan
-from vectorprobe.pricing import load_catalog, quote, snapshot
+from vectorprobe.accounting.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.sdk import collect
 from vectorprobe.execution.runner import publish, resume
-from vectorprobe.spend import Balance, CapStop, balance
+from vectorprobe.accounting.spend import Balance, CapStop, balance
 from tests.support import StudyCase
 from tests.support.billing import answer, dispatch_for
 from tests.support.campaigns import Interrupted, TestClock, image, interrupt, records, silent
