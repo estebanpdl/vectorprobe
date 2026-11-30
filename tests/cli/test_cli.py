@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from tests.network_guard import sitecustomize  # Activate the same guard in-process.
 from vectorprobe.adapter import fake_transport
-from .support import BASE, EXAMPLE, PROVIDER_KEY_VARIABLES, ROW, SECOND, StudyCase
+from tests.support import BASE, EXAMPLE, PROVIDER_KEY_VARIABLES, ROW, SECOND, StudyCase
 
 
 class CliTests(StudyCase):

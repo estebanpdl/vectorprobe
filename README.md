@@ -162,6 +162,6 @@ Use the project environment from the repository root. Run the saved-campaign and
 python -m tests tests.test_saved_campaigns tests.test_offline_entrypoints
 ```
 
-The runner accepts standard `unittest` arguments. Use `python -m tests tests.test_study` for one module or `python -m tests discover` for discovery. It installs the socket guard before collecting tests and gives console subprocesses the same guard. Each invocation uses a fresh credential home and scratch directory beside the checkout. To select another scratch parent, set `VECTORPROBE_TEST_TMPDIR` to an existing writable directory outside the checkout.
+The runner accepts standard `unittest` arguments. Use `python -m tests tests.configuration.test_study` for one module or `python -m tests discover` for discovery. It installs the socket guard before collecting tests and gives console subprocesses the same guard. Each invocation uses a fresh credential home and scratch directory beside the checkout. To select another scratch parent, set `VECTORPROBE_TEST_TMPDIR` to an existing writable directory outside the checkout.
 
 The gate compares disposable copies of historical journals with frozen projection and export files. The wheel check builds and installs locally, uses the environment’s existing dependencies, and exercises both CLI entry points from a separate directory. [Fixture inventory and producer commits](tests/fixtures/campaigns/README.md)

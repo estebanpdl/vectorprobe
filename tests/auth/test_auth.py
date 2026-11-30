@@ -16,7 +16,7 @@ from vectorprobe.auth.schema import AuthError
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.settings import ENDPOINTS
-from .support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
+from tests.support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
 
 SECRET = "fixture-secret-for-credential-checks"
 

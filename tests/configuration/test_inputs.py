@@ -2,7 +2,7 @@ import csv
 import json
 
 from vectorprobe.schema import StudyError
-from .support import BASE, ROW, StudyCase
+from tests.support import BASE, ROW, StudyCase
 
 
 def file_entry(file_id, filename, language=None):

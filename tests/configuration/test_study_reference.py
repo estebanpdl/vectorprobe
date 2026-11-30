@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from vectorprobe import model_prices, queries, schema, search_locations, settings, study
 from vectorprobe.planner import compile_plan
-from .support import EXAMPLE, StudyCase
+from tests.support import EXAMPLE, StudyCase
 
 
 REFERENCE = EXAMPLE.parents[1] / "docs" / "study-reference.md"

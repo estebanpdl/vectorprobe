@@ -2,7 +2,7 @@ import hashlib
 from dataclasses import asdict
 
 from vectorprobe.schema import StudyError
-from .support import BASE, EXAMPLE, ROW, StudyCase
+from tests.support import BASE, EXAMPLE, ROW, StudyCase
 
 
 class StudyTests(StudyCase):

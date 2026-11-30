@@ -1,7 +1,6 @@
 from contextlib import redirect_stdout
 from dataclasses import replace
 from decimal import Decimal
-from pathlib import Path
 import io
 from unittest.mock import Mock, patch
 
@@ -16,7 +15,7 @@ from vectorprobe.reconcile import reconcile
 from vectorprobe.runner import publish
 from vectorprobe.schema import StudyError
 from vectorprobe.usage import account
-from tests.support import StudyCase
+from tests.support import ROOT, StudyCase
 from tests.support.campaigns import original_records, records, silent
 from tests.support.openrouter import BEAM, NEBIUS, SKY
 from tests.support.providers import KEYS, MODELS, http_body, target
@@ -30,7 +29,7 @@ ALIAS = BEAM + "-20261016"
 
 class ReceiptTests(StudyCase):
     def test_both_allowances_follow_the_model_and_route_and_leave_bounds_alone(self):
-        catalog = load_catalog(Path(__file__).parents[1] / "src/vectorprobe/prices-2026-11-27.2.json")
+        catalog = load_catalog(ROOT / "src/vectorprobe/prices-2026-11-27.2.json")
         for cell in compile_plan(self.study(BEAM_MATRIX)).cells:
             req = cell.request | {"prompt": SKY, "system_prompt": None}
             prices = snapshot(catalog, req)

@@ -44,7 +44,7 @@ class OfflineEntrypointTests(StudyCase):
         decoy = self.root / "parent-store"
         env = dict(os.environ, PYTHONPATH=str(ROOT), VECTORPROBE_HOME=str(decoy),
                    VECTORPROBE_TEST_TMPDIR=str(self.root))
-        script = ("import tests.test_study\n" + PROBE + "\nimport subprocess\n"
+        script = ("import tests.configuration.test_study\n" + PROBE + "\nimport subprocess\n"
                   f"os.environ['VECTORPROBE_HOME'] = {str(decoy)!r}\n"
                   f"print(subprocess.check_output([sys.executable, '-c', {PROBE!r}], text=True).strip())")
         stdout, _ = self.child([sys.executable, "-c", script], env)

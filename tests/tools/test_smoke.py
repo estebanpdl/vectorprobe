@@ -13,7 +13,7 @@ from vectorprobe.auth import protection
 from vectorprobe.auth.schema import AuthError
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.providers.sdk import collect
-from tests.support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
+from tests.support import PROVIDER_KEY_VARIABLES, ROOT, forbid_provider_key_reads
 from tests.support.providers import BODIES
 
 
@@ -75,7 +75,7 @@ class SmokeTests(TestCase):
     def test_invalid_destination_or_missing_key_prevents_all_calls(self):
         from vectorprobe.providers.direct import dispatch_once
         dispatch = mock.create_autospec(dispatch_once)
-        for dest in (Path("relative"), Path(__file__).resolve().parents[1] / "invalid-probe-output", self.root):
+        for dest in (Path("relative"), ROOT / "invalid-probe-output", self.root):
             with self.assertRaises(ValueError):
                 smoke(dest, dispatch=dispatch)
         self.store.update("gemini", None)
