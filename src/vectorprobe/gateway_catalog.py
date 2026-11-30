@@ -125,6 +125,8 @@ def refresh(study_path, models, *, fetch=public_json):
                 native = row.get("native_tools")
                 if isinstance(native, dict):
                     endpoints[-1]["native_web_search"] = gateway_search.TOOL in native
+                if isinstance(row.get("quantization"), str):
+                    endpoints[-1]["quantization"] = row["quantization"]
                 validate_endpoint(endpoints[-1], {}, False, False)
             if not endpoints:
                 raise StudyError(f"No public OpenRouter endpoints for {model}")
@@ -190,6 +192,36 @@ def validate_endpoint(facts, generation, search, zdr):
         raise StudyError("endpoint cannot use automatic OpenRouter web search")
 
 
+def ambiguous_tag(tag, rows):
+    tag = tag.casefold()
+    matches = [row for row in rows if row["tag"].casefold() == tag or row["tag"].casefold().startswith(tag + "/")]
+    return len(matches) != 1
+
+
+def dated_endpoint(catalog, model, row):
+    facts = dict(row, model=model, retrieved_at=catalog["retrieved_at"], source=catalog["models"][model]["source"])
+    if "model_alias" not in facts and (alias := endpoint_alias(model, facts)):
+        facts["model_alias"] = alias
+    return facts
+
+
+PRECISIONS = {"int4", "int8", "nf4", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32"}
+
+
+def listed_precision(facts):
+    """Return a dated precision and the listing field that establishes it."""
+    if facts and facts.get("retrieved_at"):
+        for key in ("quantization", "tag"):
+            value = facts.get(key)
+            if isinstance(value, str):
+                precision = value.casefold() if key == "quantization" else value.casefold().rpartition("/")[2]
+                if precision in PRECISIONS and (key == "quantization" or "/" in value):
+                    return precision, f"snapshot.{key}"
+                if key == "quantization" and precision == "unknown":
+                    return None, "snapshot.quantization"
+    return None, None
+
+
 def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning=(None,), searches=None, options=None):
     if model not in catalog["models"]:
         raise StudyError(f"OpenRouter model {model} is absent from the snapshot. Use refresh-models STUDY.toml")
@@ -204,7 +236,7 @@ def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning
             tag = row["tag"]
             if route and tag != route:
                 continue
-            if any(other is not row and (other["tag"] == tag or other["tag"].startswith(tag + "/")) for other in rows):
+            if ambiguous_tag(tag, rows):
                 issues.append(f"{tag} also selects other endpoint variants")
                 continue
             try:
@@ -229,10 +261,7 @@ def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning
             return (-modes_ok * search_ok, -modes_ok, -search_ok, Decimal(prices["prompt"] or "Infinity"),
                     Decimal(prices["completion"] or "Infinity"), row["tag"])
         chosen = min(eligible, key=sort_key)
-        facts = dict(chosen, model=model, retrieved_at=catalog["retrieved_at"], source=listing["source"])
-        if "model_alias" not in facts and (alias := endpoint_alias(model, facts)):
-            facts["model_alias"] = alias
-        return facts
+        return dated_endpoint(catalog, model, chosen)
     except (KeyError, TypeError, AttributeError, InvalidOperation) as exc:
         raise StudyError(f"Invalid OpenRouter endpoint facts for {model}: {exc}") from exc
 

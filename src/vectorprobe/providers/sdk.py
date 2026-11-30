@@ -116,6 +116,7 @@ def collect(request, key, timeout, transport=None):
     receipt["served_region"] = getattr(wire, "region", None) or receipt.get("served_region")
     if getattr(wire, "upstream", None):
         receipt["returned_upstream"] = wire.upstream
+        receipt["upstream_header"] = wire.upstream
     if not (wire.status is not None or getattr(wire, "received", False)):
         if wire.dispatched:
             receipt.update(status="outcome_unknown", receipt="missing", raw_issue="no reliable provider receipt")

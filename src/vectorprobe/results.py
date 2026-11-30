@@ -8,7 +8,7 @@ import os
 from .auth.protection import sync_directory
 from .journal import encode, timestamp
 from .providers.evidence import response_metadata
-from .providers.route_evidence import gateway_mismatches, gateway_route
+from .providers.route_evidence import gateway_mismatches, gateway_route, serving_evidence
 from .providers.search_evidence import search_evidence, search_record
 from .providers.reasoning_evidence import reasoning_record
 from .spend import outstanding
@@ -35,7 +35,7 @@ def _projection(directory, name, fault):
         stage.unlink(missing_ok=True)
 
 
-def _attempt_record(row, job, mode, dispatch_order=None):
+def _attempt_record(row, job, mode, dispatch_order=None, *, serving=False):
     observation = json.loads(row["observation"]) if row["observation"] else {}
     outcome = json.loads(row["outcome"]) if row["outcome"] else {}
     request = job.cell.request
@@ -56,6 +56,23 @@ def _attempt_record(row, job, mode, dispatch_order=None):
         # Finished receipts from older journals can be reinterpreted locally.
         evidence = search_evidence(job.provider, body, request["web_search"])
         outcome["observed"] = evidence["observed"]
+    routing = {}
+    if job.provider == "openrouter":
+        data = body if isinstance(body, dict) else {}
+        if serving:
+            header = sdk.get("upstream_header")
+            source = "header.x-openrouter-provider"
+            if not header and sdk.get("returned_upstream") != response_metadata("openrouter", data)["returned_upstream"]:
+                header, source = sdk.get("returned_upstream"), "sdk_receipt.returned_upstream"
+            route = serving_evidence(request, data, header, upstream_source=source,
+                                     failed=outcome.get("status") == "received_error")
+        else:
+            route = gateway_route(request, data, sdk.get("returned_upstream"))
+        routing["gateway_route"] = route
+    if serving:
+        route = routing.get("gateway_route", {})
+        routing.update(served_differs_from_requested=route.get("served_differs_from_requested"),
+                       served_route_precision=route.get("served_route_precision"))
     return {
         "attempt_id": row["attempt_id"], "job_id": row["job_id"], "ordinal": row["ordinal"],
         "admission_reason": row["reason"], "resend_of_attempt_id": row["resend_of_attempt_id"],
@@ -74,8 +91,7 @@ def _attempt_record(row, job, mode, dispatch_order=None):
         **({"sdk_error": sdk["sdk_error"]} if "sdk_error" in sdk else {}),
         "receipt": observation.get("delivery"), "http_status": observation.get("http_status"),
         "grpc_status": observation.get("grpc_status"), "returned_upstream": sdk.get("returned_upstream"),
-        **({"gateway_route": gateway_route(request, body if isinstance(body, dict) else {}, sdk.get("returned_upstream"))}
-           if job.provider == "openrouter" else {}),
+        **routing,
         "served_region": sdk.get("served_region"),
         "retry_after": observation.get("retry_after"), "retry_at": timestamp(row["retry_at"]),
         "retry_not_before_epoch": row["retry_at"],
@@ -102,16 +118,24 @@ def _result(campaign, job, attempts, revisions, exposures):
     upstream = selected.get("returned_upstream") or metadata.get("returned_upstream")
     route_evidence = None
     routing = {}
+    serving = campaign.manifest.get("cell_export_schema", 4) >= 5
     if job.provider == "openrouter":
-        route = selected.get("gateway_route") or gateway_route(request, body, upstream)
+        route = selected.get("gateway_route") or (serving_evidence(request, body) if serving else gateway_route(request, body, upstream))
         routing["gateway_route"] = route
         route_evidence = "unreported"
         if status == "route_mismatch" or (request.get("route") and gateway_mismatches(request, body, upstream)):
             route_evidence = "mismatch"
+        elif serving:
+            route_evidence = route["granularity"]
         elif route["reported_endpoint"] and route["reported_endpoint"].casefold() == (request.get("route") or "").casefold():
             route_evidence = "exact_endpoint"
         elif isinstance(upstream, str):
             route_evidence = "provider_only"
+    if serving:
+        route = routing.get("gateway_route", {})
+        routing.update(served_differs_from_requested=route.get("served_differs_from_requested"),
+                       listed_route_precision=route.get("listed_route_precision"),
+                       served_route_precision=route.get("served_route_precision"))
     reason = request.get("capability_reason") or ("Saved offline fixture" if supported else "No offline mapping")
     mode = selected.get("transport_mode", campaign.manifest["transport_mode"])
     return {
@@ -167,7 +191,8 @@ def cell_records(db, campaign, revisions):
                                     e.price_snapshot, e.pricing_revision, e.accounting
                              FROM attempts a JOIN exposures e USING(attempt_id)
                              WHERE a.job_id=? ORDER BY ordinal""", (job.id,))
-        attempts = [_attempt_record(row, job, campaign.manifest["transport_mode"], order.get(row["attempt_id"]))
+        attempts = [_attempt_record(row, job, campaign.manifest["transport_mode"], order.get(row["attempt_id"]),
+                                    serving=campaign.manifest.get("cell_export_schema", 4) >= 5)
                     for row in rows]
         result = _result(campaign, job, attempts, revisions, outstanding(db, job.id))
         result["planned_order"] = position

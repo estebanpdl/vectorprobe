@@ -12,7 +12,7 @@ from . import planner, rate_limits
 from .planner import digest
 from .pricing import money
 from .providers.evidence import is_error_response, received_error, successful, transport_error_fields
-from .providers.route_evidence import gateway_mismatches
+from .providers.route_evidence import fallback_charge, gateway_mismatches
 from .providers.search_evidence import search_evidence
 from .providers.reasoning_evidence import reasoning_record
 from .schema import StudyError
@@ -67,10 +67,13 @@ def normalize(job, observed):
                 (req["endpoint"], req["api_version"]) != ENDPOINTS[job.provider]):
             result.update(billing_evidence=None, safe_to_retry=False)
         evidence = observed.get("billing_evidence")
-        if (isinstance(evidence, dict) and evidence.get("kind") in {"documented_unbilled", "measured_unbilled"}
+        if ("gateway_pool" not in req and isinstance(evidence, dict)
+                and evidence.get("kind") in {"documented_unbilled", "measured_unbilled"}
                 and (not req["web_search"] or evidence.get("scope") == "entire attempt")):
             result.update(billing_evidence=evidence, safe_to_retry=result["error_class"] == "transient")
         charge = observed.get("reported_charge")
+        if "gateway_pool" in req:
+            charge = fallback_charge(body, charge, failed=True, search=req["web_search"])
         if isinstance(charge, dict) and charge.get("source") and charge.get("currency"):
             amount = money(charge.get("amount"))
             if amount is not None:

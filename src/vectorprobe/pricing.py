@@ -318,6 +318,8 @@ def quote(request, prices, *, gateway_credits_confirmed=False):
         if not limits:
             # Each search can feed another full context into the same response.
             bound = total_usd((priced_units(bound, uses + 1), priced_units(search_rate, uses)))
+    if "gateway_pool" in request:
+        limits.append("no verified aggregate billing bound for gateway endpoint attempts, tokens and tools")
     if provider == "openrouter" and not gateway_credits_confirmed:
         limits.append("the pinned endpoint can use an externally billed upstream key")
     elif provider == "openrouter" and money(entry.get("usd_per_request")) is None:

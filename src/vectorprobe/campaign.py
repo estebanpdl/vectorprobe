@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import planner
 from .adapter import wire_request
+from .export_schema import EXPORT_SCHEMA_VERSION
 from .journal import check_directory, connect, encode
 from .planner import Admission, Cell, Comparison, Coordinate, ReasoningCoordinate, Plan, campaign_id, compare_cells, job_identity, research_digest
 from .pricing import load_catalog, snapshot
@@ -258,7 +259,11 @@ def _manifest(plan, campaign, view):
     operations = asdict(plan.study.operations)
     if operations["request_timeout_seconds"] is None and "operations" in previous:
         operations["request_timeout_seconds"] = previous["operations"].get("request_timeout_seconds")
-    return {"schema_version": 1, "transport_mode": view.transport, "study_id": plan.study.id, "key": plan.study.key,
+    version = campaign.manifest.get("cell_export_schema", 4)
+    if not campaign.revision or any("gateway_pool" in c.request for c in view.additions + view.upgrades):
+        version = EXPORT_SCHEMA_VERSION
+    return {"schema_version": 1, **({"cell_export_schema": version} if version != 4 else {}),
+            "transport_mode": view.transport, "study_id": plan.study.id, "key": plan.study.key,
             "run_id": plan.run_id, "repetitions": plan.study.repetitions,
             "policy": {"operations": operations, "providers": providers, "budget": view.budget},
             "input_hashes": plan.study.input_hashes, "cells": [asdict(c) for c in view.cells]}

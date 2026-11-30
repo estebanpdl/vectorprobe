@@ -1,0 +1,15 @@
+{
+  "id": "response-preferred",
+  "status": "completed",
+  "model": "example/new-text-model",
+  "openrouter_metadata": {
+    "attempt": 1,
+    "endpoints": {"available": [
+      {"provider": "Vendor A", "model": "example/new-text-model", "tag": "vendor-a/fp8", "selected": true}
+    ]}
+  },
+  "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Oak"}]}],
+  "usage": {"cost": "0.000001", "is_byok": false, "input_tokens": 12, "output_tokens": 1,
+            "total_tokens": 13, "input_tokens_details": {"cached_tokens": 0},
+            "server_tool_use_details": {"web_search_requests": 0}}
+}

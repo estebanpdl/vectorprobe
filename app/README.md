@@ -41,6 +41,6 @@ for coordinate, takes in study.takes.items():
     sources = study.sources[selected.campaign, selected.cell["job_id"]]
 ```
 
-Schema 4 cell tables are accepted. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. The field describes the precision advertised by the frozen OpenRouter endpoint tag. Other schema versions, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
+The reader accepts schema 4 and 5 cell tables in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 distinguishes the preferred endpoint's listed precision from the served precision and records a nullable `served_differs_from_requested` for each take. Other schema versions, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
 
 Streamlit caches parsed data in memory. The cache key includes both paths, modification times in nanoseconds and file sizes for every pair. Each load rediscovers the files and checks for changes during the read. The loader opens only Parquet inputs and uses no writer lock. Views should present source URLs as text and neutralize links and images before rendering any model-supplied Markdown. [Field definitions](../docs/export-data-dictionary.md)

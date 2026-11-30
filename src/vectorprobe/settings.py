@@ -43,6 +43,7 @@ class Target:
     endpoint_explicit: bool = False
     zdr: bool | None = None
     price: dict | None = None
+    allow_fallbacks: bool = False
 
 
 def generation_settings(raw: dict, where: str) -> dict:
@@ -98,10 +99,12 @@ def _endpoint(provider: str, cfg: dict, where: str) -> str:
 def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[Target]:
     where = f"providers.{provider}"
     allowed = {"models", "endpoint", "region", "generation", "search", "model_settings", "limits"}
-    cfg = table(raw, where, allowed | ({"zdr"} if provider == "openrouter" else set()))
+    cfg = table(raw, where, allowed | ({"zdr", "allow_fallbacks"} if provider == "openrouter" else set()))
     zdr = cfg.get("zdr")
     if "zdr" in cfg and type(zdr) is not bool:
         raise StudyError(f"{where}.zdr: expected a boolean")
+    if "allow_fallbacks" in cfg and type(cfg["allow_fallbacks"]) is not bool:
+        raise StudyError(f"{where}.allow_fallbacks: expected a boolean")
     models = strings(cfg.get("models"), f"{where}.models", distinct=True)
     endpoint = _endpoint(provider, cfg, where)
     region = text(cfg["region"], f"{where}.region") if "region" in cfg else None
@@ -114,8 +117,11 @@ def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[T
     targets = []
     for model in models:
         name = f"{where}.model_settings.{model}"
-        keys = {"generation", "search", "route"} if provider == "openrouter" else {"generation", "search", "price"}
+        keys = {"generation", "search", "route", "allow_fallbacks"} if provider == "openrouter" else {"generation", "search", "price"}
         opts = table(overrides.get(model, {}), name, keys)
+        fallbacks = opts.get("allow_fallbacks", cfg.get("allow_fallbacks", False))
+        if type(fallbacks) is not bool:
+            raise StudyError(f"{name}.allow_fallbacks: expected a boolean")
         effective = generation | generation_settings(opts.get("generation", {}), f"{name}.generation")
         if not assigned:
             check_generation(provider, model, effective)
@@ -131,7 +137,7 @@ def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[T
             from .model_prices import operator_price
             price = operator_price(provider, model, price)
         targets.append(Target(provider, model, endpoint, ENDPOINTS[provider][1], region,
-                              route, effective, effective_search, rpm, concurrency, "endpoint" in cfg, zdr, price))
+                              route, effective, effective_search, rpm, concurrency, "endpoint" in cfg, zdr, price, fallbacks))
     return targets
 
 

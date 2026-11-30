@@ -7,7 +7,7 @@ from itertools import product
 from typing import Iterable
 
 from .adapter import wire_request
-from . import gateway_catalog
+from . import gateway_catalog, gateway_pool
 from .providers import capabilities
 from .providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess
 from .providers.requests import OPERATIONS, fixture_wire
@@ -45,8 +45,11 @@ def research_digest(request: dict) -> str:
     if not isinstance(request, dict):
         raise ValueError("expected a saved request object")
     provenance = {"adapter", "sdk", "sdk_version", "capability_matrix", "capability_reason", "gateway_endpoint",
-                  "gateway_zdr", "reasoning", "generation_policy", "request_timeout"}
-    return digest("research-request", {key: value for key, value in request.items() if key not in provenance})
+                  "gateway_zdr", "gateway_candidates", "reasoning", "generation_policy", "request_timeout"}
+    material = {key: value for key, value in request.items() if key not in provenance}
+    if "gateway_pool" in material:
+        material["gateway_pool"] = gateway_pool.material_pool(request)
+    return digest("research-request", material)
 
 
 @dataclass(frozen=True)
@@ -120,7 +123,8 @@ def requires_zdr(request):
 def same_intent(old, proposed):
     fields = ("provider", "model", "api_version", "endpoint", "region", "route", "generation", "system_prompt",
               "prompt", "web_search", "search_options")
-    return all(old[k] == proposed[k] for k in fields) and requires_zdr(old) == requires_zdr(proposed)
+    return (all(old[k] == proposed[k] for k in fields) and requires_zdr(old) == requires_zdr(proposed)
+            and gateway_pool.material_pool(old) == gateway_pool.material_pool(proposed))
 
 
 def _gateway_targets(study, admitted):
@@ -142,20 +146,21 @@ def _gateway_targets(study, admitted):
     for target in targets:
         prior = saved.get(target.model)
         zdr = target.zdr if target.zdr is not None else target.model in saved_zdr
-        if prior and (target.route is None or target.route == prior["tag"]):
+        if prior and not target.allow_fallbacks and (target.route is None or target.route == prior["tag"]):
             facts = prior
         else:
             if catalog is None:
                 catalog = gateway_catalog.read_snapshot(path if path and path.exists() else gateway_catalog.BUNDLED)
             try:
-                facts = gateway_catalog.select_endpoint(catalog, target.model, target.route, zdr, target.generation,
+                route = target.route or (prior and prior["tag"])
+                facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation,
                                                         any(study.search), reasoning=study.reasoning, searches=study.search,
                                                         options=target.search)
             except StudyError as exc:
                 if study.reasoning == (None,):
                     raise
                 facts = {"unavailable": str(exc)}
-        selected[target.model] = facts, zdr
+        selected[target.model] = facts, zdr, catalog if target.allow_fallbacks else None
     return selected
 
 
@@ -165,7 +170,7 @@ def _request(study, query, target, search, gateway):
                "generation": target.generation, "system_prompt": study.system_prompt, "prompt": query.text,
                "web_search": search, "search_options": target.search if search else {}}
     if gateway:
-        facts, zdr = gateway
+        facts, zdr, _ = gateway
         if "tag" in facts:
             request.update(route=facts["tag"], gateway_endpoint=facts)
         if zdr:
@@ -185,6 +190,11 @@ def _qualify(request, study, assignment, catalogs, gateway):
     request = request | admission_policy(request, assignment, entry, timeout=study.operations.request_timeout_seconds)
     if gateway and "unavailable" in gateway[0]:
         request["reasoning"]["eligibility"] = {"status": "unverified", "reason": gateway[0]["unavailable"]}
+    if gateway and gateway[2] is not None:
+        if "unavailable" in gateway[0]:
+            request.update(gateway_pool=[], gateway_candidates=[])
+        else:
+            gateway_pool.qualify_pool(request, gateway[2], assignment)
     if (assignment is None and "eligibility" not in request["reasoning"]
             and (request["provider"] == "openrouter" or study.transport == "direct")):
         status, reason = capabilities.assess(request)
@@ -218,7 +228,8 @@ def compile_plan(study: Study) -> Plan:
                 coord = Coordinate(*parts) if assignment is None else ReasoningCoordinate(*parts, assignment)
                 request = _request(study, query, target, search, gateway)
                 prior = saved.get(coord)
-                if prior and prior.request["adapter"] != "unimplemented/1" and same_intent(prior.request, request):
+                if (prior and not target.allow_fallbacks and prior.request["adapter"] != "unimplemented/1"
+                        and same_intent(prior.request, request)):
                     a = prior.admission
                     if (a.language, a.narrative, a.variant, a.tags) == (query.language, query.narrative, query.variant, query.tags):
                         if "reasoning" not in prior.request or (target.provider == "openrouter" and search):
@@ -234,6 +245,9 @@ def compile_plan(study: Study) -> Plan:
                 job_id = job_identity(run_id, coord, fingerprint)
                 admission = Admission(run_id, job_id, coord, fingerprint, query.language, query.narrative,
                                       query.variant, query.tags, capability)
+                if prior and prior.admission == admission:
+                    cells.append(prior)
+                    continue
                 cells.append(Cell(admission, request, target.endpoint_explicit))
     return Plan(study, run_id, tuple(cells))
 

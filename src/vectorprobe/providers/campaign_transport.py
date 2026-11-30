@@ -18,7 +18,7 @@ def direct_transport(request, timeout, dispatch=None, *, credential=None):
         metadata = {key: report[key] for key in ("transport_mode", "sdk", "sdk_version", "adapter", "raw_format",
                                                   "raw_request", "raw_issue", "raw_text_excerpt", "request_id",
                                                   "endpoint", "started_at", "ended_at", "returned_upstream",
-                                                  "served_region", "dispatched", "sdk_error") if key in report}
+                                                  "upstream_header", "served_region", "dispatched", "sdk_error") if key in report}
         metadata["request_timeout"] = report.get("request_timeout") or transport_deadlines(request, timeout)
         return TransportReceipt(body=report.get("raw_response"), http_status=report.get("http_status"),
                                 delivery="received" if delivery == "received_error" else delivery,

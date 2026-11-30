@@ -151,6 +151,19 @@ class ReaderDataTests(TestCase):
         with self.assertRaisesRegex(self.data.ExportError, "more than one study"):
             self.data.load_study(self.study)
 
+    def test_schema_four_and_five_keep_sources_on_their_own_takes(self):
+        first = cell(source_count=1)
+        second = cell(run="later", attempt="second", hour=1, schema_version=5, source_count=1,
+                      served_differs_from_requested=True, served_route_precision="fp4")
+        for stem, row in (("study-pinned", first), ("study-fallback", second)):
+            write_pair(self.study, stem, [row], [source(row, 1)])
+        result = self.data.load_study(self.study)
+        new, old = result.takes[self.data.coordinate(first)]
+        self.assertEqual((new.cell["served_differs_from_requested"], new.cell["served_route_precision"]), (True, "fp4"))
+        for take in (new, old):
+            item, = result.sources[take.campaign, take.cell["job_id"]]
+            self.assertEqual(item["attempt_id"], take.cell["attempt_id"])
+
     def test_empty_campaign_requires_a_recognised_cell_schema(self):
         from vectorprobe.export_schema import COLUMNS, SOURCE_COLUMNS
         from vectorprobe.exports import _arrow_schema

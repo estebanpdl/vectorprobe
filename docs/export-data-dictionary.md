@@ -31,7 +31,20 @@ Excel calculates with about 15 significant digits. If a numeric cell needs more 
 
 Export schema version 4 adds the OpenRouter search settings from the saved request and the engines reported in the receipt. Source counts and ordered lists follow the conditions and outcome. CSV, XLSX and Parquet use the same ordered fields and retain the original admission order.
 
-Current writers append the optional text column `listed_route_precision` after `attempts`. It records a recognised precision suffix from the selected OpenRouter endpoint tag in the campaign's dated snapshot, such as `fp8` or `fp32`. A direct route, an unlabelled tag, or missing snapshot evidence yields null. Older schema 4 tables omit this column. Serving evidence for an individual request remains in `served_tag` and `route_evidence`.
+Later schema 4 writers append `listed_route_precision` after `attempts`. It records a recognized precision suffix on the preferred OpenRouter endpoint in the dated snapshot. Earlier schema 4 tables omit this column.
+
+Schema 5 records the saved pool and serving evidence. New campaigns use schema 5. Historical campaigns reproduce their schema 4 exports until an admission adds an opt-in fallback cell. The companion source table retains its existing columns and joins on the selected `run_id`, `job_id` and `attempt_id`.
+
+| Schema 5 column | Meaning |
+| --- | --- |
+| `served_differs_from_requested` | Nullable boolean for the selected attempt. An exact alternate tag or a different provider proves true. An exact preferred tag or a matching provider with just the preferred tag in the pool proves false. A same-provider ambiguity, conflicting or missing evidence, failed hop, unsent cell or direct-provider row yields null. |
+| `served_route_precision` | An explicit final precision or the dated listing precision for an exact served tag. A provider-only inference cannot supply endpoint precision. |
+| `allowed_tags` | Allowed endpoint tags saved at admission, preferred first. |
+| `served_provider`, `serving_granularity` | Selected provider and the level of detail supported by the receipt (`exact_endpoint`, `provider_only`, `unreported` or `conflicting`). A policy violation remains visible in `route_evidence=mismatch`. |
+| `served_provider_source`, `served_tag_source` | Receipt field path, response header or dated listing field supporting the corresponding assertion. |
+| `listed_precision_source`, `served_precision_source` | Source of the preferred and served precision. A dated listing can supply its quantization field or a recognized tag suffix. Missing evidence yields null. |
+
+The result JSONL carries the same selected-attempt difference and precision. Its `gateway_route` object identifies the preferred tag from the admission and the allowed tags from the saved wire. It also records the serving sources and granularity. The attempt JSONL keeps gateway strategy, attempt counters and reported hops in `gateway_route` alongside the raw receipt. A study that prioritizes answer coverage can admit alternate deployments with different rates, precision or default search behavior. Use the observed evidence to stratify those rows for a deployment-specific analysis.
 
 ### Questions and answers
 
@@ -117,7 +130,7 @@ Media fields and the Brave image proxy identify image assets. An unrecognized fi
 | `generation`, `generation_policy` | JSON | Frozen controls and their effective values, origins and defaults. |
 | `request_timeout_seconds`, `transport_timeout_seconds`, `worker_timeout_seconds`, `timeout_basis` | Integers, then JSON | Requested deadline, duration passed to the SDK, worker cutoff with grace period and sizing basis. Older receipts can omit the transport deadline. |
 | `endpoint`, `api_version`, `requested_region`, `served_region` | Text | Configured API endpoint, version and region followed by the observed region. |
-| `requested_route`, `returned_upstream`, `reported_provider`, `endpoint_model`, `served_tag`, `route_evidence` | Text | Requested endpoint pin, returned upstream, reported provider, endpoint model, served tag and evidence quality. A provider name alone cannot establish the served tag. |
+| `requested_route`, `returned_upstream`, `reported_provider`, `endpoint_model`, `served_tag`, `route_evidence` | Text | Preferred endpoint tag, raw upstream and provider reports, endpoint model, serving tag and evidence quality. A failed hop can identify a reported provider. Schema 5 assigns `served_tag` only from evidence tied to the result. |
 | `allow_fallbacks`, `zdr_required`, `zdr_reported` | Flag | Routing policy, required zero-data retention and explicit receipt evidence. |
 | `search_sent`, `search_scope`, `search_mechanism`, `search_version`, `search_off_condition_evidence` | Flag, text, text, text, flag | Evidence the tool definition was sent, its scope, mechanism, version and any evidence on an off condition. |
 | `openrouter_search_settings` | JSON | Engine, mode, max_results, max_uses and max_tool_calls in the saved gateway request. An omitted field reads `provider default`. A null means that the saved request contains no gateway search tool. Check `search_sent` separately for delivery. |
