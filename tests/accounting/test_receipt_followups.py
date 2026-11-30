@@ -7,13 +7,13 @@ from unittest.mock import Mock, patch
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.journal import connect
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import BUILTIN, load_catalog, quote, snapshot
 from vectorprobe.providers.evidence import successful
 from vectorprobe.providers.route_evidence import gateway_route, reported_charge
 from vectorprobe.reconcile import reconcile
 from vectorprobe.runner import publish
-from vectorprobe.schema import StudyError
+from vectorprobe.configuration.schema import StudyError
 from vectorprobe.usage import account
 from tests.support import StudyCase
 from tests.support.campaigns import original_records, records, silent

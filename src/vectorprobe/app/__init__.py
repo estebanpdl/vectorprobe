@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from ..schema import StudyError
+from ..configuration.schema import StudyError
 from .streamlit_app import APP_DIR
 
 

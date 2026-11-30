@@ -16,7 +16,7 @@ from vectorprobe.reporting.export_schema import COLUMNS
 from vectorprobe.reporting.export_xlsx import write_xlsx
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign, summary_row
 from vectorprobe.journal import connect
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.runner import publish, resume
 from tests.support import BASE, ROW, SECOND, StudyCase, forbid_provider_key_reads
 from tests.support.billing import answer, dispatch_for

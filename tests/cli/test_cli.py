@@ -84,9 +84,9 @@ class CliTests(StudyCase):
         env = dict.fromkeys(PROVIDER_KEY_VARIABLES, "never-in-results")
         with patch.dict(os.environ, env | {"VECTORPROBE_HOME": "invalid-relative-home"}):
             result = self.child([shutil.which("vectorprobe"), "run", str(self.path)], startup=startup)
-            from vectorprobe.planner import compile_plan
+            from vectorprobe.planning.planner import compile_plan
             from vectorprobe.runner import publish
-            from vectorprobe.study import load_study
+            from vectorprobe.configuration.study import load_study
             pending = compile_plan(load_study(self.path, runs=3))
             def interrupt(point):
                 if point == "after_admission":
@@ -294,7 +294,7 @@ class CliTests(StudyCase):
                 transport.assert_not_called()
 
     def test_older_fixture_digest_requires_a_new_output_location_or_key(self):
-        from vectorprobe.planner import Coordinate, digest, job_identity
+        from vectorprobe.planning.planner import Coordinate, digest, job_identity
         run_id = digest("run", {"study_id": "canopy", "key": "default"})
         coord = Coordinate("q1", "openai", "model-a", False, 1)
         row = {"request_digest": digest("request", {"adapter": "old"})}

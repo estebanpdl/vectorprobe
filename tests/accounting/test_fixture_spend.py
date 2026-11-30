@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from vectorprobe.adapter import TransportReceipt, fake_transport
 from vectorprobe.cli import main
 from vectorprobe.journal import FORMAT, connect
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.runner import publish
 from vectorprobe.spend import Balance, balance, outstanding
 from tests.support import BASE, ROW, StudyCase

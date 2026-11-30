@@ -14,7 +14,7 @@ from .campaign import admit, compare, locate, pin_legacy_prices, read_campaign, 
 from .journal import connect, enable_wal, timestamp, upgrade, writer_lock
 from .pricing import snapshot
 from .results import project
-from .schema import StudyError
+from .configuration.schema import StudyError
 from .spend import CapStop, balance, outstanding
 
 

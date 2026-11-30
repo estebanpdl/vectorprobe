@@ -6,8 +6,8 @@ import httpx
 import httpx2
 
 from ..auth.schema import require_key
-from ..request_policy import transport_deadlines
-from ..settings import ENDPOINTS
+from ..planning.request_policy import transport_deadlines
+from ..configuration.settings import ENDPOINTS
 from .evidence import is_error_response, received_error, response_metadata, successful, transport_error_fields
 from .redaction import sanitize
 from .reasoning_evidence import reasoning_record

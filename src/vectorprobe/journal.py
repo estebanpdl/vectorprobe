@@ -9,7 +9,7 @@ from pathlib import Path
 import sqlite3
 
 from .auth import protection
-from .schema import StudyError
+from .configuration.schema import StudyError
 
 
 FORMAT = 4

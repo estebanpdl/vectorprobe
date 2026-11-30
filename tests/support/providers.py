@@ -7,7 +7,7 @@ from xai_sdk.proto import chat_pb2
 
 from vectorprobe.providers.requests import OPERATIONS, fixture_wire
 from vectorprobe.providers.sdk import collect
-from vectorprobe.settings import ENDPOINTS
+from vectorprobe.configuration.settings import ENDPOINTS
 
 
 KEY = "synthetic-provider-key+%42"

@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 from vectorprobe.adapter import fake_transport
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.journal import connect
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.evidence import received_error
 from vectorprobe.providers.route_evidence import reported_charge

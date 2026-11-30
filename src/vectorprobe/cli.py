@@ -11,14 +11,14 @@ from .auth.commands import manage
 from .auth.schema import AuthError
 from .campaign import Preview, preview
 from .reporting.exports import export_campaign, sources_path
-from .planner import Plan, compile_plan
+from .planning.planner import Plan, compile_plan
 from .preflight import format_balance, proposal_costs, resume_costs, show_fixture_spend, show_gateway_pools
 from .reconcile import reconcile
 from .results import results_path
 from .runner import publish, resume
-from .schema import StudyError
-from .settings import ENDPOINTS
-from .study import load_study
+from .configuration.schema import StudyError
+from .configuration.settings import ENDPOINTS
+from .configuration.study import load_study
 from .gateway_catalog import refresh
 
 

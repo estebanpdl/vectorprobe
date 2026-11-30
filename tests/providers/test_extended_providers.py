@@ -16,7 +16,7 @@ from vectorprobe.providers.capabilities import assess
 from vectorprobe.providers.direct import worker_environment
 from vectorprobe.providers.requests import prepare
 from vectorprobe.providers.sdk import collect
-from vectorprobe.schema import StudyError
+from vectorprobe.configuration.schema import StudyError
 from tests.support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
 from tests.support.providers import KEYS, MODELS, http_body, rpc_channel, target, xai_body
 

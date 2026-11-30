@@ -8,7 +8,7 @@ from vectorprobe.adapter import fake_transport
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.journal import connect, encode, timestamp
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.runner import publish
 from vectorprobe.spend import balance, outstanding
 from tests.support import StudyCase

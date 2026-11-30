@@ -1,6 +1,6 @@
 """OpenRouter server-tool settings, endpoint capabilities and saved request evidence."""
 
-from .schema import StudyError, integer, text
+from .configuration.schema import StudyError, integer, text
 
 
 TOOL = "openrouter:web_search"

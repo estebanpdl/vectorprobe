@@ -1,9 +1,9 @@
 """Qualify OpenRouter endpoints against the single request that the gateway will receive."""
 
 from . import gateway_catalog, gateway_search
-from .request_policy import admission_policy, effective_generation
-from .schema import StudyError
-from .search_locations import gateway_issue
+from .planning.request_policy import admission_policy, effective_generation
+from .configuration.schema import StudyError
+from .configuration.search_locations import gateway_issue
 
 
 def material_pool(request):

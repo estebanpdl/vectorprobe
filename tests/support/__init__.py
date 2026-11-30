@@ -6,7 +6,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tests import ROOT
-from vectorprobe.study import load_study
+from vectorprobe.configuration.study import load_study
 
 FIXTURE_ROOT = ROOT / "tests" / "fixtures"
 EXAMPLE = ROOT / "examples" / "study.toml"

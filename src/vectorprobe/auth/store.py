@@ -9,7 +9,7 @@ import time
 import uuid
 
 from . import protection
-from ..settings import ENDPOINTS
+from ..configuration.settings import ENDPOINTS
 from .schema import AuthError, MAX_BYTES, unique_object, validate_store, validate_value
 
 

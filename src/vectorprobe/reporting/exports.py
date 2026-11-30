@@ -23,7 +23,7 @@ from ..journal import FORMAT, check_directory, connect, encode, upgrade
 from ..providers.evidence import response_metadata
 from ..providers.reasoning_evidence import OPAQUE
 from ..results import cell_records, revision_digests
-from ..schema import StudyError
+from ..configuration.schema import StudyError
 
 
 CSV_NULL = r"\N"

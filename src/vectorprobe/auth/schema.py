@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from ..settings import ENDPOINTS
+from ..configuration.settings import ENDPOINTS
 
 MAX_BYTES = 64 * 1024
 

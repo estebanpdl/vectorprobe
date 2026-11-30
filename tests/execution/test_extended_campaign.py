@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import httpx
 from google.protobuf.json_format import MessageToDict
-from vectorprobe import planner
+from vectorprobe.planning import planner
 from vectorprobe.adapter import fake_transport
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.campaign import preview
@@ -20,7 +20,7 @@ from vectorprobe.providers.route_evidence import reported_charge
 from vectorprobe.providers.sdk import collect
 from vectorprobe.reconcile import reconcile
 from vectorprobe.runner import publish, resume
-from vectorprobe.schema import StudyError
+from vectorprobe.configuration.schema import StudyError
 from vectorprobe.usage import account
 from tests.support import PROVIDER_KEY_VARIABLES, StudyCase, forbid_provider_key_reads
 from tests.support.campaigns import Interrupted, interrupt, records, silent

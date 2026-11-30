@@ -3,10 +3,10 @@
 import re
 
 from ..adapter import wire_request
-from ..schema import StudyError
-from ..family_rules import check_generation
-from ..request_policy import effective_generation
-from ..settings import ENDPOINTS, generation_settings, search_settings
+from ..configuration.schema import StudyError
+from ..model_metadata.family_rules import check_generation
+from ..planning.request_policy import effective_generation
+from ..configuration.settings import ENDPOINTS, generation_settings, search_settings
 from .. import gateway_catalog, gateway_search
 from .capabilities import ANTHROPIC_SEARCH, assess
 

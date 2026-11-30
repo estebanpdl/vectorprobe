@@ -7,13 +7,13 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from unittest.mock import Mock, patch
 
-from vectorprobe import planner
+from vectorprobe.planning import planner
 from vectorprobe.adapter import fake_transport
 from vectorprobe.campaign import preview
 from vectorprobe.journal import connect
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.runner import publish, resume
-from vectorprobe.schema import StudyError
+from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, ROW, SECOND, StudyCase
 from tests.support.campaigns import Interrupted, image, interrupt, records, silent
 
@@ -119,7 +119,7 @@ class CampaignTests(StudyCase):
         plan = compile_plan(self.study())
         script = (
             "import os,sys; from pathlib import Path; from vectorprobe.runner import publish; "
-            "from vectorprobe.planner import compile_plan; from vectorprobe.study import load_study; "
+            "from vectorprobe.planning.planner import compile_plan; from vectorprobe.configuration.study import load_study; "
             "from vectorprobe.adapter import fake_transport; "
             "publish(compile_plan(load_study(Path(sys.argv[1]))),fake_transport,lambda *_:None,"
             "fault=lambda p:os._exit(42) if p=='after_receipt' else None)"

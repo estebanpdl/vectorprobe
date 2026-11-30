@@ -7,7 +7,7 @@ import json
 from .journal import FINISHED_SDK_FIXTURE, encode
 from .pricing import load_catalog, money, quote, snapshot, total_usd, usd
 from .model_prices import with_overrides
-from .schema import StudyError
+from .configuration.schema import StudyError
 
 
 @dataclass

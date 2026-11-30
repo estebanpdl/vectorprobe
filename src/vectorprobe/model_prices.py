@@ -3,7 +3,7 @@
 from datetime import date
 
 from .pricing import money
-from .schema import StudyError, table, text
+from .configuration.schema import StudyError, table, text
 
 
 def operator_price(provider, model, raw):

@@ -9,9 +9,9 @@ from vectorprobe import attempts, runner
 from vectorprobe.adapter import fake_transport
 from vectorprobe.campaign import preview
 from vectorprobe.journal import connect
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.runner import publish, resume
-from vectorprobe.schema import StudyError
+from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, ROW, StudyCase
 from tests.support.campaigns import Interrupted, interrupt, records, silent
 

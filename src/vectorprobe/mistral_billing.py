@@ -3,8 +3,8 @@
 from datetime import date
 
 from .pricing import money, usd
-from .schema import StudyError, table, text
-from .study import read_toml
+from .configuration.schema import StudyError, table, text
+from .configuration.study import read_toml
 
 
 def read_billing_evidence(path):

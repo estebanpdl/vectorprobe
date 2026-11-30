@@ -1,0 +1,341 @@
+"""Deterministic cell identities and append-only comparison of study requests."""
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass
+from itertools import product
+from typing import Iterable
+
+from ..adapter import wire_request
+from .. import gateway_catalog, gateway_pool
+from ..configuration import search_locations
+from ..providers import capabilities
+from ..providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess
+from ..providers.requests import OPERATIONS, fixture_wire
+from ..pricing import load_catalog, snapshot
+from .request_policy import admission_policy
+from ..configuration.schema import StudyError
+from ..configuration.study import Study
+
+
+def digest(kind: str, value) -> str:
+    data = json.dumps({"version": 1, "kind": kind, "value": value}, sort_keys=True,
+                      ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class Coordinate:
+    query_id: str
+    provider: str
+    requested_model: str
+    search_requested: bool
+    repetition_index: int
+
+
+@dataclass(frozen=True)
+class ReasoningCoordinate(Coordinate):
+    reasoning_requested: bool
+
+
+@dataclass(frozen=True)
+class LocationCoordinate(Coordinate):
+    search_location_profile: str
+
+
+@dataclass(frozen=True)
+class ReasoningLocationCoordinate(ReasoningCoordinate):
+    search_location_profile: str
+
+
+def coordinate(query_id, provider, requested_model, search_requested, repetition_index,
+               reasoning_requested=None, search_location_profile=None):
+    parts = (query_id, provider, requested_model, search_requested, repetition_index)
+    if search_location_profile not in (None, "none"):
+        if reasoning_requested is None:
+            return LocationCoordinate(*parts, search_location_profile)
+        return ReasoningLocationCoordinate(*parts, reasoning_requested, search_location_profile)
+    return Coordinate(*parts) if reasoning_requested is None else ReasoningCoordinate(*parts, reasoning_requested)
+
+
+def job_identity(run_id: str, coordinate: Coordinate, request_digest: str) -> str:
+    return digest("job", {"run_id": run_id, "coordinate": asdict(coordinate), "request_digest": request_digest})
+
+
+def research_digest(request: dict) -> str:
+    if not isinstance(request, dict):
+        raise ValueError("expected a saved request object")
+    provenance = {"adapter", "sdk", "sdk_version", "capability_matrix", "capability_reason", "gateway_endpoint",
+                  "gateway_zdr", "gateway_candidates", "reasoning", "generation_policy", "request_timeout"}
+    material = {key: value for key, value in request.items() if key not in provenance}
+    location = material.pop("search_location", None)
+    if location and location["fields"]:
+        material["search_location"] = {"profile": location["profile"], "fields": location["fields"]}
+    if "gateway_pool" in material:
+        material["gateway_pool"] = gateway_pool.material_pool(request)
+    return digest("research-request", material)
+
+
+@dataclass(frozen=True)
+class Admission:
+    run_id: str
+    job_id: str
+    coordinate: Coordinate
+    request_digest: str
+    language: str
+    narrative: str | None
+    variant: str | None
+    tags: tuple[str, ...]
+    capability: str
+
+    def identity_fields(self) -> dict:
+        fields = asdict(self)
+        fields.update(fields.pop("coordinate"))
+        return fields
+
+
+@dataclass(frozen=True)
+class Cell:
+    admission: Admission
+    request: dict
+    endpoint_explicit: bool = False
+
+
+@dataclass(frozen=True)
+class Plan:
+    study: Study
+    run_id: str
+    cells: tuple[Cell, ...]
+
+
+def campaign_id(study_id: str, key: str) -> str:
+    return digest("run", {"study_id": study_id, "key": key})
+
+
+def offline_mapping(request: dict) -> dict:
+    provider = request["provider"]
+    saved = request.get("adapter")
+    if saved == LEGACY_OPENAI and provider == "openai":
+        return {"adapter": saved, "operation": OPERATIONS[provider], "wire": wire_request(request)}
+    if saved == "unimplemented/1":
+        return {"adapter": saved, "operation": None, "wire": None}
+    if saved is not None and saved != ADAPTERS.get(provider):
+        raise StudyError(f"Unknown saved request mapping {saved} for {provider}")
+    capability, reason = assess(request)
+    provenance = {"capability_matrix": MATRIX_VERSION, "capability_reason": reason}
+    if saved is None and capability != "supported":
+        return {"adapter": "unimplemented/1", "operation": None, "wire": None, **provenance}
+    return {"adapter": ADAPTERS[provider], "operation": OPERATIONS[provider],
+            "wire": fixture_wire(request), **provenance}
+
+
+def _saved_cells(study, run_id):
+    directory = study.output / run_id
+    if not (directory / "journal.sqlite").is_file():
+        return {}
+    from ..campaign import read_campaign
+    from ..journal import connect
+    with connect(directory, readonly=True) as db:
+        jobs = read_campaign(db, run_id).jobs.values()
+        return {job.cell.admission.coordinate: job.cell for job in jobs}
+
+
+def requires_zdr(request):
+    return bool(request.get("gateway_zdr") or (request.get("wire") or {}).get("provider", {}).get("zdr"))
+
+
+def same_intent(old, proposed):
+    fields = ("provider", "model", "api_version", "endpoint", "region", "route", "generation", "system_prompt",
+              "prompt", "web_search", "search_options")
+    def location(req):
+        spec = req.get("search_location") or {}
+        return spec.get("profile", "none"), spec.get("fields", {}), spec.get("paired_profiles", [])
+    return (all(old[k] == proposed[k] for k in fields) and location(old) == location(proposed)
+            and requires_zdr(old) == requires_zdr(proposed)
+            and gateway_pool.material_pool(old) == gateway_pool.material_pool(proposed))
+
+
+def _gateway_targets(study, admitted):
+    targets = [t for t in study.targets if t.provider == "openrouter"]
+    if not targets:
+        return {}
+    saved = {}
+    saved_zdr = set()
+    for cell in admitted.values():
+        req = cell.request
+        if req["provider"] == "openrouter":
+            if facts := req.get("gateway_endpoint"):
+                saved[req["model"]] = facts
+            if requires_zdr(req):
+                saved_zdr.add(req["model"])
+    path = gateway_catalog.sidecar(study.source_path) if study.source_path else None
+    catalog = None
+    selected = {}
+    for target in targets:
+        prior = saved.get(target.model)
+        zdr = target.zdr if target.zdr is not None else target.model in saved_zdr
+        if prior and not target.allow_fallbacks and (target.route is None or target.route == prior["tag"]):
+            facts = prior
+        else:
+            if catalog is None:
+                catalog = gateway_catalog.read_snapshot(path if path and path.exists() else gateway_catalog.BUNDLED)
+            try:
+                route = target.route or (prior and prior["tag"])
+                facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation,
+                                                        any(study.search), reasoning=study.reasoning, searches=study.search,
+                                                        options=target.search)
+            except StudyError as exc:
+                if study.reasoning == (None,) and not study.search_location:
+                    raise
+                if study.search_location:
+                    # Resolve the pin without the search tool so the search-off control
+                    # can still run and qualification can account for each search cell.
+                    try:
+                        facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation, False)
+                    except StudyError:
+                        facts = {"unavailable": str(exc)}
+                else:
+                    facts = {"unavailable": str(exc)}
+        selected[target.model] = facts, zdr, catalog if target.allow_fallbacks else None
+    return selected
+
+
+def _request(study, query, target, search, gateway, profile):
+    request = {"provider": target.provider, "model": target.model, "api_version": target.api_version,
+               "endpoint": target.endpoint, "region": target.region, "route": target.route,
+               "generation": target.generation, "system_prompt": study.system_prompt, "prompt": query.text,
+               "web_search": search, "search_options": target.search if search else {}}
+    if search:
+        location = search_locations.design(target.provider, profile, study.search_locations.get(profile, {}))
+        if gateway and profile == "none" and study.search_location:
+            paired = [fields for name in study.search_location if (fields := study.search_locations.get(name))
+                      and search_locations.gateway_issue(request, gateway[0], [fields]) is None]
+            if paired:
+                location["paired_profiles"] = paired
+        request["search_location"] = location
+    if gateway:
+        facts, zdr, _ = gateway
+        if "tag" in facts:
+            request.update(route=facts["tag"], gateway_endpoint=facts)
+        if zdr:
+            request["gateway_zdr"] = True
+    return request
+
+
+def _qualify(request, study, assignment, catalogs, gateway):
+    entry = {}
+    for catalog in catalogs:
+        # A price-only supplement may not establish an API maximum.
+        facts = snapshot(catalog, request)["entry"] or {}
+        if facts.get("output_limit") or not entry:
+            entry = facts
+        if entry.get("output_limit"):
+            break
+    request = request | admission_policy(request, assignment, entry, timeout=study.operations.request_timeout_seconds)
+    if gateway and "unavailable" in gateway[0]:
+        request["reasoning"]["eligibility"] = {"status": "unverified", "reason": gateway[0]["unavailable"]}
+    if gateway and gateway[2] is not None:
+        if "unavailable" in gateway[0]:
+            request.update(gateway_pool=[], gateway_candidates=[])
+        else:
+            gateway_pool.qualify_pool(request, gateway[2], assignment)
+    if (assignment is None and "eligibility" not in request["reasoning"] and not search_locations.qualification(request)
+            and not (study.search_location and request["web_search"])
+            and (request["provider"] == "openrouter" or study.transport == "direct")):
+        status, reason = capabilities.assess(request)
+        if status != "supported":
+            raise StudyError(f"{request['provider']} {request['model']}: {reason}")
+    request.update(offline_mapping(request))
+    status = "supported"
+    if request["wire"] is None:
+        status = "unsupported" if assess(request)[0] == "unsupported" else "unverified"
+    return request, research_digest(request), status
+
+
+def compile_plan(study: Study) -> Plan:
+    run_id = campaign_id(study.id, study.key)
+    saved = _saved_cells(study, run_id)
+    gateways = _gateway_targets(study, saved)
+    catalogs = [load_catalog()]
+    if study.budget.price_catalog:
+        catalogs.insert(0, load_catalog(study.budget.price_catalog))
+    conditions = list(product(study.search, study.reasoning))
+    if len(conditions) == 4:
+        conditions = [conditions[i] for i in (0, 3, 1, 2)]
+    conditions = [(search, assignment, profile) for search, assignment in conditions
+                  for profile in ((study.search_location or ("none",)) if search else (None,))]
+    cells = []
+    for group, (query, target) in enumerate(product(study.queries, study.targets)):
+        mappings = {}
+        gateway = gateways.get(target.model) if target.provider == "openrouter" else None
+        for repetition in range(1, study.repetitions + 1):
+            offset = (group + repetition - 1) % len(conditions) if study.reasoning != (None,) else 0
+            for search, assignment, profile in conditions[offset:] + conditions[:offset]:
+                coord = coordinate(query.id, target.provider, target.model, search, repetition, assignment, profile)
+                request = _request(study, query, target, search, gateway, profile)
+                prior = saved.get(coord)
+                if (prior and not target.allow_fallbacks and prior.request["adapter"] != "unimplemented/1"
+                        and same_intent(prior.request, request)):
+                    a = prior.admission
+                    if (a.language, a.narrative, a.variant, a.tags) == (query.language, query.narrative, query.variant, query.tags):
+                        if "reasoning" not in prior.request or (target.provider == "openrouter" and search):
+                            cells.append(prior)
+                            continue
+                        mapping = offline_mapping(prior.request)
+                        if (mapping["wire"], mapping["operation"]) == (prior.request["wire"], prior.request["operation"]):
+                            cells.append(prior)
+                            continue
+                condition = (search, assignment, profile)
+                if condition not in mappings:
+                    mappings[condition] = _qualify(request, study, assignment, catalogs, gateway)
+                request, fingerprint, capability = mappings[condition]
+                job_id = job_identity(run_id, coord, fingerprint)
+                admission = Admission(run_id, job_id, coord, fingerprint, query.language, query.narrative,
+                                      query.variant, query.tags, capability)
+                if prior and prior.admission == admission:
+                    cells.append(prior)
+                    continue
+                cells.append(Cell(admission, request, target.endpoint_explicit))
+    return Plan(study, run_id, tuple(cells))
+
+
+@dataclass(frozen=True)
+class Comparison:
+    matched: int
+    kept: int
+    added: tuple[Admission, ...]
+    union: tuple[Admission, ...]
+
+    @property
+    def spec_digest(self) -> str:
+        return digest("spec", [cell.identity_fields() for cell in self.union])
+
+
+def compare_cells(admitted: Iterable[Admission], proposed: Iterable[Admission]) -> Comparison:
+    """Preserve prior order and identities. Refuse the entire proposal on a conflict."""
+    prior = tuple(admitted)
+    known = {cell.coordinate: cell for cell in prior}
+    if len(known) != len(prior):
+        raise StudyError("campaign includes a duplicate admitted coordinate")
+    run_id = prior[0].run_id if prior else None
+    if any(cell.run_id != run_id for cell in prior):
+        raise StudyError("admitted cells belong to different campaigns")
+    seen = set()
+    added = []
+    matched = 0
+    for cell in proposed:
+        if run_id is None:
+            run_id = cell.run_id
+        if cell.run_id != run_id:
+            raise StudyError("cannot compare cells from different campaigns")
+        coord = cell.coordinate
+        if coord in seen:
+            raise StudyError(f"duplicate proposed coordinate: {coord}")
+        seen.add(coord)
+        if coord not in known:
+            added.append(cell)
+        elif known[coord] == cell:
+            matched += 1
+        else:
+            raise StudyError(f"changed overlapping cell {coord}; use a new run.key for a different study design")
+    return Comparison(matched, len(prior) - matched, tuple(added), prior + tuple(added))

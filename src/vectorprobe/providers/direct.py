@@ -7,8 +7,8 @@ import subprocess
 import sys
 
 from ..auth.schema import Credential, require_key
-from ..schema import integer
-from ..request_policy import transport_deadlines
+from ..configuration.schema import integer
+from ..planning.request_policy import transport_deadlines
 from .redaction import sanitize
 from .requests import prepare
 

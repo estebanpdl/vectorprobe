@@ -12,7 +12,7 @@ from vectorprobe import gateway_catalog
 from vectorprobe.cli import main
 from vectorprobe.reporting.exports import export_campaign
 from vectorprobe.gateway_search import FIELDS, TOOL, wire_fields
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.capabilities import assess
 from vectorprobe.providers.evidence import successful
@@ -20,8 +20,8 @@ from vectorprobe.providers.requests import fixture_wire
 from vectorprobe.providers.route_evidence import gateway_mismatches
 from vectorprobe.providers.sdk import collect
 from vectorprobe.runner import publish, resume
-from vectorprobe.schema import StudyError
-from vectorprobe.settings import search_settings
+from vectorprobe.configuration.schema import StudyError
+from vectorprobe.configuration.settings import search_settings
 from vectorprobe.usage import account
 from tests.support import ROW, StudyCase, forbid_provider_key_reads
 from tests.support.campaigns import Interrupted, image, interrupt, silent

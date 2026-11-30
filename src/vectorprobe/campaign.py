@@ -4,17 +4,17 @@ from dataclasses import asdict, dataclass, replace
 import json
 from pathlib import Path
 
-from . import planner
+from .planning import planner
 from .adapter import wire_request
 from .reporting.export_schema import EXPORT_SCHEMA_VERSION
 from .journal import check_directory, connect, encode
-from .planner import Admission, Cell, Comparison, Coordinate, ReasoningCoordinate, Plan, campaign_id, compare_cells, job_identity, research_digest
+from .planning.planner import Admission, Cell, Comparison, Coordinate, ReasoningCoordinate, Plan, campaign_id, compare_cells, job_identity, research_digest
 from .pricing import load_catalog, snapshot
 from .providers.capabilities import LEGACY_OPENAI
-from .schema import StudyError, text
-from .search_locations import qualification
+from .configuration.schema import StudyError, text
+from .configuration.search_locations import qualification
 from .spend import Balance, balance, proposed_budget
-from .study import read_toml
+from .configuration.study import read_toml
 
 
 def locate(path: Path) -> tuple[Path, str | None]:

@@ -10,6 +10,15 @@ MODULE_ALIASES = (
     ("vectorprobe.export_schema", "vectorprobe.reporting.export_schema"),
     ("vectorprobe.export_sources", "vectorprobe.reporting.export_sources"),
     ("vectorprobe.export_xlsx", "vectorprobe.reporting.export_xlsx"),
+    ("vectorprobe.study", "vectorprobe.configuration.study"),
+    ("vectorprobe.schema", "vectorprobe.configuration.schema"),
+    ("vectorprobe.settings", "vectorprobe.configuration.settings"),
+    ("vectorprobe.queries", "vectorprobe.configuration.queries"),
+    ("vectorprobe.search_locations", "vectorprobe.configuration.search_locations"),
+    ("vectorprobe.planner", "vectorprobe.planning.planner"),
+    ("vectorprobe.request_policy", "vectorprobe.planning.request_policy"),
+    ("vectorprobe.family_rules", "vectorprobe.model_metadata.family_rules"),
+    ("vectorprobe.reasoning_modes", "vectorprobe.model_metadata.reasoning_modes"),
 )
 
 

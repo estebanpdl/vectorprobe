@@ -1,7 +1,7 @@
 import hashlib
 from dataclasses import asdict
 
-from vectorprobe.schema import StudyError
+from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, EXAMPLE, ROW, StudyCase
 
 
@@ -49,7 +49,7 @@ price_catalog="prices.json"
 
     def test_anthropic_effective_bound(self):
         base = BASE.replace("providers.openai", "providers.anthropic") + ROW
-        from vectorprobe.planner import compile_plan
+        from vectorprobe.planning.planner import compile_plan
         with self.assertRaisesRegex(StudyError, "max_output_tokens"):
             compile_plan(self.study(base))
         for section in ("defaults", "providers.anthropic", "providers.anthropic.model_settings.gpt-6-luna"):

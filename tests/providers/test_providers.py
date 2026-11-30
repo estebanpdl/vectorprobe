@@ -14,8 +14,8 @@ from vectorprobe.providers.redaction import MASK, sanitize
 from vectorprobe.providers.requests import PACKAGES
 from vectorprobe.providers.sdk import collect
 from vectorprobe.providers.transport import Exchange
-from vectorprobe.schema import StudyError
-from vectorprobe.settings import ENDPOINTS
+from vectorprobe.configuration.schema import StudyError
+from vectorprobe.configuration.settings import ENDPOINTS
 from tests.support import PROVIDER_KEY_VARIABLES, forbid_provider_key_reads
 from tests.support.providers import BODIES, KEY, PROMPT, SYSTEM, exchange, request
 

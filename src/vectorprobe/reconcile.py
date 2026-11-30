@@ -12,9 +12,9 @@ from .pricing import INPUT_RATES, load_catalog, snapshot
 from .providers.evidence import is_error_response
 from .providers.search_evidence import search_evidence
 from .results import project
-from .schema import StudyError
+from .configuration.schema import StudyError
 from .spend import balance
-from .study import read_toml
+from .configuration.study import read_toml
 from .usage import account
 
 

@@ -1,6 +1,6 @@
 """Separate the submitted search hint, provider echoes and tool-scoped reports."""
 
-from ..search_locations import FIELDS, NEUTRAL
+from ..configuration.search_locations import FIELDS, NEUTRAL
 from .route_search import indexed_objects
 
 

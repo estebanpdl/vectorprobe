@@ -14,7 +14,7 @@ from vectorprobe.auth.store import CredentialStore
 from vectorprobe.campaign import read_campaign
 from vectorprobe.cli import main
 from vectorprobe.journal import connect
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.sdk import collect
 from vectorprobe.runner import publish, resume
@@ -320,7 +320,7 @@ class SpendTests(StudyCase):
 
     def test_keyless_estimate_prices_adapter_upgrades_only_for_later_resume(self):
         from dataclasses import replace
-        from vectorprobe import planner
+        from vectorprobe.planning import planner
         study = self.study(PAIRED)
         target = study.targets[1]
         with patch.object(planner, "offline_mapping", side_effect=previous_mapping):

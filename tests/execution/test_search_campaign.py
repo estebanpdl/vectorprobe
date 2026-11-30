@@ -2,14 +2,14 @@ from dataclasses import replace
 import json
 from unittest.mock import Mock, patch
 
-from vectorprobe import planner
+from vectorprobe.planning import planner
 from vectorprobe.adapter import TransportReceipt, fake_transport
 from vectorprobe.campaign import preview
 from vectorprobe.journal import connect
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.providers.capabilities import ANTHROPIC_SEARCH, MATRIX_VERSION
 from vectorprobe.runner import publish, resume
-from vectorprobe.schema import StudyError
+from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, ROW, StudyCase
 from tests.support.campaigns import Interrupted, image, interrupt, records, silent
 from tests.support.search import anthropic_response, gemini_response, openai_response, previous_mapping

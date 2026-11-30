@@ -11,7 +11,7 @@ from tempfile import NamedTemporaryFile
 
 from .export_schema import COLUMNS
 from ..journal import encode
-from ..schema import StudyError
+from ..configuration.schema import StudyError
 
 MAX_ROWS = 1_048_576
 MAX_TEXT_UNITS = 32_767

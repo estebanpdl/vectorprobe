@@ -1,7 +1,7 @@
 import csv
 import json
 
-from vectorprobe.schema import StudyError
+from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, ROW, StudyCase
 
 

@@ -8,11 +8,11 @@ from unittest.mock import Mock, patch
 from vectorprobe import gateway_catalog as gateway
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.route_evidence import gateway_mismatches
 from vectorprobe.runner import publish
-from vectorprobe.schema import StudyError
+from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, ROW, StudyCase, forbid_provider_key_reads
 from tests.support.campaigns import silent
 from tests.support.openrouter import MODEL, public_listing

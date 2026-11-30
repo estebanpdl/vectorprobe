@@ -9,11 +9,11 @@ import httpx2
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.journal import connect
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import load_catalog, snapshot, token_rate
 from vectorprobe.providers.requests import fixture_wire, prepare
 from vectorprobe.reconcile import _supplement
-from vectorprobe.schema import StudyError
+from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, ROW, StudyCase
 from tests.support.billing import paired_receipt
 from tests.support.campaigns import original_records, records

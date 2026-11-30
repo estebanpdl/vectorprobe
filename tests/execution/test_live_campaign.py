@@ -13,7 +13,7 @@ from vectorprobe.cli import main
 from vectorprobe.journal import connect
 from vectorprobe.providers.sdk import collect
 from vectorprobe.runner import publish
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.pricing import load_catalog
 from tests.support import BASE, PROVIDER_KEY_VARIABLES, ROW, StudyCase, forbid_provider_key_reads
 from tests.support.campaigns import Interrupted, interrupt, records, silent

@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import pyarrow.parquet as pq
 
-from vectorprobe import planner
+from vectorprobe.planning import planner
 from vectorprobe.adapter import fake_transport
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.campaign import preview, read_campaign
@@ -15,8 +15,8 @@ from vectorprobe.reporting.exports import export_campaign
 from vectorprobe.journal import FORMAT, connect, upgrade
 from vectorprobe.results import project
 from vectorprobe.runner import publish, resume
-from vectorprobe.schema import StudyError
-from vectorprobe.study import load_study
+from vectorprobe.configuration.schema import StudyError
+from vectorprobe.configuration.study import load_study
 from tests.support import StudyCase
 from tests.support.campaigns import TestClock, image, records, silent, unpack_campaign
 

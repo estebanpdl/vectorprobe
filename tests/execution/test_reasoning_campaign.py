@@ -11,11 +11,11 @@ from vectorprobe.campaign import admit, compare, preview, read_campaign
 from vectorprobe.reporting.exports import export_campaign
 from vectorprobe.gateway_catalog import BUNDLED, read_snapshot, sidecar
 from vectorprobe.journal import connect, writer_lock
-from vectorprobe.planner import Plan, compile_plan, job_identity, research_digest
+from vectorprobe.planning.planner import Plan, compile_plan, job_identity, research_digest
 from vectorprobe.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.reasoning_evidence import reasoning_record
 from vectorprobe.runner import publish, resume
-from vectorprobe.schema import StudyError
+from vectorprobe.configuration.schema import StudyError
 from vectorprobe.usage import account
 from tests.support import BASE, ROW, StudyCase
 from tests.support.campaigns import Interrupted, image, interrupt, records, silent

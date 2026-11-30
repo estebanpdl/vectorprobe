@@ -11,7 +11,7 @@ from vectorprobe.adapter import fake_transport
 from vectorprobe.reporting.export_schema import SOURCE_COLUMNS
 from vectorprobe.reporting.export_sources import source_projection
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign, sources_path
-from vectorprobe.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan
 from vectorprobe.providers.search_evidence import search_evidence
 from vectorprobe.runner import publish
 from tests.support import StudyCase, forbid_provider_key_reads

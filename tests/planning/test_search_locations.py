@@ -7,21 +7,22 @@ from unittest.mock import Mock, patch
 import httpx2
 import pyarrow.parquet as pq
 
-from vectorprobe import gateway_catalog, search_locations
+from vectorprobe import gateway_catalog
+from vectorprobe.configuration import search_locations
 from vectorprobe.adapter import TransportReceipt, fake_transport
 from vectorprobe.campaign import preview
 from vectorprobe.cli import main
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign
-from vectorprobe.planner import Plan, compile_plan
+from vectorprobe.planning.planner import Plan, compile_plan
 from vectorprobe.pricing import BUILTIN, load_catalog, quote, snapshot
 from vectorprobe.providers.location_evidence import location_record
 from vectorprobe.providers.route_evidence import gateway_mismatches
 from vectorprobe.providers.sdk import collect
 from vectorprobe.providers.search_evidence import search_evidence, search_record
 from vectorprobe.runner import publish, resume
-from vectorprobe.schema import StudyError
-from vectorprobe.settings import ENDPOINTS
-from vectorprobe.study import load_study
+from vectorprobe.configuration.schema import StudyError
+from vectorprobe.configuration.settings import ENDPOINTS
+from vectorprobe.configuration.study import load_study
 from tests.support import StudyCase
 from tests.support.campaigns import image, records, silent, unpack_campaign
 from tests.support.exports import csv_rows, xlsx_rows

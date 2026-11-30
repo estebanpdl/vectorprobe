@@ -5,7 +5,7 @@ import json
 from .journal import encode
 from .pricing import quote, usd
 from .providers.route_evidence import gateway_attempts, gateway_credits, gateway_mismatches, gateway_route, gateway_usage, obj
-from .settings import ENDPOINTS
+from .configuration.settings import ENDPOINTS
 
 
 TRIP_COUNT = 3

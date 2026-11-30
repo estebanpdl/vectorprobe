@@ -1,7 +1,7 @@
 from dataclasses import replace
 
-from vectorprobe.planner import compare_cells, compile_plan, digest, research_digest
-from vectorprobe.schema import StudyError
+from vectorprobe.planning.planner import compare_cells, compile_plan, digest, research_digest
+from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, EXAMPLE, ROW, SECOND, StudyCase
 
 

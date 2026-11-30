@@ -11,8 +11,8 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from .resources import RESOURCE_ROOT
-from .schema import StudyError
-from .reasoning_modes import gateway_modes
+from .configuration.schema import StudyError
+from .model_metadata.reasoning_modes import gateway_modes
 from . import gateway_search
 
 
