@@ -1,6 +1,6 @@
 """Resolve per-model settings from shared, provider and exact-model tables."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from .schema import StudyError, integer, number, strings, table, text
@@ -18,6 +18,7 @@ ENDPOINTS = {
     "openrouter": ("https://openrouter.ai/api/v1/responses", "v1"),
 }
 GENERATION_KEYS = {"max_output_tokens", "temperature", "top_p", "reasoning_effort", "thinking_level", "thinking_budget"}
+REASONING_TABLES = {"reasoning_on": True, "reasoning_off": False}
 SEARCH_KEYS = {
     "openai": {"search_context_size"},
     "anthropic": {"tool_version", "max_uses"},
@@ -44,10 +45,14 @@ class Target:
     zdr: bool | None = None
     price: dict | None = None
     allow_fallbacks: bool = False
+    reasoning_settings: dict[bool, dict] = field(default_factory=dict)
+
+    def generation_for(self, assignment: bool | None) -> dict:
+        return self.generation | self.reasoning_settings.get(assignment, {})
 
 
-def generation_settings(raw: dict, where: str) -> dict:
-    values = table(raw, where, GENERATION_KEYS).copy()
+def generation_settings(raw: dict, where: str, *, keys=GENERATION_KEYS) -> dict:
+    values = table(raw, where, keys).copy()
     for key, value in values.items():
         field = f"{where}.{key}"
         if key == "max_output_tokens":
@@ -63,6 +68,34 @@ def generation_settings(raw: dict, where: str) -> dict:
         elif text(value, field) not in {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}:
             raise StudyError(f"{field}: unrecognized reasoning effort")
     return values
+
+
+def _reasoning_settings(opts, name, provider, model):
+    settings = {}
+    for section, enabled in REASONING_TABLES.items():
+        if section not in opts:
+            continue
+        where = f"{name}.{section}"
+        keys = GENERATION_KEYS if enabled else GENERATION_KEYS - {"thinking_level"}
+        values = generation_settings(opts[section], where, keys=keys)
+        effort = values.get("reasoning_effort")
+        if enabled and effort == "none":
+            raise StudyError(f"{where}.reasoning_effort: expected an enabled effort")
+        if not enabled and effort not in (None, "none"):
+            raise StudyError(f"{where}.reasoning_effort: expected 'none'")
+        if "thinking_budget" in values:
+            if enabled and values["thinking_budget"] == 0:
+                raise StudyError(f"{where}.thinking_budget: zero disables thinking")
+            if not enabled and (provider != "gemini" or values["thinking_budget"] != 0):
+                raise StudyError(f"{where}.thinking_budget: only Gemini's zero budget can disable thinking")
+        controls = {key: values[key] for key in ("reasoning_effort", "thinking_level", "thinking_budget") if key in values}
+        try:
+            check_generation(provider, model, controls)
+        except StudyError as exc:
+            raise StudyError(f"{where}: {exc}") from exc
+        if values:
+            settings[enabled] = values
+    return settings
 
 
 def search_settings(raw: dict, provider: str, where: str) -> dict:
@@ -118,7 +151,8 @@ def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[T
     for model in models:
         name = f"{where}.model_settings.{model}"
         keys = {"generation", "search", "route", "allow_fallbacks"} if provider == "openrouter" else {"generation", "search", "price"}
-        opts = table(overrides.get(model, {}), name, keys)
+        opts = table(overrides.get(model, {}), name, keys | REASONING_TABLES.keys())
+        scoped = _reasoning_settings(opts, name, provider, model)
         fallbacks = opts.get("allow_fallbacks", cfg.get("allow_fallbacks", False))
         if type(fallbacks) is not bool:
             raise StudyError(f"{name}.allow_fallbacks: expected a boolean")
@@ -137,7 +171,8 @@ def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[T
             from ..accounting.model_prices import operator_price
             price = operator_price(provider, model, price)
         targets.append(Target(provider, model, endpoint, ENDPOINTS[provider][1], region,
-                              route, effective, effective_search, rpm, concurrency, "endpoint" in cfg, zdr, price, fallbacks))
+                              route, effective, effective_search, rpm, concurrency, "endpoint" in cfg, zdr, price,
+                              fallbacks, scoped))
     return targets
 
 

@@ -11,7 +11,7 @@ Launch the local reader with `vectorprobe app path/to/study`. The study folder c
 | To do this | Put this in the study |
 | --- | --- |
 | Compare search off and on | In `[run]`, set `web_search = [false, true]`. The on condition lets the model choose whether to search. Inspect `search.observed` in the results for actual use. |
-| Compare reasoning off and on | In `[run]`, set `reasoning = [false, true]`. Leave effort and thinking controls unset for this comparison. The on condition uses the model's documented default effort. Unavailable conditions keep their own rows. |
+| Compare reasoning off and on | In `[run]`, set `reasoning = [false, true]`. The on condition uses the documented default effort unless the model's `reasoning_on` table specifies a control. Unavailable conditions keep their own rows. [One study, one file](#one-study-one-file) |
 | Pin an OpenRouter inference endpoint | List the literal model under `[providers.openrouter]`. Under `[providers.openrouter.model_settings."reflection/beam-1.0-501b-a23b"]`, set `route = "nebius/fp4"`. Use the full tag from the endpoint listing, including any region or precision suffix. |
 | Choose the OpenRouter search engine and limits | Under `[providers.openrouter.search]`, set `engine = "exa"`, `mode = "fast"`, `max_results = 8`, `max_uses = 2` and `max_tool_calls = 4` on separate lines. This allows up to eight results per search, two searches, and four server-tool steps per response. An exact model's `.search` table can override any one value. |
 | Set an output limit or a fixed effort | Under `[providers.openai.model_settings."gpt-6-luna".generation]`, set `max_output_tokens = 2048` or `reasoning_effort = "high"`. For a fixed-effort experiment, omit `run.reasoning`. |
@@ -53,10 +53,10 @@ The file uses UTF-8 TOML. Paths supplied in the file resolve relative to the TOM
 | `repetitions` | Integer ≥ 1 per prompt, model and condition. `--runs N` overrides it for one invocation. | `1`. |
 | `web_search` | Nonempty array of distinct booleans. Use `[false]`, `[true]` or both in either order. | `[false]`. |
 | `search_location` | Nonempty array of distinct profile names. Use `"none"` for the neutral request. Each other name refers to a definition in this study. | One neutral search-on cell per other coordinate. |
-| `reasoning` | Nonempty array of distinct booleans. `false` requests a disabled condition and `true` requests the enabled, default-effort condition. | One `provider_default` condition. Explicit generation controls, where supported, still apply. |
+| `reasoning` | Nonempty array of distinct booleans. `false` requests disabled reasoning. `true` requests enabled reasoning at the documented default effort or the model's explicit on-arm setting. | One `provider_default` condition using unscoped generation settings. |
 | `transport` | `"fake"` for local fixtures or `"direct"` for provider requests. | `"fake"` for a new campaign. An existing campaign keeps its saved transport. |
 
-Each search-on condition expands across its selected locations. Search-off always has one location-inapplicable cell. One prompt and model with search off/on, reasoning off/on, three locations and three repetitions produces 24 cells. Mandatory reasoning can make an off cell unsupported. A model whose default effort is `none` can require a separate run with explicit effort to turn reasoning on. `validate` shows support by profile. Unsupported and unverified cells remain in the results with zero attempts.
+Each search-on condition expands across its selected locations. Search-off always has one location-inapplicable cell. One prompt and model with search off/on, reasoning off/on, three locations and three repetitions produces 24 cells. Mandatory reasoning can make an off cell unsupported. `validate` shows support by profile. Unsupported and unverified cells remain in the results with zero attempts.
 
 ### `[search_locations.<name>]`
 
@@ -199,6 +199,8 @@ This table also accepts the common provider keys above.
 | --- | --- | --- |
 | `generation` | Table of generation settings for this exact model. | Inherits each effective provider-wide generation value. |
 | `search` | Table of search options accepted by this provider. | Inherits each provider-wide search value. |
+| `reasoning_on` | Generation settings for this model's explicitly enabled cells. | Inherits model settings and the documented on mapping. |
+| `reasoning_off` | Generation settings for this model's explicitly disabled cells. | Inherits model settings and the documented off mapping. |
 
 ### `[providers.<direct>.model_settings."<model>"]`
 
@@ -264,10 +266,74 @@ Settings merge **one key at a time**, from shared defaults to provider to exact 
 | Anthropic | Recent Claude families accept at most one sampling control. The default-only families (including Claude 5, Opus 4.7/4.8 and Mythos Preview) accept only `temperature = 1` or `top_p = 0.99` where that control is usable. Extended thinking rejects `top_p` and any temperature other than 1. Haiku/Opus 5.5 default to medium effort, Sonnet 5.5 to high. Sonnet 5.5 qualifies for the explicit off condition only without a tool. For manual Haiku/Sonnet/Opus 4.5, the derived thinking budget is `max_output_tokens - 1`. Other manual models may require the explicit budget. [Messages thinking](https://platform.claude.com/docs/en/build-with-claude/extended-thinking) · [Claude effort](https://platform.claude.com/docs/en/build-with-claude/effort) |
 | Gemini | The 3- and 4-series use levels. 3 Pro accepts `low`/`high`. 3.1 Pro, 3.8 Flash, 4 Carbon and 4 Argon accept `low`/`medium`/`high`. 3.5 Flash Lite also accepts `minimal`. 4 Hydrogen and 4 Neon also accept `xhigh`. The mapped defaults are `minimal` for 3.5 Flash Lite, `medium` for 4 Argon and `high` for 4 Hydrogen/Neon. The 2.5 series uses budgets. Pro accepts `-1` (dynamic) or 128–32,768. Flash accepts `-1`, `0` (off), or 1–24,576, with a minimum positive value of 512 for Flash Lite. [Gemini thinking](https://aistudio.google.com/docs/thinking#thinking-levels) |
 | xAI | The adapter accepts `none`, `low`, `medium`, `high` and `xhigh` where supported. Grok 4.3 defaults to `low` and rejects `xhigh`. Grok 4.5/4.6/4.7 default to `high` and reject `none`. Grok 4.5 also rejects `xhigh`. [xAI reasoning](https://docs.x.ai/developers/model-capabilities/text/reasoning) |
-| Mistral | Use `none` or `high` on mapped models. Small 2603/Small 4 and Medium 3.5 default to `none`. For a high-effort comparison on these models, omit `run.reasoning` and set `reasoning_effort = "high"` under a separate run key. Large 4 defaults to `high` and rejects `none`. [Mistral Conversations reasoning](https://docs.mistral.ai/inference/conversations/reasoning) |
+| Mistral | Use `none` or `high` on mapped models. Small 2603/Small 4 and Medium 3.5 default to `none`. Set `reasoning_effort = "high"` in the model's `reasoning_on` table for an enabled comparison. Large 4 defaults to `high` and rejects `none`. [Mistral Conversations reasoning](https://docs.mistral.ai/inference/conversations/reasoning) |
 | OpenRouter | The pinned endpoint must advertise each generation control. Supported effort values come from its model/endpoint metadata, within `none` through `max` (excluding `ultra`). Mandatory reasoning excludes `none`. For example, the bundled Beam endpoint defaults to `max`. The planner uses its saved facts when assigning on/off conditions. [OpenRouter model reasoning options](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#discovering-per-model-reasoning-options) |
 
-With an explicit `run.reasoning` list, a fixed effort must match the requested arm (the documented default effort for on, `none` for off). A fixed level or budget must also implement the requested condition. A conflict marks the affected cell unsupported. An effort or level that qualifies as a model's lowest setting can still enable reasoning.
+With an explicit `run.reasoning` list, an inherited effort, level or budget must implement the documented assignment. A conflict marks that cell unsupported. A condition table can select a different supported setting for its arm.
+
+## One study, one file
+
+This excerpt adds both reasoning arms to an existing study. It uses one run key and one preferred DeepSeek endpoint across both search settings. The local OpenRouter snapshot must include that literal model and endpoint.
+
+```toml
+[run]
+key = "main"
+web_search = [false, true]
+reasoning = [false, true]
+
+[providers.mistral]
+models = ["mistral-small-2603"]
+
+[providers.mistral.model_settings."mistral-small-2603".reasoning_on]
+reasoning_effort = "high"
+
+[providers.openrouter]
+models = ["deepseek/deepseek-v4-pro-0813"]
+
+[providers.openrouter.model_settings."deepseek/deepseek-v4-pro-0813"]
+route = "deepseek"
+
+[providers.openrouter.model_settings."deepseek/deepseek-v4-pro-0813".reasoning_on]
+reasoning_effort = "high"
+```
+
+Mistral Small sends `completion_args.reasoning_effort = "high"` on and its documented `"none"` off. The DeepSeek endpoint must advertise the requested effort. Its on wire uses `reasoning.effort = "high"` even when the listing omits default enablement. The saved reasoning condition is `on`, the requested controls record `high` with origin `explicit TOML`, and the receipt records the controls sent. Provider defaults remain available as a separate observation.
+
+Settings resolve per key from **condition → exact model → provider → study defaults**. Each condition table applies across searches, profiles and repetitions for its model. Only an explicitly selected arm uses its table. If `run.reasoning` is absent, both tables are inactive. Adding an override that changes an already admitted request requires a fresh run key. Compatible new coordinates can be appended.
+
+### `[providers.<provider>.model_settings."<model>".reasoning_on]`
+
+| Key | Accepted for the on arm |
+| --- | --- |
+| `reasoning_effort` | A supported enabled effort. The value `none` is invalid. |
+| `thinking_level` | A supported Gemini level. |
+| `thinking_budget` | An enabled budget accepted by the model, including Gemini's dynamic `-1` where supported. Zero is invalid. |
+| `max_output_tokens` | An output ceiling within the model or endpoint limit. |
+| `temperature` | A sampling temperature allowed with the resulting reasoning controls. |
+| `top_p` | A nucleus sampling value allowed with the resulting reasoning controls. |
+
+### `[providers.<provider>.model_settings."<model>".reasoning_off]`
+
+| Key | Accepted for the off arm |
+| --- | --- |
+| `reasoning_effort` | Only `"none"` on a model that supports the disabled effort. Omit it to use the provider's documented off mapping. |
+| `thinking_budget` | Only `0` on a Gemini model that supports disabling by budget. |
+| `max_output_tokens` | An output ceiling within the model or endpoint limit. |
+| `temperature` | A sampling temperature allowed in the disabled condition. |
+| `top_p` | A nucleus sampling value allowed in the disabled condition. |
+
+Unknown keys, invalid types and contradictory scoped controls fail study validation. Each effective request still has to pass provider qualification. An endpoint lacking the requested effort cannot serve that cell, including as a fallback.
+
+| Need | Covered by | Still requires a companion? |
+| --- | --- | --- |
+| Generation differs by reasoning arm | The exact model's `reasoning_on` and `reasoning_off` tables | No |
+| Search tool offered only on search-on cells | `run.web_search` and provider/model `.search` settings | No. Different generation settings solely by search, or multiple engine/tool configurations at the same coordinate, require a separate key. |
+| Several search locations | `run.search_location` and named `search_locations` profiles | No. Provider support determines which cells are eligible. |
+| One fallback policy, different eligible endpoints per cell | `allow_fallbacks` at provider/model level and per-cell qualification | Only for deliberately switching the policy between conditions. |
+| One preferred OpenRouter route per model | Exact model `route`, or automatic selection | Only for different preferred routes for the same literal model. |
+| Multiple enabled efforts, prompts or tool configurations at the same coordinate | Each coordinate holds one effective request | Yes, a different request for that coordinate requires a separate key. |
+| Different query sets, repetitions or selected axes per model, or a provider-default arm alongside explicit arms | A file describes one Cartesian product. Compatible additions can extend a campaign. | A second specification is needed for an irregular grid. Disjoint coordinates can share the key. |
+| Independent campaigns or changed overlapping requests | Separate `run.key` values, each with its own journal and budget | Yes, to retain both specifications. |
 
 ## Search-tool settings
 

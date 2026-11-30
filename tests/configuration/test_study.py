@@ -3,9 +3,49 @@ from dataclasses import asdict
 
 from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, EXAMPLE, ROW, StudyCase
+from tests.support.reasoning import study_text
 
 
 class StudyTests(StudyCase):
+    def test_condition_generation_inherits_each_key_and_leaves_other_arms_and_models_alone(self):
+        spec = BASE.replace('["gpt-6-luna"]', '["gpt-6-luna", "gpt-6.1-terra"]') + ROW + """
+[run]
+reasoning=[false,true]
+[defaults.generation]
+max_output_tokens=12
+top_p=0.9
+[providers.openai.generation]
+max_output_tokens=24
+[providers.openai.model_settings.gpt-6-luna.generation]
+max_output_tokens=48
+[providers.openai.model_settings.gpt-6-luna.reasoning_off]
+max_output_tokens=96
+reasoning_effort="none"
+"""
+        lunar, terra = self.study(spec).targets
+        self.assertEqual(lunar.generation_for(False), {"top_p": 0.9, "max_output_tokens": 96, "reasoning_effort": "none"})
+        self.assertEqual(lunar.generation_for(True), {"top_p": 0.9, "max_output_tokens": 48})
+        self.assertEqual(lunar.generation_for(None), lunar.generation)
+        self.assertEqual(terra.generation_for(False), {"top_p": 0.9, "max_output_tokens": 24})
+
+    def test_condition_settings_reject_conflicting_controls_types_and_unknown_keys(self):
+        cases = [
+            ("mistral", "mistral-small-2603", "off", 'reasoning_effort="high"'),
+            ("openai", "gpt-6-luna", "on", 'reasoning_effort="none"'),
+            ("mistral", "mistral-small-2603", "on", 'reasoning_effort="low"'),
+            ("gemini", "gemini-4-argon", "off", 'thinking_level="minimal"'),
+            ("gemini", "gemini-2.5-flash", "off", "thinking_budget=-1"),
+            ("gemini", "gemini-2.5-flash", "on", "thinking_budget=0"),
+            ("anthropic", "claude-haiku-4-5", "off", "thinking_budget=0"),
+            ("openrouter", "example/model", "on", 'route="alternate"'),
+            ("openai", "gpt-6-luna", "on", "max_output_tokens=true"),
+        ]
+        for provider, model, arm, field in cases:
+            with self.subTest(field=field, arm=arm):
+                section = f'[providers.{provider}.model_settings."{model}".reasoning_{arm}]'
+                with self.assertRaisesRegex(StudyError, f"reasoning_{arm}"):
+                    self.study(study_text(provider, model, [False, True], section + "\n" + field))
+
     def test_published_paired_example(self):
         study = self.study(EXAMPLE.read_text("utf-8"))
         self.assertEqual(study.search, (False, True))
