@@ -14,7 +14,7 @@ from vectorprobe import gateway_catalog
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.campaign import preview
 from vectorprobe.cli import main
-from vectorprobe.exports import CSV_NULL, export_campaign
+from vectorprobe.reporting.exports import CSV_NULL, export_campaign
 from vectorprobe.journal import connect
 from vectorprobe.planner import compile_plan
 from vectorprobe.pricing import load_catalog, quote, snapshot

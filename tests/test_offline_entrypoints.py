@@ -71,6 +71,12 @@ class OfflineEntrypointTests(StudyCase):
         console = scripts / ("vectorprobe.exe" if os.name == "nt" else "vectorprobe")
         self.child([sys.executable, "-m", "pip", "--python", str(python), "install",
                     "--no-index", "--no-deps", "--no-cache-dir", "--ignore-installed", str(wheel)], env)
+        aliases = str(ROOT / "tests" / "module_aliases.py")
+        for interpreter, child_env, package_root in (
+            (sys.executable, os.environ, ROOT / "src"), (str(python), env, prefix),
+        ):
+            with self.subTest(module_identity=str(package_root)):
+                self.child([interpreter, aliases, str(package_root)], child_env)
         # Shared dependencies come from the locked environment. Prove the application,
         # worker and every bundled catalog resolve to the wheel inside the private prefix.
         probe = PROBE + """

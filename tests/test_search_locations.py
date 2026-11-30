@@ -11,7 +11,7 @@ from vectorprobe import gateway_catalog, search_locations
 from vectorprobe.adapter import TransportReceipt, fake_transport
 from vectorprobe.campaign import preview
 from vectorprobe.cli import main
-from vectorprobe.exports import CSV_NULL, export_campaign
+from vectorprobe.reporting.exports import CSV_NULL, export_campaign
 from vectorprobe.planner import Plan, compile_plan
 from vectorprobe.pricing import BUILTIN, load_catalog, quote, snapshot
 from vectorprobe.providers.location_evidence import location_record

@@ -15,7 +15,7 @@ import pyarrow.parquet as pq
 
 from tests.network_guard import sitecustomize
 from vectorprobe.cli import main
-from vectorprobe.exports import summary_row
+from vectorprobe.reporting.exports import summary_row
 
 
 APP = Path(__file__).resolve().parents[1] / "src/vectorprobe/app/streamlit_app"
@@ -169,8 +169,8 @@ class ReaderDataTests(TestCase):
             self.assertEqual(item["attempt_id"], take.cell["attempt_id"])
 
     def test_empty_campaign_requires_a_recognised_cell_schema(self):
-        from vectorprobe.export_schema import COLUMNS, SOURCE_COLUMNS
-        from vectorprobe.exports import _arrow_schema
+        from vectorprobe.reporting.export_schema import COLUMNS, SOURCE_COLUMNS
+        from vectorprobe.reporting.exports import _arrow_schema
 
         cells, sources = write_pair(self.study, "study-empty", [cell()])
         pq.write_table(pa.Table.from_pylist([], schema=_arrow_schema(pa, COLUMNS)), cells)

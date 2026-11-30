@@ -10,7 +10,7 @@ import httpx
 
 from vectorprobe import gateway_catalog
 from vectorprobe.cli import main
-from vectorprobe.exports import export_campaign
+from vectorprobe.reporting.exports import export_campaign
 from vectorprobe.gateway_search import FIELDS, TOOL, wire_fields
 from vectorprobe.planner import compile_plan
 from vectorprobe.pricing import load_catalog, quote, snapshot

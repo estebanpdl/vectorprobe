@@ -15,9 +15,9 @@ import pyarrow.parquet as pq
 from vectorprobe.adapter import TransportReceipt, fake_transport
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
-from vectorprobe.export_schema import COLUMNS
-from vectorprobe.export_xlsx import write_xlsx
-from vectorprobe.exports import CSV_NULL, export_campaign, summary_row
+from vectorprobe.reporting.export_schema import COLUMNS
+from vectorprobe.reporting.export_xlsx import write_xlsx
+from vectorprobe.reporting.exports import CSV_NULL, export_campaign, summary_row
 from vectorprobe.journal import connect
 from vectorprobe.planner import compile_plan
 from vectorprobe.runner import publish, resume
@@ -235,7 +235,7 @@ class ExportTests(StudyCase):
                                                              "reasoning_condition", "reasoning_reported_tokens")))
 
     def test_csv_guards_and_xlsx_literals_nulls_numbers_and_overflow(self):
-        from vectorprobe.exports import _csv_value
+        from vectorprobe.reporting.exports import _csv_value
         for original in ("=1+2", "+value", "-1/2", "@name", "\ttext", "\rtext", "\n=1", " \t+1", "＝x", "'=1", CSV_NULL):
             self.assertEqual(_csv_value(original), "'" + original)
         self.assertEqual((_csv_value(""), _csv_value(None)), ("", CSV_NULL))

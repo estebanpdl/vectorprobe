@@ -13,7 +13,7 @@ from vectorprobe import planner
 from vectorprobe.adapter import fake_transport
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.campaign import locate, preview, read_campaign
-from vectorprobe.exports import export_campaign
+from vectorprobe.reporting.exports import export_campaign
 from vectorprobe.journal import FORMAT, connect, upgrade, writer_lock
 from vectorprobe.results import project
 from vectorprobe.runner import publish, resume

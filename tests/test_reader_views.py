@@ -95,8 +95,8 @@ class ReaderViewTests(TestCase):
         self.assertIn("No paired Parquet exports", no_exports.info[0].value)
         self.assertEqual(self._count_line(no_exports).count("0 "), 7)
 
-        from vectorprobe.export_schema import COLUMNS, SOURCE_COLUMNS
-        from vectorprobe.exports import _arrow_schema
+        from vectorprobe.reporting.export_schema import COLUMNS, SOURCE_COLUMNS
+        from vectorprobe.reporting.exports import _arrow_schema
         cells, sources = write_pair(self.study, "study-fixture", [cell()])
         pq.write_table(pa.Table.from_pylist([], schema=_arrow_schema(pa, COLUMNS)), cells)
         pq.write_table(pa.Table.from_pylist([], schema=_arrow_schema(pa, SOURCE_COLUMNS)), sources)

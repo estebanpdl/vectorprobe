@@ -8,7 +8,7 @@ import pyarrow.parquet as pq
 
 from vectorprobe.adapter import fake_transport
 from vectorprobe.campaign import admit, compare, preview, read_campaign
-from vectorprobe.exports import export_campaign
+from vectorprobe.reporting.exports import export_campaign
 from vectorprobe.gateway_catalog import BUNDLED, read_snapshot, sidecar
 from vectorprobe.journal import connect, writer_lock
 from vectorprobe.planner import Plan, compile_plan, job_identity, research_digest
