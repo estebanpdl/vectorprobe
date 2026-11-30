@@ -39,7 +39,7 @@ ATTEMPT_FIELDS = (
     Column("echoed_effort"), Column("echoed_effort_path"),
 )
 
-EXPORT_SCHEMA_VERSION = 5
+EXPORT_SCHEMA_VERSION = 6
 
 COLUMNS_V4 = (
     # Researcher view
@@ -136,7 +136,7 @@ COLUMNS_V4 = (
     Column("listed_route_precision"),
 )
 
-COLUMNS = tuple(column._replace(source="gateway_route.served_tag") if column.name == "served_tag" else column
+COLUMNS_V5 = tuple(column._replace(source="gateway_route.served_tag") if column.name == "served_tag" else column
                 for column in COLUMNS_V4) + (
     Column("served_differs_from_requested", "bool"), Column("served_route_precision"),
     Column("allowed_tags", "strings", "gateway_route.allowed_tags"),
@@ -147,6 +147,10 @@ COLUMNS = tuple(column._replace(source="gateway_route.served_tag") if column.nam
     Column("listed_precision_source", source="gateway_route.listed_precision_source"),
     Column("served_precision_source", source="gateway_route.served_precision_source"),
 )
+
+COLUMNS = COLUMNS_V5 + (Column("search_location_profile"), Column("search_location_requested", "json"),
+                        Column("search_location_reported", "json"), Column("search_location_evidence", "json"))
+COLUMNS_BY_VERSION = {4: COLUMNS_V4, 5: COLUMNS_V5, 6: COLUMNS}
 
 STRUCTS = {"blocks": BLOCK_FIELDS, "occurrences": OCCURRENCE_FIELDS, "attempts": ATTEMPT_FIELDS}
 

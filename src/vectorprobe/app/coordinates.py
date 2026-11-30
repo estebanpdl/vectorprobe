@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import cached_property
 from typing import NamedTuple
 
 import streamlit as st
@@ -92,8 +93,19 @@ class Question:
     def repetitions(self) -> tuple[int, ...]:
         return tuple(sorted({key.repetition for key in self.coordinates}))
 
+    @cached_property
+    def _unambiguous_coordinates(self):
+        # Older reader links have no location selector. Resolve the original
+        # coordinate only when the available search arm is unambiguous.
+        matches = {}
+        for key in self.coordinates:
+            base = key._replace(location_profile=None, location_fields=(), historical_location=None)
+            matches[base] = None if base in matches else key
+        return matches
+
     def coordinate(self, query: Query, model: ModelRoute, search: bool, reasoning: str, rep: int) -> Coordinate:
-        return Coordinate(query.query_id, query.language, *model, search, reasoning, rep, self.variant)
+        base = Coordinate(query.query_id, query.language, *model, search, reasoning, rep, self.variant)
+        return self._unambiguous_coordinates.get(base) or base
 
 
 def language_name(language: str) -> str:

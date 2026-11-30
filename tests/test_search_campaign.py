@@ -153,6 +153,7 @@ class SearchCampaignTests(StudyCase):
                          (old.cells[0].admission.job_id, 1, True))
         self.assertEqual(len(off["search"]["occurrences"]), 8)
         self.assertIsNotNone(on["attempt_id"])
+        self.assertEqual(on["raw_request"]["tools"][0]["user_location"], {"type": "approximate"})
         self.assertTrue(on["search_requested"])
 
     def test_saved_anthropic_and_gemini_placeholders_activate_only_on_resume(self):

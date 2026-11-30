@@ -125,7 +125,7 @@ class GatewayCatalogTests(StudyCase):
             prices = snapshot(load_catalog(), req)
             quoted = quote(req, prices)
             expected = (Decimal("0.4") * quoted.expected_input + Decimal("0.8") * quoted.expected_output) / 1000000
-            self.assertEqual(quoted.subtotal, expected + Decimal("0.001") + (Decimal("0.007") if req["web_search"] else 0))
+            self.assertEqual(quoted.subtotal, expected + Decimal("0.001") + Decimal("0.007") * quoted.expected_searches)
             self.assertIsNone(quoted.bound)
         send = Mock(side_effect=lambda wire: http_body("openrouter", "tools" in wire, model=MODEL, upstream="example/fp4"))
         publish(before, send, silent)

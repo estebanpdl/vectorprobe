@@ -46,14 +46,16 @@ def show_gateway_pools(requests):
             continue
         model = request["model"]
         reasoning = request["reasoning"]["requested"]
-        key = (model, request["web_search"], reasoning, request["route"],
+        profile = (request.get("search_location") or {}).get("profile")
+        key = (model, request["web_search"], reasoning, profile, request["route"],
                encode(request["gateway_pool"]), encode(request["gateway_candidates"]))
         if key in seen:
             continue
         seen.add(key)
         facts = {e["tag"]: e for e in request["gateway_pool"]}
         listing = request.get("gateway_endpoint") or {}
-        print(f"OpenRouter {model} | preferred {request['route']} | search={request['web_search']} reasoning={reasoning}")
+        label = f" location={profile}" if profile is not None else ""
+        print(f"OpenRouter {model} | preferred {request['route']} | search={request['web_search']} reasoning={reasoning}{label}")
         print("  Estimate uses the preferred endpoint. A fallback may cost more."
               " Account data policies, guardrails and availability may narrow this pool.")
         print(f"  Listing {listing.get('source', 'unknown')} | {listing.get('retrieved_at', 'unknown')}")
@@ -74,20 +76,22 @@ def show_gateway_pools(requests):
 def show_costs(items, *, label):
     groups = defaultdict(list)
     for reason, request, prices in items:
+        profile = (request.get("search_location") or {}).get("profile")
         key = (reason, request["provider"], request["model"], request["web_search"],
-               request.get("reasoning", {}).get("requested", "provider_default"))
+               request.get("reasoning", {}).get("requested", "provider_default"), profile)
         groups[key].append(quote(request, prices))
     total = Decimal(0)
     bounded = Decimal(0)
     incomplete = unbounded = 0
     print("Input estimate: UTF-8 bytes / 4 rounded up plus the saved model, route and search allowance."
           " Without a measured allowance the estimate uses 16 framing tokens plus applicable tool overhead."
-          " Aggregate output estimate: up to 64 tokens unless a dated comparison scenario applies. Each search-on estimate assumes one search."
+          " Search-on estimates identify the dated model or provider sample when one applies."
+          " Aggregate output is 64 tokens unless a dated scenario or a lower output limit applies."
           " Direct reservations use published model limits. Retrieved text and actual output can change costs.")
-    if any(provider == "openrouter" and search for _, provider, _, search, _ in groups):
+    if any(provider == "openrouter" and search for _, provider, _, search, _, _ in groups):
         print("Gateway search assumes the standard engine policy on unpinned requests. Workspace overrides can change the fee."
               " Exa assumes the configured result count or the documented default of five.")
-    for (reason, provider, model, search, reasoning), quotes in groups.items():
+    for (reason, provider, model, search, reasoning, profile), quotes in groups.items():
         subtotal = total_usd(q.subtotal for q in quotes)
         caps = [q.bound for q in quotes]
         upper = None if None in caps else total_usd(caps)
@@ -98,6 +102,7 @@ def show_costs(items, *, label):
         tool_cost = "unpriced" if None in tool_amounts else usd(total_usd(tool_amounts))
         price_note = " | token pricing unpriced" if {"missing input price", "missing output price"} & missing else ""
         print(f"  {reason} {provider}/{model} search={'on' if search else 'off'}: {len(quotes)} | reasoning={reasoning}"
+              f" | location={profile or ('historical' if search else 'inapplicable')}"
               f" | expected input/output {sum(q.expected_input for q in quotes)}/{sum(q.expected_output for q in quotes)}"
               f" | maximum output per call {out_range or 'unknown'}"
               f" | assumed tool units {sum(q.expected_searches for q in quotes)}, USD {tool_cost}"
@@ -105,6 +110,8 @@ def show_costs(items, *, label):
         if provider == "openrouter" and search:
             engines = sorted({q.assumed_search_engine or "unknown" for q in quotes})
             print("    Estimated search engine: " + ", ".join(engines))
+        for assumption in dict.fromkeys(q.search_basis for q in quotes if q.search_basis):
+            print(f"    Search assumption: {assumption}")
         for component, tokens, cost in (("non-reasoning output", "expected_non_reasoning", "non_reasoning_usd"),
                                     ("reasoning", "expected_reasoning", "reasoning_usd")):
             counts = [getattr(q, tokens) for q in quotes]

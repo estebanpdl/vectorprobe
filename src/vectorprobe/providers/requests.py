@@ -26,6 +26,8 @@ def prepare(request, *, check_matrix=True):
             or (provider != "openrouter" and request.get("route") is not None) or request.get("region") is not None):
         raise StudyError("Unsupported direct endpoint, API version, region or route")
     search = request["web_search"]
+    location = request.get("search_location")
+    fields = location["fields"] if location else {}
     if type(search) is not bool or (not search and request.get("search_options")):
         raise StudyError("Expected a boolean search condition and options only when search is on")
     model = request["model"]
@@ -47,7 +49,7 @@ def prepare(request, *, check_matrix=True):
             raise StudyError(reason)
     if provider == "xai":
         from .xai_rpc import arguments
-        return endpoint, arguments(model, prompt, system, generation, search) | capture
+        return endpoint, arguments(model, prompt, system, generation, search, fields) | capture
     if provider == "mistral":
         completion = generation.copy()
         if "max_output_tokens" in completion:
@@ -78,9 +80,11 @@ def prepare(request, *, check_matrix=True):
                           "provider": routing,
                           "plugins": [{"id": "web", "enabled": False}],
                           **({"instructions": system} if system is not None else {}),
-                          **(gateway_search.wire_fields(options) if search else {})}
+                          **(gateway_search.wire_fields(options, fields) if search else {})}
     if provider == "openai":
         args = wire_request(request | {"generation": generation, "search_options": options}) | {"service_tier": "default"}
+        if search and location is not None:
+            args["tools"][0]["user_location"] = {"type": "approximate", **fields}
         if capture:
             args.setdefault("reasoning", {})["summary"] = capture["reasoning.summary"]
             args.setdefault("include", []).extend(capture["include"])
@@ -105,6 +109,8 @@ def prepare(request, *, check_matrix=True):
             generation["extra_body"] = sampling
         if search:
             tool = {"type": ANTHROPIC_SEARCH, "name": "web_search"}
+            if fields:
+                tool["user_location"] = {"type": "approximate", **fields}
             if "max_uses" in options:
                 tool["max_uses"] = options["max_uses"]
             generation.update(tools=[tool], tool_choice={"type": "auto"})

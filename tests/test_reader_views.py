@@ -193,7 +193,7 @@ class ReaderViewTests(TestCase):
         from streamlit.testing.v1 import AppTest
         english = self._question_cell("en", "initial", reasoning_condition="provider_default")
         spanish = self._question_cell("es", "second", status="incomplete", answer=None)
-        retry = self._question_cell("en", "retry", status="received_error", answer=None)
+        retry = self._question_cell("en", "retry", status="received_error", answer=None, reasoning_condition="provider_default")
         sibling = self._question_cell("en", "sibling", requested_route="example/no-tag",
                                       listed_route_precision=None, status="unsupported", answer=None)
         write_pair(self.study, "study-initial", [english, spanish])
@@ -214,10 +214,10 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         self.assertEqual(frame.iloc[0]["Precision"], "unknown")
         self.assertEqual(frame.iloc[1]["Precision"], "fp8")
         self.assertIn("–", frame.iloc[0]["EN +/+"])
-        self.assertIn("● +1 †", frame.iloc[1]["EN +/+"])
+        self.assertIn("● +1 †", frame.iloc[1]["EN +/default"])
         self.assertIn("◐", frame.iloc[1]["ES +/+"])
         self.assertIn("·", frame.iloc[0]["ES +/+"])
-        self.assertEqual(list(frame.columns[2:]), ["EN +/+", "ES +/+"])
+        self.assertEqual(list(frame.columns[2:]), ["EN +/default", "EN +/+", "ES +/default", "ES +/+"])
         self.assertIn("3 cells · 1 answered · 1 incomplete · 0 errors", self._count_line(app))
         with sitecustomize.loopback_tcp():
             app.sidebar.multiselect[0].set_value(["openrouter:sample/model@sample/fp8"]).run()
@@ -405,12 +405,15 @@ show(load_study(Path({path!r})), lambda link: None, True)
         self.assertFalse(coverage.exception)
         self.assertEqual(self._count_line(coverage), expected)
         ledger = coverage.dataframe[0].value
-        self.assertEqual(ledger.shape, (27, 10))
+        self.assertEqual(ledger.shape, (27, 14))
         self.assertEqual(ledger["Precision"].eq("unknown").sum(), 10)
         self.assertEqual(ledger["Precision"].eq("").sum(), 13)
         self.assertEqual(ledger.loc[ledger["Model / route"].str.endswith("@ baseten/fp32"), "Precision"].tolist(),
                          ["fp32"])
         glyphs = "●◐✕?–"
+        present = 0
         for column in ledger.columns[2:]:
             for value in ledger[column]:
-                self.assertEqual(sum(char in glyphs for char in value), 3)
+                present += sum(char in glyphs for char in value)
+                self.assertEqual(sum(char in glyphs + "·" for char in value), 3)
+        self.assertEqual(present, 648)

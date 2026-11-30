@@ -33,7 +33,18 @@ Export schema version 4 adds the OpenRouter search settings from the saved reque
 
 Later schema 4 writers append `listed_route_precision` after `attempts`. It records a recognized precision suffix on the preferred OpenRouter endpoint in the dated snapshot. Earlier schema 4 tables omit this column.
 
-Schema 5 records the saved pool and serving evidence. New campaigns use schema 5. Historical campaigns reproduce their schema 4 exports until an admission adds an opt-in fallback cell. The companion source table retains its existing columns and joins on the selected `run_id`, `job_id` and `attempt_id`.
+Schema 5 records the saved pool and serving evidence. Schema 6 adds search location to the cell table for new campaigns. Read-only exports use the campaign's saved version. A compatible admission of a new search-location cell advances an older campaign to schema 6. A fallback-only addition advances schema 4 to at least schema 5. The companion source table joins on the selected `run_id`, `job_id` and `attempt_id`.
+
+| Schema 6 column | Interpretation |
+| --- | --- |
+| `search_location_profile` | Requested name, including `none` for current neutral cells. Search-off and historical OpenAI rows have null here. A skipped named cell retains its name. |
+| `search_location_requested` | JSON object containing the normalized geographic fields. An empty object identifies a current neutral assignment. A null value identifies an inapplicable or historical assignment. |
+| `search_location_reported` | Nullable JSON list of structured observations with their scope, raw path and value. Configuration echoes, tool inputs and search-action reports are identified separately. |
+| `search_location_evidence` | JSON containing the provider tool path, submitted object or omission, delivery, scope, dated neutral basis, search observation, executed-engine evidence, disagreement and comparison disposition. Search-off has null evidence. |
+
+The attempt ledger stores the location evidence for each attempt. The cell export uses the selected attempt. A documented default describes the provider contract. An echoed configuration describes the tool settings. Neither establishes where a particular search ran. A confirmed non-native downgrade on a named gateway arm has disposition `excluded_non_native`. `engine_uncertain`, `search_use_uncertain`, `no_search` and `reported_conflict` identify different reasons to set a take aside. `localized_request` identifies an observed comparable search with the requested hint. Provider application of the hint can still be unreported.
+
+Gateway receipts can identify each executed engine at `$.openrouter_metadata.pipeline[*].data.executed_engines["openrouter:web_search"][*]`. Each observation retains its raw index. The normalized list preserves repeated executions. Schema 5 and 6 use null when engine evidence is absent. Historical schema 4 uses its original representation.
 
 | Schema 5 column | Meaning |
 | --- | --- |
@@ -134,7 +145,7 @@ Media fields and the Brave image proxy identify image assets. An unrecognized fi
 | `allow_fallbacks`, `zdr_required`, `zdr_reported` | Flag | Routing policy, required zero-data retention and explicit receipt evidence. |
 | `search_sent`, `search_scope`, `search_mechanism`, `search_version`, `search_off_condition_evidence` | Flag, text, text, text, flag | Evidence the tool definition was sent, its scope, mechanism, version and any evidence on an off condition. |
 | `openrouter_search_settings` | JSON | Engine, mode, max_results, max_uses and max_tool_calls in the saved gateway request. An omitted field reads `provider default`. A null means that the saved request contains no gateway search tool. Check `search_sent` separately for delivery. |
-| `reported_search_engines` | String list | Engine labels observed in the gateway receipt, in order. An empty list can also occur on a search-off or unsent gateway row. Read the outcome and search conditions alongside it. |
+| `reported_search_engines` | String list | Engine labels from the gateway execution pipeline, or the returned search tool when pipeline evidence is absent. Each execution keeps its order. Missing evidence is null in schemas 5 and 6. Historical schema 4 can contain an empty list. |
 | `search_signal_count`, `search_occurrence_count`, `search_occurrences` | Integers, list | Lengths of normalized signals and occurrences, then ordered occurrences with their original kind, path, URL, title and derived `source_kind`. Repeated and non-source occurrences are retained. Raw records, attachment spans and signals are accessible by job and attempt. |
 | `reasoning_effective_enabled`, `reasoning_provider_default` | Flag, JSON | Resolved enablement and dated model or endpoint default. |
 | `reasoning_controls`, `reasoning_control_origins`, `reasoning_controls_sent` | JSON | Saved settings, origins and controls evidenced as sent. An empty sent object records omission in a delivered request. Null indicates missing evidence. |

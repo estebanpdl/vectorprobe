@@ -49,10 +49,9 @@ class PackagingTests(TestCase):
                 name, = (p for p in archive.namelist() if p.endswith(".dist-info/METADATA"))
                 wheel_metadata = BytesParser().parsebytes(archive.read(name))
                 requirements = {Requirement(r) for r in wheel_metadata.get_all("Requires-Dist", [])}
-                core = {r for r in requirements if r.marker is None}
-                self.assertEqual(core, {Requirement(r) for r in project["project"]["dependencies"]})
+                core = {Requirement(r) for r in project["project"]["dependencies"]}
                 app = {Requirement(f'{raw}; extra == "app"') for raw in project["project"]["optional-dependencies"]["app"]}
-                self.assertEqual(requirements - core, app)
+                self.assertEqual(requirements, core | app)
                 self.assertTrue(SDK_MODULES.keys() <= {r.name for r in requirements})
                 console = archive.read(name.replace("METADATA", "entry_points.txt")).decode()
                 self.assertIn("vectorprobe = vectorprobe.cli:main", console)
@@ -64,8 +63,8 @@ class PackagingTests(TestCase):
                 self.assertEqual(archive.read("vectorprobe/prices.json"), (ROOT / "src/vectorprobe/prices.json").read_bytes())
                 for gateway in ("vectorprobe/openrouter-models.json", "vectorprobe/openrouter-model-aliases.json"):
                     self.assertEqual(archive.read(gateway), (ROOT / "src" / gateway).read_bytes())
-                previous_catalog = "vectorprobe/prices-2026-11-26.2.json"
-                self.assertEqual(archive.read(previous_catalog), (ROOT / "src" / previous_catalog).read_bytes())
+                for catalog in (ROOT / "src/vectorprobe").glob("prices-*.json"):
+                    self.assertEqual(archive.read("vectorprobe/" + catalog.name), catalog.read_bytes())
 
     @skipUnless(sys.platform == "win32" and sys.version_info[:2] == (3, 14) and platform.machine() == "AMD64",
                 "lock qualifies Windows x64 on CPython 3.14")

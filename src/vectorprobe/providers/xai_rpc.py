@@ -13,7 +13,7 @@ from xai_sdk.proto import chat_pb2, chat_pb2_grpc
 from xai_sdk.sync.chat import Chat
 
 
-def arguments(model, prompt, system, generation, search):
+def arguments(model, prompt, system, generation, search, location=None):
     messages = [chat.system(system)] if system is not None else []
     settings = generation.copy()
     if "reasoning_effort" in settings:
@@ -21,7 +21,8 @@ def arguments(model, prompt, system, generation, search):
     if "max_output_tokens" in settings:
         settings["max_tokens"] = settings.pop("max_output_tokens")
     if search:
-        settings.update(tools=[tools.web_search()], tool_choice={"mode": "TOOL_MODE_AUTO"},
+        tool = tools.web_search(**{f"user_location_{key}": value for key, value in (location or {}).items()})
+        settings.update(tools=[tool], tool_choice={"mode": "TOOL_MODE_AUTO"},
                         include=["INCLUDE_OPTION_WEB_SEARCH_CALL_OUTPUT", "INCLUDE_OPTION_INLINE_CITATIONS"])
     return {"messages": [*messages, chat.user(prompt)], "model": model, "service_tier": "SERVICE_TIER_DEFAULT",
             "store_messages": False, **settings}

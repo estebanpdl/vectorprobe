@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 from typing import NamedTuple
 
@@ -10,7 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import streamlit as st
 
-from ..export_schema import COLUMNS, COLUMNS_V4, EXPORT_SCHEMA_VERSION
+from ..export_schema import COLUMNS_BY_VERSION, COLUMNS_V4
 
 
 class ExportError(ValueError):
@@ -34,6 +35,9 @@ class Coordinate(NamedTuple):
     reasoning_arm: str
     repetition: int
     variant: str | None
+    location_profile: str | None = None
+    location_fields: tuple = ()
+    historical_location: str | None = None
 
 
 class Take(NamedTuple):
@@ -47,6 +51,24 @@ class StudyData:
     campaigns: tuple[str, ...]
     takes: dict[Coordinate, tuple[Take, ...]]
     sources: dict[tuple[str, str], tuple[dict, ...]]
+
+    def for_location(self, profile, *, qualified_only=False):
+        """Filter by requested profile, optionally keeping only observed comparable executions."""
+        matching = {key: group for key, group in self.takes.items() if key.location_profile == profile}
+        if not qualified_only:
+            return matching
+        result = {}
+        for key, group in matching.items():
+            kept = []
+            for take in group:
+                evidence = _structured(take.cell.get("search_location_evidence")) or {}
+                if (evidence.get("disposition") in {"neutral", "localized_request"}
+                        and evidence.get("search_observed") == "used"
+                        and evidence.get("native_comparison") is not False):
+                    kept.append(take)
+            if kept:
+                result[key] = tuple(kept)
+        return result
 
 
 def discover_exports(study: Path) -> tuple[ExportPair, ...]:
@@ -87,12 +109,15 @@ def _read_pair(pair):
         if "schema_version" not in names or not pa.types.is_integer(parquet.schema_arrow.field("schema_version").type):
             raise ExportError(f"Unknown export schema in {pair.campaign}: expected an integer schema_version.")
         versions = parquet.read(columns=["schema_version"]).column(0).unique().to_pylist()
-        if versions and (len(versions) != 1 or versions[0] not in (4, EXPORT_SCHEMA_VERSION)):
-            raise ExportError(f"Unknown export schema in {pair.campaign}: expected 4 or {EXPORT_SCHEMA_VERSION}, found {versions}.")
+        if versions and (len(versions) != 1 or versions[0] not in COLUMNS_BY_VERSION):
+            raise ExportError(f"Unknown export schema in {pair.campaign}: expected 4, 5 or 6, found {versions}.")
+        if versions == [6] and not {"search_location_profile", "search_location_requested",
+                                     "search_location_reported", "search_location_evidence"} <= names:
+            raise ExportError(f"Missing search location columns in {pair.campaign}.")
         if not versions:
-            current = {column.name for column in COLUMNS}
             legacy = {column.name for column in COLUMNS_V4}
-            if names not in (current, legacy, legacy - {"listed_route_precision"}):
+            schemas = [{column.name for column in cols} for cols in COLUMNS_BY_VERSION.values()]
+            if names not in schemas and names != legacy - {"listed_route_precision"}:
                 raise ExportError(f"Unknown export schema in empty campaign {pair.campaign}.")
         if missing := sorted(_CELL_KEYS - names):
             raise ExportError(f"Missing cell columns in {pair.campaign}: {', '.join(missing)}.")
@@ -104,12 +129,30 @@ def _read_pair(pair):
     return cells, sources
 
 
+def _structured(value):
+    return json.loads(value) if isinstance(value, str) else value
+
+
 def coordinate(cell: dict) -> Coordinate:
     condition = cell["reasoning_condition"]
-    arm = "on" if condition == "provider_default" else condition or "unknown"
+    arm = "default" if condition == "provider_default" else condition or "unknown"
+    profile, fields, historical = None, (), None
+    if cell["search_requested"]:
+        requested = _structured(cell.get("search_location_requested"))
+        evidence = _structured(cell.get("search_location_evidence")) or {}
+        fields = tuple(sorted((requested or {}).items()))
+        profile = cell.get("search_location_profile")
+        if evidence.get("disposition") == "historical_us_default":
+            historical = "historical_us_default"
+        if cell["schema_version"] < 6:
+            if cell["provider"] == "openai":
+                historical = ("historical_us_default" if cell.get("search_mechanism") == "web_search"
+                              else "historical_unverified")
+            else:
+                profile = "none"
     return Coordinate(cell["query_id"], cell["language"], cell["provider"], cell["requested_model"],
                       cell["requested_route"], cell["search_requested"], arm,
-                      cell["repetition_index"], cell.get("variant"))
+                      cell["repetition_index"], cell.get("variant"), profile, fields, historical)
 
 
 def _take_order(take):

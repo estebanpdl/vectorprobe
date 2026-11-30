@@ -2,6 +2,7 @@ from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
 from importlib.util import find_spec
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -106,9 +107,12 @@ class ReaderDataTests(TestCase):
         result = self.data.load_study(self.study)
         self.assertEqual(result.study_id, "sample")
         self.assertEqual(len(result.campaigns), 3)
-        self.assertEqual(len(result.takes), 3)
+        self.assertEqual(len(result.takes), 4)
         takes = result.takes[self.data.coordinate(original)]
-        self.assertEqual([t.cell["attempt_id"] for t in takes], ["second", "first", "third"])
+        self.assertEqual([t.cell["attempt_id"] for t in takes], ["first", "third"])
+        default = self.data.coordinate(later)
+        self.assertEqual(default.reasoning_arm, "default")
+        self.assertEqual([t.cell["attempt_id"] for t in result.takes[default]], ["second"])
         self.assertEqual([s["rank"] for s in result.sources["study-main", "job"]], [1, 2])
         self.assertEqual(result.sources["nested/study-main", "new"], ())
         self.assertEqual(before, {p: (p.stat().st_size, p.stat().st_mtime_ns)
@@ -177,6 +181,40 @@ class ReaderDataTests(TestCase):
         pq.write_table(pa.table({"schema_version": pa.array([], type=pa.int64())}), cells)
         with self.assertRaisesRegex(self.data.ExportError, "Unknown export schema"):
             self.data.load_study(self.study)
+
+    def test_three_schema_versions_preserve_location_arms_and_per_take_source_joins(self):
+        def current(run, profile, fields, disposition, **changes):
+            evidence = {"disposition": disposition, "search_observed": "used", "native_comparison": True}
+            return cell(run=run, job=run, attempt=run, hour=2, schema_version=6, source_count=1,
+                        search_location_profile=profile, search_location_requested=json.dumps(fields),
+                        search_location_reported=None, search_location_evidence=json.dumps(evidence), **changes)
+
+        old = cell(source_count=1)
+        middle = cell(run="middle", job="middle", attempt="middle", schema_version=5, source_count=1)
+        neutral = current("neutral", "none", {}, "neutral")
+        good = current("good", "home", {"country": "CO", "city": "Medellín"}, "localized_request")
+        downgrade = current("downgrade", "home", {"city": "Medellín", "country": "CO"}, "excluded_non_native")
+        other = current("other", "home", {"country": "NZ"}, "localized_request")
+        default = current("default", "home", {"country": "NZ"}, "localized_request", reasoning_condition="provider_default")
+        legacy_us = cell(run="us", provider="openai", search_mechanism="web_search", source_count=1)
+        new_us = current("modern", "none", {}, "neutral", provider="openai")
+        off = current("off", None, None, "unused", search_requested=False)
+        for row in (old, middle, neutral, good, downgrade, other, default, legacy_us, new_us, off):
+            write_pair(self.study, "study-" + row["run_id"], [row], [source(row, 1)])
+        result = self.data.load_study(self.study)
+        self.assertEqual(len(result.takes), 7)
+        self.assertEqual(len(result.takes[self.data.coordinate(old)]), 3)
+        self.assertEqual(len(result.for_location("home")), 3)
+        self.assertEqual(len(result.for_location("home")[self.data.coordinate(good)]), 2)
+        self.assertEqual([t.cell["run_id"] for t in result.for_location("home", qualified_only=True)[self.data.coordinate(good)]], ["good"])
+        self.assertEqual(self.data.coordinate(legacy_us).historical_location, "historical_us_default")
+        self.assertEqual(self.data.coordinate(new_us).location_profile, "none")
+        self.assertIsNone(self.data.coordinate(off).location_profile)
+        self.assertEqual(self.data.coordinate(default).reasoning_arm, "default")
+        for takes in result.takes.values():
+            for take in takes:
+                joined, = result.sources[take.campaign, take.cell["job_id"]]
+                self.assertEqual((joined["run_id"], joined["attempt_id"]), (take.cell["run_id"], take.cell["attempt_id"]))
 
     def test_streamlit_reader_opens_fixture_and_handles_missing_exports(self):
         from streamlit.testing.v1 import AppTest

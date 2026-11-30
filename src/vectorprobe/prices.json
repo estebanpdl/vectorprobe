@@ -1,5 +1,26 @@
 {
-  "version": "2026-11-27.2",
+  "version": "2026-11-30.2",
+  "search_estimate": {
+    "date": "2026-11-30",
+    "provider_fallback": true,
+    "source": "Ceiling of mean input tokens, output tokens and recorded search units in distinct answered search-on receipts",
+    "samples": [
+      {"provider": "anthropic", "model": "claude-haiku-5-5", "route": "direct", "receipts": 12, "input_floor": 18674, "output": 1065, "searches": 2},
+      {"provider": "anthropic", "model": "claude-opus-5-5", "route": "direct", "receipts": 6, "input_floor": 16276, "output": 1099, "searches": 2},
+      {"provider": "anthropic", "model": "claude-sonnet-5-5", "route": "direct", "receipts": 6, "input_floor": 13861, "output": 760, "searches": 1},
+      {"provider": "gemini", "model": "gemini-4-argon", "route": "direct", "receipts": 6, "input_floor": 234, "output": 580, "searches": 3},
+      {"provider": "gemini", "model": "gemini-4-hydrogen", "route": "direct", "receipts": 6, "input_floor": 234, "output": 4037, "searches": 9},
+      {"provider": "gemini", "model": "gemini-4-neon", "route": "direct", "receipts": 6, "input_floor": 237, "output": 2667, "searches": 6},
+      {"provider": "mistral", "model": "mistral-medium-3-5", "route": "direct", "receipts": 12, "input_floor": 795, "output": 461, "searches": 2},
+      {"provider": "mistral", "model": "mistral-small-2603", "route": "direct", "receipts": 12, "input_floor": 795, "output": 345, "searches": 1},
+      {"provider": "openai", "model": "gpt-6-luna", "route": "direct", "receipts": 12, "input_floor": 24528, "output": 667, "searches": 3},
+      {"provider": "openai", "model": "gpt-6.1-terra", "route": "direct", "receipts": 12, "input_floor": 17338, "output": 322, "searches": 2},
+      {"provider": "openai", "model": "gpt-6.2-sol", "route": "direct", "receipts": 6, "input_floor": 19754, "output": 373, "searches": 3},
+      {"provider": "openrouter", "model": "deepseek/deepseek-v4-flash-0731", "route": "baseten/fp32", "receipts": 3, "input_floor": 26530, "output": 1615, "searches": 5, "engine": "exa"},
+      {"provider": "openrouter", "model": "deepseek/deepseek-v4-pro-0813", "route": "deepseek", "receipts": 3, "input_floor": 11933, "output": 986, "searches": 3, "engine": "exa"},
+      {"provider": "xai", "model": "grok-4.7", "route": "direct", "receipts": 6, "input_floor": 87093, "output": 1711, "searches": 8}
+    ]
+  },
   "openrouter_endpoint_prices": true,
   "openrouter_search": {
     "date": "2026-11-27",

@@ -8,7 +8,8 @@ import os
 from .auth.protection import sync_directory
 from .journal import encode, timestamp
 from .providers.evidence import response_metadata
-from .providers.route_evidence import gateway_mismatches, gateway_route, serving_evidence
+from .providers.location_evidence import location_record
+from .providers.route_evidence import executed_engines, gateway_mismatches, gateway_route, serving_evidence
 from .providers.search_evidence import search_evidence, search_record
 from .providers.reasoning_evidence import reasoning_record
 from .spend import outstanding
@@ -35,7 +36,7 @@ def _projection(directory, name, fault):
         stage.unlink(missing_ok=True)
 
 
-def _attempt_record(row, job, mode, dispatch_order=None, *, serving=False):
+def _attempt_record(row, job, mode, dispatch_order=None, *, serving=False, locations=False):
     observation = json.loads(row["observation"]) if row["observation"] else {}
     outcome = json.loads(row["outcome"]) if row["outcome"] else {}
     request = job.cell.request
@@ -54,8 +55,18 @@ def _attempt_record(row, job, mode, dispatch_order=None, *, serving=False):
         reasoning = reasoning_record(request, observation.get("delivery"), body, upstream=sdk.get("returned_upstream"))
     if evidence is None and observation.get("delivery") == "received" and isinstance(body, dict):
         # Finished receipts from older journals can be reinterpreted locally.
-        evidence = search_evidence(job.provider, body, request["web_search"])
+        evidence = search_evidence(job.provider, body, request["web_search"], execution_engines=serving)
         outcome["observed"] = evidence["observed"]
+    elif serving and job.provider == "openrouter" and isinstance(body, dict) and evidence:
+        signals = evidence.get("signals") or []
+        if not any(s["type"] == "executed_search_engine" for s in signals):
+            extra = list(executed_engines(body))
+            if extra:
+                observed = "failed" if evidence.get("observed") == "failed" else "used"
+                evidence = evidence | {"signals": [*signals, *extra], "observed": observed,
+                                       "off_condition_evidence": not request["web_search"] or evidence.get("off_condition_evidence")}
+                outcome["observed"] = observed
+    search = search_record(request, observation.get("delivery"), evidence, scope, legacy_engines=not serving)
     routing = {}
     if job.provider == "openrouter":
         data = body if isinstance(body, dict) else {}
@@ -99,7 +110,9 @@ def _attempt_record(row, job, mode, dispatch_order=None, *, serving=False):
         "pricing_revision": row["pricing_revision"], "reservation_usd": row["reservation_usd"],
         "price_snapshot": json.loads(row["price_snapshot"]) if row["price_snapshot"] else None,
         "accounting": accounting, "cost_kind": cost_kind,
-        "search": search_record(request, observation.get("delivery"), evidence, scope),
+        "search": search,
+        **(location_record(request, raw_request, body, observation.get("delivery"), search,
+                           dispatch_marked=row["dispatched_at"] is not None) if locations else {}),
         "billing_evidence": billing,
     }
 
@@ -123,7 +136,7 @@ def _result(campaign, job, attempts, revisions, exposures):
         route = selected.get("gateway_route") or (serving_evidence(request, body) if serving else gateway_route(request, body, upstream))
         routing["gateway_route"] = route
         route_evidence = "unreported"
-        if status == "route_mismatch" or (request.get("route") and gateway_mismatches(request, body, upstream)):
+        if status == "route_mismatch" or (request.get("route") and gateway_mismatches(request, body, upstream, execution_engines=serving)):
             route_evidence = "mismatch"
         elif serving:
             route_evidence = route["granularity"]
@@ -138,6 +151,12 @@ def _result(campaign, job, attempts, revisions, exposures):
                        served_route_precision=route.get("served_route_precision"))
     reason = request.get("capability_reason") or ("Saved offline fixture" if supported else "No offline mapping")
     mode = selected.get("transport_mode", campaign.manifest["transport_mode"])
+    search = selected.get("search") or search_record(request, None, None, "offline" if mode == "fake" else "direct",
+                                                    legacy_engines=not serving)
+    location = {}
+    if campaign.manifest.get("cell_export_schema", 4) >= 6:
+        location = ({k: v for k, v in selected.items() if k.startswith("search_location_")}
+                    if selected else location_record(request, None, None, None, search))
     return {
         "schema_version": 1, "transport_mode": mode, "study_id": campaign.manifest["study_id"],
         **first.identity_fields(), "plan_revision": job.admitted_revision, "spec_digest": revisions[job.admitted_revision],
@@ -158,8 +177,7 @@ def _result(campaign, job, attempts, revisions, exposures):
         "served_region": selected.get("served_region") or metadata.get("served_region"),
         "http_status": selected.get("http_status"), "grpc_status": selected.get("grpc_status"),
         "response_id": metadata.get("response_id"),
-        "search": selected["search"] if selected else search_record(request, None, None,
-                                                                    "offline" if mode == "fake" else "direct"),
+        "search": search, **location,
         "scheduled_at": timestamp(job.scheduled_at), "started_at": selected.get("transport_started_at"),
         "ended_at": selected.get("ended_at"), "latency_seconds": selected.get("latency_seconds"),
         "provider_created_at": metadata.get("provider_created_at"), "provider_status": metadata.get("finish_reason"),
@@ -192,7 +210,8 @@ def cell_records(db, campaign, revisions):
                              FROM attempts a JOIN exposures e USING(attempt_id)
                              WHERE a.job_id=? ORDER BY ordinal""", (job.id,))
         attempts = [_attempt_record(row, job, campaign.manifest["transport_mode"], order.get(row["attempt_id"]),
-                                    serving=campaign.manifest.get("cell_export_schema", 4) >= 5)
+                                    serving=campaign.manifest.get("cell_export_schema", 4) >= 5,
+                                    locations=campaign.manifest.get("cell_export_schema", 4) >= 6)
                     for row in rows]
         result = _result(campaign, job, attempts, revisions, outstanding(db, job.id))
         result["planned_order"] = position

@@ -124,7 +124,7 @@ class BeamTests(StudyCase):
         previous = load_catalog(PREVIOUS_CATALOG)
         self.assertEqual(previous["version"], "2026-11-26.2")
         self.assertNotEqual(current["version"], previous["version"])
-        for search, expected in ((False, "0.00006275"), (True, "0.007157")):
+        for search, expected in ((False, "0.00006275"), (True, "0.0416805")):
             req = target("openrouter", search, model=BEAM, route=NEBIUS, prompt=SKY, system_prompt=None,
                          generation={"max_output_tokens": 48})
             prices = snapshot(current, req)

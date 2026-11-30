@@ -5,7 +5,7 @@ from contextlib import ExitStack
 import re
 from unittest.mock import Mock, patch
 
-from vectorprobe import model_prices, queries, schema, settings, study
+from vectorprobe import model_prices, queries, schema, search_locations, settings, study
 from vectorprobe.planner import compile_plan
 from .support import EXAMPLE, StudyCase
 
@@ -38,6 +38,8 @@ def documented_tables(markdown):
 def loader_table(context, keys, models):
     if context == "study file":
         return context, keys
+    if context.startswith("search_locations."):
+        return "[search_locations.<name>]", keys
     if row := re.fullmatch(r"(queries\.\w+)\[\d+\]", context):
         return f"[[{row[1]}]]", keys
     if ".model_settings" in context:
@@ -59,6 +61,8 @@ class StudyReferenceTests(StudyCase):
 [study]
 id = "reference"
 languages = ["en"]
+[search_locations.sample]
+country = "CO"
 [output]
 directory = "results"
 [[queries.inline]]
@@ -79,7 +83,7 @@ language = "en"
 
         validate_table = Mock(wraps=schema.table)
         with ExitStack() as patches:
-            for module in (study, queries, settings, model_prices):
+            for module in (study, queries, settings, model_prices, search_locations):
                 patches.enter_context(patch.object(module, "table", validate_table))
             loaded = self.study("\n".join(spec))
 

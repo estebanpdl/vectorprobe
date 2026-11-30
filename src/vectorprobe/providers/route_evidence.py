@@ -23,6 +23,18 @@ def gateway_usage(body):
     return obj(obj(obj(body.get("error")).get("metadata")).get("usage"))
 
 
+def executed_engines(body):
+    pipeline = obj(body.get("openrouter_metadata")).get("pipeline")
+    for stage_index, stage in enumerate(pipeline if isinstance(pipeline, list) else ()):
+        data = obj(obj(stage).get("data"))
+        engines = obj(data.get("executed_engines")).get("openrouter:web_search")
+        if isinstance(engines, list):
+            for index, engine in enumerate(engines):
+                if isinstance(engine, str) and engine.strip():
+                    path = f'$.openrouter_metadata.pipeline[{stage_index}].data.executed_engines["openrouter:web_search"][{index}]'
+                    yield {"path": path, "type": "executed_search_engine", "raw": engine, "state": "used"}
+
+
 def gateway_credits(body, usage):
     error_metadata = obj(obj(body.get("error")).get("metadata"))
     flags = (usage.get("is_byok"), obj(body.get("usage")).get("is_byok"),
@@ -254,12 +266,17 @@ def _pool_mismatches(request, body, header_upstream):
     return issues
 
 
-def gateway_mismatches(request, body, header_upstream=None):
+def gateway_mismatches(request, body, header_upstream=None, *, execution_engines=True):
     if "gateway_pool" in request:
         mismatches = _pool_mismatches(request, body, header_upstream)
     else:
         mismatches = _pinned_mismatches(request, body, header_upstream)
     _, sent_engine = sent_tool(request)
+    for signal in executed_engines(body) if execution_engines else ():
+        if sent_engine and signal["raw"] != sent_engine:
+            mismatches.append("returned search engine " + signal["raw"])
+        if "gateway_pool" in request and not request.get("web_search"):
+            mismatches.append("returned a search tool outside the requested condition")
     for item in objects(body.get("output")):
         if item.get("type") == "openrouter:web_search":
             engine = item.get("engine") or obj(item.get("action")).get("engine")

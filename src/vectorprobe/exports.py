@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from .auth.protection import sync_directory
 from .campaign import locate, read_campaign
 from .export_schema import (
-    ATTEMPT_FIELDS, BLOCK_FIELDS, COLUMNS, COLUMNS_V4, EXPORT_SCHEMA_VERSION, SOURCE_COLUMNS, STRUCTS, project_fields,
+    ATTEMPT_FIELDS, BLOCK_FIELDS, COLUMNS, COLUMNS_BY_VERSION, COLUMNS_V4, EXPORT_SCHEMA_VERSION, SOURCE_COLUMNS, STRUCTS, project_fields,
 )
 from .export_sources import source_projection
 from .export_xlsx import write_xlsx
@@ -124,7 +124,7 @@ def summary_row(result, attempts, *, source_fields=None, version=EXPORT_SCHEMA_V
         "search_signal_count": len(signals) if signals is not None else None,
         "search_occurrence_count": len(occurrences) if occurrences is not None else None,
         **source_fields,
-    }, COLUMNS_V4 if version == 4 else COLUMNS)
+    }, COLUMNS_BY_VERSION[version])
 
 
 def _csv_value(value):
@@ -247,7 +247,7 @@ def export_campaign(locator, output):
                             spool.write(encode(source) + "\n")
                         yield summary_row(result, attempts, source_fields=fields, version=version)
 
-                columns = COLUMNS_V4 if version == 4 else COLUMNS
+                columns = COLUMNS_BY_VERSION[version]
                 count = _write_table(stage / "cells", output, cells(), columns, "Cells")
             spool.seek(0)
             _write_table(stage / "sources", companion, map(json.loads, spool), SOURCE_COLUMNS, "Sources")

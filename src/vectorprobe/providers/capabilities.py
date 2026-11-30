@@ -4,6 +4,7 @@ from .. import gateway_catalog, gateway_search
 from ..family_rules import check_generation
 from ..request_policy import effective_generation
 from ..schema import StudyError
+from ..search_locations import qualification
 from ..settings import ENDPOINTS
 
 MATRIX_VERSION = "2026-11-26.6"
@@ -37,6 +38,8 @@ def assess(request):
     if ((request["endpoint"], request["api_version"]) != ENDPOINTS[provider]
             or request.get("region") is not None or (provider != "openrouter" and request.get("route") is not None)):
         return "unsupported", "The direct mapping requires its default endpoint, API version and route"
+    if issue := qualification(request):
+        return issue
     eligibility = request.get("reasoning", {}).get("eligibility")
     if eligibility:
         return eligibility["status"], eligibility["reason"]

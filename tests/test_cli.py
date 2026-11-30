@@ -127,7 +127,7 @@ class CliTests(StudyCase):
                   "reasoning": {"effort": "low", "summary": "auto"}, "service_tier": "default",
                   "include": ["reasoning.encrypted_content"]}
         self.assertEqual(received[0], common)
-        self.assertEqual(received[1], common | {"tools": [{"type": "web_search"}], "tool_choice": "auto",
+        self.assertEqual(received[1], common | {"tools": [{"type": "web_search", "user_location": {"type": "approximate"}}], "tool_choice": "auto",
                                                 "include": ["web_search_call.action.sources", "reasoning.encrypted_content"]})
         self.assertEqual([off["raw_request"], on["raw_request"]], received)
         self.assertEqual((off["search"]["observed"], on["search"]["observed"]), ("not_used", "used"))

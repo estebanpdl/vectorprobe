@@ -236,7 +236,8 @@ def account(request, prices, observation, outcome, *, fixture=False, mistral_bil
     tool_charge = money(_object(usage.get("cost_details")).get("server_tool_cost")) if provider == "openrouter" else None
     if provider == "openrouter" and tool_count and tool_charge is None:
         signals = (outcome.get("search_evidence") or {}).get("signals", [])
-        engines = {s["raw"] for s in signals if s["type"] == "returned_search_engine" and isinstance(s["raw"], str)}
+        engines = {s["raw"] for s in signals if s["type"] in {"returned_search_engine", "executed_search_engine"}
+                   and isinstance(s["raw"], str)}
         options = saved_options(request.get("wire")) or {}
         engine = next(iter(engines)) if len(engines) == 1 else options.get("engine")
         tariff = search_price(request, tool_entry, reported_engine=engine)

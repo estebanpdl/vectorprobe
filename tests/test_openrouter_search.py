@@ -107,7 +107,7 @@ class GatewaySearchTests(StudyCase):
         entry = snapshot(load_catalog(), req)
         entry["entry"]["usd_per_million"]["cached"] = "0"
         q = quote(req, entry, gateway_credits_confirmed=True)
-        self.assertEqual((q.expected_tool_usd, q.assumed_search_engine), (Decimal("0.007"), "exa"))
+        self.assertEqual((q.expected_tool_usd, q.expected_searches, q.assumed_search_engine), (Decimal("0.035"), 5, "exa"))
         self.assertIn("search has no enforced invocation limit", q.limits)
         for options, rate, bounded in ((LIMITS, "0.017", True),
                                        (LIMITS | {"max_results": 25, "mode": "deep-reasoning"}, "0.030", True),
@@ -116,7 +116,8 @@ class GatewaySearchTests(StudyCase):
             with self.subTest(options=options):
                 new = req | {"wire": req["wire"] | wire_fields(options), "search_options": options}
                 q = quote(new, entry, gateway_credits_confirmed=True)
-                self.assertEqual(q.expected_tool_usd, Decimal(rate))
+                self.assertEqual(q.expected_searches, 2)
+                self.assertEqual(q.expected_tool_usd, Decimal(rate) * 2)
                 self.assertEqual(q.bound is not None, bounded)
                 self.assertIsNone(quote(new, entry).bound)
         req = req | {"wire": req["wire"] | wire_fields(LIMITS)}
