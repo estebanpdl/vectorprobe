@@ -30,6 +30,25 @@ LEGACY_IDS = {
 
 
 class ReasoningCampaignTests(StudyCase):
+    def test_scoped_settings_replay_unchanged_and_refuse_a_changed_admitted_wire(self):
+        cfg = study_text("mistral", "mistral-small-2603", [False, True])
+        override = '[providers.mistral.model_settings."mistral-small-2603".reasoning_on]\nreasoning_effort="high"\n'
+        plan = compile_plan(self.study(cfg))
+        publish(plan, fake_transport, silent)
+        directory = plan.study.output / plan.run_id
+        before = image(directory)
+        again = compile_plan(self.study(cfg))
+        self.assertEqual(again.cells, plan.cells)
+        self.assertEqual(preview(again).comparison.matched, 2)
+        changed = compile_plan(self.study(cfg + override))
+        with self.assertRaisesRegex(StudyError, "changed overlapping cell"):
+            preview(changed)
+        self.assertEqual(before, image(directory))
+        fresh = compile_plan(self.study(cfg.replace("[run]", '[run]\nkey="explicit-high"') + override))
+        self.assertEqual(len(preview(fresh).additions), 2)
+        publish(fresh, fake_transport, silent)
+        self.assertEqual(compile_plan(fresh.study).cells, fresh.cells)
+
     def test_eligible_cells_and_search_reasoning_cross_product(self):
         for bad in ("[]", "[true,true]", "[0,1]", "true"):
             with self.assertRaisesRegex(StudyError, "distinct booleans"):

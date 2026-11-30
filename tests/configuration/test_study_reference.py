@@ -8,7 +8,8 @@ from unittest.mock import Mock, patch
 from vectorprobe.accounting import model_prices
 from vectorprobe.configuration import queries, schema, search_locations, settings, study
 from vectorprobe.planning.planner import compile_plan
-from tests.support import EXAMPLE, StudyCase
+from tests.support import BASE, EXAMPLE, ROW, StudyCase
+from tests.support.openrouter import deepseek_listing
 
 
 REFERENCE = EXAMPLE.parents[1] / "docs" / "study-reference.md"
@@ -78,6 +79,8 @@ language = "en"
         for provider in settings.ENDPOINTS:
             model = "example/model.1" if provider == "openrouter" else "model.1"
             spec.extend([f"[providers.{provider}]", f'models = ["{model}"]'])
+            for arm in ("on", "off"):
+                spec.append(f'[providers.{provider}.model_settings."{model}".reasoning_{arm}]')
             if provider != "openrouter":
                 spec.extend([f'[providers.{provider}.model_settings."{model}".price]',
                              "date = 2026-01-01", 'source = "Published tariff"', 'input_per_million = "1"'])
@@ -100,6 +103,19 @@ language = "en"
         for heading, fields in allowed.items():
             with self.subTest(table=heading):
                 self.assertEqual(documented[heading], fields)
+
+    def test_one_file_example_plans_both_efforts(self):
+        markdown = REFERENCE.read_text(encoding="utf-8").split("## One study, one file\n")[1]
+        excerpt = re.search(r"^```toml\n(.*?)^```$", markdown, re.MULTILINE | re.DOTALL)[1]
+        deepseek_listing(self.path)
+        plan = compile_plan(self.study(BASE.split("[providers.")[0] + ROW + excerpt))
+        self.assertEqual(len(plan.cells), 8)
+        for cell in plan.cells:
+            self.assertEqual(cell.admission.capability, "supported")
+            requested = cell.request["reasoning"]
+            on = cell.admission.coordinate.reasoning_requested
+            self.assertEqual(requested["requested"], "on" if on else "off")
+            self.assertEqual(list(requested["controls"].values()), ["high" if on else "none"])
 
     def test_annotated_example_plans_the_documented_comparison(self):
         markdown = REFERENCE.read_text(encoding="utf-8")

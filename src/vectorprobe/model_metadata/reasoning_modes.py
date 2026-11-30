@@ -26,6 +26,35 @@ class Modes:
     visibility: str | None = None
     default_source: str | None = None
 
+    def action(self, assignment, scoped):
+        if assignment is None:
+            return "omit"
+        if not assignment:
+            return self.off
+        # An explicit effort can turn on a model whose default is off or unknown.
+        # The adapter or endpoint listing must still qualify that exact value.
+        if "reasoning_effort" in scoped and (self.visibility == "gateway" or self.default_effort == "none"):
+            return "omit"
+        return self.on
+
+    def conflict(self, generation, provider, enabled, action, scoped):
+        """Inherited controls must implement the default assignment for this arm."""
+        if enabled and scoped:
+            generation = {key: value for key, value in generation.items() if key not in scoped}
+        effort = generation.get("reasoning_effort")
+        if effort is not None:
+            expected = self.default_effort if enabled else "none"
+            if effort != expected or (enabled and effort == "none"):
+                return "TOML reasoning_effort conflicts with the default-effort assignment"
+        level = generation.get("thinking_level")
+        if level is not None and (not enabled or level != self.default_effort):
+            return "TOML thinking_level conflicts with the reasoning assignment"
+        budget = generation.get("thinking_budget")
+        if budget is not None and not (action == "manual" or
+                (provider == "gemini" and budget == (-1 if enabled else 0))):
+            return "TOML thinking_budget conflicts with the reasoning assignment"
+        return None
+
 
 def gateway_modes(facts):
     meta = facts.get("reasoning") or {}

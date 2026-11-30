@@ -14,6 +14,7 @@ from vectorprobe.providers.sdk import collect
 from vectorprobe.evidence.search_evidence import search_evidence
 from vectorprobe.model_metadata.reasoning_modes import gateway_modes, model_modes
 from tests.support import StudyCase
+from tests.support.openrouter import DEEPSEEK_PRO, deepseek_listing
 from tests.support.providers import BODIES, rpc_channel
 from tests.support.reasoning import TRACE, body_for, study_text
 
@@ -22,6 +23,42 @@ SECRET = "stored-fixture-key"
 
 
 class ReasoningProviderTests(StudyCase):
+    def test_scoped_effort_reaches_mistral_and_deepseek_sdk_and_receipts(self):
+        deepseek_listing(self.path)
+        for provider, model, path in (("mistral", "mistral-small-2603", "completion_args.reasoning_effort"),
+                                      ("openrouter", DEEPSEEK_PRO, "reasoning.effort")):
+            section = f'providers.{provider}.model_settings."{model}"'
+            extra = 'web_search=[false,true]\n'
+            if provider == "openrouter":
+                extra += f'[{section}]\nroute="deepseek"\nallow_fallbacks=true\n'
+            base = study_text(provider, model, [False, True], extra)
+            old = {c.admission.coordinate: c for c in compile_plan(self.study(base)).cells}
+            plan = compile_plan(self.study(base + f'[{section}.reasoning_on]\nreasoning_effort="high"'))
+            for cell in plan.cells:
+                coord, req = cell.admission.coordinate, cell.request
+                with self.subTest(provider=provider, coordinate=coord):
+                    on = coord.reasoning_requested
+                    self.assertEqual(cell.admission.capability, "supported")
+                    if on:
+                        self.assertIsNone(old[coord].request["wire"])
+                    else:
+                        self.assertEqual(cell, old[coord])
+                    if provider == "openrouter":
+                        self.assertEqual(req["wire"]["provider"]["only"], ["deepseek"] if on else ["deepseek", "alternate"])
+                    reason = self.exchange(req, body_for(provider, model))["reasoning"]
+                    self.assertEqual(reason["requested"], "on" if on else "off")
+                    self.assertEqual(reason["effective_enabled"], on)
+                    self.assertEqual(reason["controls_sent"][path], "high" if on else "none")
+                    self.assertEqual(reason["origins"][path], "explicit TOML" if on else "documented assignment")
+
+    def test_scoped_gemini_budget_and_level_preserve_the_selected_arm(self):
+        for model, control, field, expected in (("gemini-2.5-flash", "thinking_budget=2048", "thinkingBudget", 2048),
+                                                ("gemini-4-argon", 'thinking_level="low"', "thinkingLevel", "LOW")):
+            extra = f'[providers.gemini.model_settings."{model}".reasoning_on]\n{control}'
+            req = self.wire("gemini", model, True, extra)
+            self.assertEqual(req["wire"]["generationConfig"]["thinkingConfig"][field], expected)
+            self.assertEqual(req["reasoning"]["origins"]["thinkingConfig." + field], "explicit TOML")
+
     def wire(self, provider, model, mode, extra=""):
         assignments = None if mode is None else [mode]
         return compile_plan(self.study(study_text(provider, model, assignments, extra))).cells[0].request

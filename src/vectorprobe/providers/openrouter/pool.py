@@ -14,7 +14,7 @@ def material_pool(request):
     return None
 
 
-def _qualify_endpoint(request, facts, assignment):
+def _qualify_endpoint(request, facts, assignment, scoped):
     model = request["model"]
     generation = effective_generation(request)
     search = request["web_search"]
@@ -41,7 +41,7 @@ def _qualify_endpoint(request, facts, assignment):
                                    or ("max_uses" in options and not model.startswith("anthropic/"))):
             raise StudyError("native search cannot enforce the requested search controls")
     candidate = request | {"route": facts["tag"], "gateway_endpoint": facts}
-    policy = admission_policy(candidate, assignment, {})["reasoning"]
+    policy = admission_policy(candidate, assignment, {}, scoped=scoped)["reasoning"]
     if issue := policy.get("eligibility"):
         raise StudyError(issue["reason"])
     preferred = request["reasoning"]
@@ -53,7 +53,7 @@ def _qualify_endpoint(request, facts, assignment):
             raise StudyError("default reasoning effort differs from the preferred endpoint")
 
 
-def qualify_pool(request, catalog, assignment):
+def qualify_pool(request, catalog, assignment, *, scoped=None):
     model, preferred = request["model"], request.get("route")
     rows = catalog["models"].get(model, {}).get("endpoints", [])
     allowed, considered = [], []
@@ -66,7 +66,7 @@ def qualify_pool(request, catalog, assignment):
         try:
             if gateway_catalog.ambiguous_tag(tag, rows):
                 raise StudyError("tag also selects other endpoint variants")
-            _qualify_endpoint(request, facts, assignment)
+            _qualify_endpoint(request, facts, assignment, scoped)
         except (KeyError, TypeError, AttributeError):
             reason = "incomplete endpoint capability or pricing evidence"
         except StudyError as exc:

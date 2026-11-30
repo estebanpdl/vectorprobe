@@ -27,10 +27,24 @@ from vectorprobe.accounting.usage import account
 from tests.support import BASE, ROW, SECOND, StudyCase
 from tests.support.campaigns import Interrupted, TestClock, interrupt, records, silent, unpack_campaign
 from tests.support.exports import csv_rows, xlsx_rows
-from tests.support.openrouter import ALTERNATE, ENABLED, MODEL, PREFERRED, ROUTER, STUDY, endpoint, receipt
+from tests.support.openrouter import ALTERNATE, DEEPSEEK_PRO, ENABLED, MODEL, PREFERRED, ROUTER, STUDY, deepseek_listing, endpoint, receipt
+from tests.support.reasoning import study_text
 
 
 class FallbackTests(StudyCase):
+    def test_unpinned_model_selects_the_route_covering_the_scoped_effort(self):
+        deepseek_listing(self.path)
+        section = f'providers.openrouter.model_settings."{DEEPSEEK_PRO}"'
+        cfg = study_text("openrouter", DEEPSEEK_PRO, [False, True],
+                         f'[providers.openrouter.generation]\nreasoning_effort="medium"\n'
+                         f'[{section}.reasoning_on]\nreasoning_effort="high"\n'
+                         f'[{section}.reasoning_off]\nreasoning_effort="none"')
+        plan = compile_plan(self.study(cfg))
+        for cell in plan.cells:
+            self.assertEqual(cell.admission.capability, "supported")
+            self.assertEqual(cell.request["route"], "deepseek")
+            self.assertEqual(cell.request["reasoning"]["origins"]["reasoning.effort"], "explicit TOML")
+
     def setUp(self):
         super().setUp()
         self.rows = [endpoint(PREFERRED, "Vendor A"), endpoint(ALTERNATE, "Vendor B", model_alias="example/alternate-build")]

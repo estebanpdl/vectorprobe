@@ -183,7 +183,7 @@ def _gateway_targets(study, admitted):
                 route = target.route or (prior and prior["tag"])
                 facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation,
                                                         any(study.search), reasoning=study.reasoning, searches=study.search,
-                                                        options=target.search)
+                                                        options=target.search, reasoning_settings=target.reasoning_settings)
             except StudyError as exc:
                 if study.reasoning == (None,) and not study.search_location:
                     raise
@@ -200,10 +200,10 @@ def _gateway_targets(study, admitted):
     return selected
 
 
-def _request(study, query, target, search, gateway, profile):
+def _request(study, query, target, search, gateway, profile, assignment):
     request = {"provider": target.provider, "model": target.model, "api_version": target.api_version,
                "endpoint": target.endpoint, "region": target.region, "route": target.route,
-               "generation": target.generation, "system_prompt": study.system_prompt, "prompt": query.text,
+               "generation": target.generation_for(assignment), "system_prompt": study.system_prompt, "prompt": query.text,
                "web_search": search, "search_options": target.search if search else {}}
     if search:
         location = search_locations.design(target.provider, profile, study.search_locations.get(profile, {}))
@@ -222,7 +222,7 @@ def _request(study, query, target, search, gateway, profile):
     return request
 
 
-def _qualify(request, study, assignment, catalogs, gateway):
+def _qualify(request, study, assignment, catalogs, gateway, scoped):
     entry = {}
     for catalog in catalogs:
         # A price-only supplement may not establish an API maximum.
@@ -231,14 +231,15 @@ def _qualify(request, study, assignment, catalogs, gateway):
             entry = facts
         if entry.get("output_limit"):
             break
-    request = request | admission_policy(request, assignment, entry, timeout=study.operations.request_timeout_seconds)
+    request = request | admission_policy(request, assignment, entry, timeout=study.operations.request_timeout_seconds,
+                                         scoped=scoped)
     if gateway and "unavailable" in gateway[0]:
         request["reasoning"]["eligibility"] = {"status": "unverified", "reason": gateway[0]["unavailable"]}
     if gateway and gateway[2] is not None:
         if "unavailable" in gateway[0]:
             request.update(gateway_pool=[], gateway_candidates=[])
         else:
-            gateway_pool.qualify_pool(request, gateway[2], assignment)
+            gateway_pool.qualify_pool(request, gateway[2], assignment, scoped=scoped)
     if (assignment is None and "eligibility" not in request["reasoning"] and not search_locations.qualification(request)
             and not (study.search_location and request["web_search"])
             and (request["provider"] == "openrouter" or study.transport == "direct")):
@@ -272,7 +273,7 @@ def compile_plan(study: Study) -> Plan:
             offset = (group + repetition - 1) % len(conditions) if study.reasoning != (None,) else 0
             for search, assignment, profile in conditions[offset:] + conditions[:offset]:
                 coord = coordinate(query.id, target.provider, target.model, search, repetition, assignment, profile)
-                request = _request(study, query, target, search, gateway, profile)
+                request = _request(study, query, target, search, gateway, profile, assignment)
                 prior = saved.get(coord)
                 if (prior and not target.allow_fallbacks and prior.request["adapter"] != "unimplemented/1"
                         and same_intent(prior.request, request)):
@@ -287,7 +288,8 @@ def compile_plan(study: Study) -> Plan:
                             continue
                 condition = (search, assignment, profile)
                 if condition not in mappings:
-                    mappings[condition] = _qualify(request, study, assignment, catalogs, gateway)
+                    mappings[condition] = _qualify(request, study, assignment, catalogs, gateway,
+                                                   target.reasoning_settings.get(assignment))
                 request, fingerprint, capability = mappings[condition]
                 job_id = job_identity(run_id, coord, fingerprint)
                 admission = Admission(run_id, job_id, coord, fingerprint, query.language, query.narrative,

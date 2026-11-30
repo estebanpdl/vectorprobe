@@ -50,3 +50,15 @@ def endpoint(tag, provider, **fields):
                                                      "default_effort": "medium", "supported_efforts": ["none", "medium"]},
             "prices": {"prompt": "1", "completion": "2", "input_cache_read": "0.5", "input_cache_write": None},
             "per_request": "0", **fields}
+
+
+DEEPSEEK_PRO = "deepseek/deepseek-v4-pro-0813"
+
+
+def deepseek_listing(study_path):
+    efforts = {"mandatory": False, "default_effort": "high", "supported_efforts": ["none", "high"]}
+    rows = [endpoint("deepseek", "DeepSeek", reasoning=efforts),
+            endpoint("alternate", "Alternate", reasoning=efforts | {"supported_efforts": ["none"]})]
+    listing = {"source": "https://example.org/endpoints", "input": ["text"], "output": ["text"], "endpoints": rows}
+    snapshot = {"format": 1, "retrieved_at": "2026-10-01T00:00:00Z", "models": {DEEPSEEK_PRO: listing}}
+    gateway.sidecar(study_path).write_text(json.dumps(snapshot), encoding="utf-8")

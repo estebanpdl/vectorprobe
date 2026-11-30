@@ -223,7 +223,28 @@ def listed_precision(facts):
     return None, None
 
 
-def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning=(None,), searches=None, options=None):
+def _reasoning_coverage(row, choices, generation, scoped):
+    modes = gateway_modes(row)
+    count = 0
+    for choice in choices:
+        controls = scoped.get(choice, {})
+        action = modes.action(choice, controls)
+        if action in {"unsupported", "unverified"}:
+            continue
+        if scoped:
+            effective = generation | controls
+            try:
+                validate_endpoint(row, effective, False, False)
+            except StudyError:
+                continue
+            if modes.conflict(effective, "openrouter", choice, action, controls):
+                continue
+        count += 1
+    return count
+
+
+def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning=(None,), searches=None,
+                    options=None, reasoning_settings=None):
     if model not in catalog["models"]:
         raise StudyError(f"OpenRouter model {model} is absent from the snapshot. Use refresh-models STUDY.toml")
     try:
@@ -233,6 +254,7 @@ def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning
         rows = listing["endpoints"]
         eligible = []
         issues = []
+        scoped = {arm: values for arm, values in (reasoning_settings or {}).items() if arm in reasoning}
         for row in rows:
             tag = row["tag"]
             if route and tag != route:
@@ -241,7 +263,9 @@ def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning
                 issues.append(f"{tag} also selects other endpoint variants")
                 continue
             try:
-                validate_endpoint(row, generation, search if reasoning == (None,) else False, zdr)
+                # A model-wide value can be replaced in just one arm. Rank those
+                # requests individually while keeping one preferred route per model.
+                validate_endpoint(row, {} if scoped else generation, search if reasoning == (None,) else False, zdr)
                 if search and reasoning == (None,):
                     gateway_search.check_native(row, model, options or {})
             except StudyError as exc:
@@ -253,9 +277,7 @@ def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning
             raise StudyError(f"No eligible endpoint for {model}: {reason}")
         def sort_key(row):
             prices = row["prices"]
-            modes = gateway_modes(row)
-            modes_ok = sum(choice is None or (modes.on if choice else modes.off) not in {"unsupported", "unverified"}
-                           for choice in reasoning)
+            modes_ok = _reasoning_coverage(row, reasoning, generation, scoped)
             native_ok = (options or {}).get("engine") != "native" or gateway_search.native_support(row, model) is True
             search_ok = sum(not use or (native_ok and row["auto_tools"] and {"tools", "tool_choice"} <= set(row["parameters"]))
                             for use in (searches or (search,)))

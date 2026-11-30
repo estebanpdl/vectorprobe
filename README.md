@@ -49,7 +49,7 @@ Each ordinary attempt uses one of the cell's `max_attempts` slots across invocat
 
 ## Compare reasoning modes
 
-Add `reasoning = [false, true]` to `[run]` to schedule a disabled condition and a default-effort enabled condition for each search setting. Omitting the key uses one provider-default condition. A model with mandatory reasoning keeps its explicit off cell in the results with zero attempts. Use `validate` to see the reason for each unavailable mode.
+Add `reasoning = [false, true]` to `[run]` to schedule disabled and enabled conditions for each search setting. The enabled condition uses the documented default effort unless the model's `reasoning_on` table selects a supported effort. Omitting `run.reasoning` uses one provider-default condition. A model with mandatory reasoning keeps its explicit off cell in the results with zero attempts. [One study, one file](docs/study-reference.md#one-study-one-file)
 
 New studies leave optional generation limits and effort settings to the provider. Anthropic Messages requires `max_tokens`. Vectorprobe uses the dated model maximum when the study omits `max_output_tokens`. Manual extended thinking uses an explicit `thinking_budget` or the highest qualified legal value below that output ceiling. Preflight names the TOML field to supply when the applicable maximum is unknown.
 

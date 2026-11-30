@@ -85,24 +85,7 @@ def _manual_budget(model, generation, origins):
     return None
 
 
-def _explicit_mode(generation, modes, provider, enabled, action):
-    """Accept study controls only if they implement this exact assignment."""
-    effort = generation.get("reasoning_effort")
-    if effort is not None:
-        expected = modes.default_effort if enabled else "none"
-        if effort != expected or (enabled and effort == "none"):
-            return "TOML reasoning_effort conflicts with the default-effort assignment"
-    level = generation.get("thinking_level")
-    if level is not None and (not enabled or level != modes.default_effort):
-        return "TOML thinking_level conflicts with the reasoning assignment"
-    budget = generation.get("thinking_budget")
-    if budget is not None and not (action == "manual" or
-            (provider == "gemini" and budget == (-1 if enabled else 0))):
-        return "TOML thinking_budget conflicts with the reasoning assignment"
-    return None
-
-
-def admission_policy(request, assignment, entry, *, timeout=None):
+def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
     provider, model = request["provider"], request["model"]
     generation = request["generation"].copy()
     origins = dict.fromkeys(generation, "explicit TOML")
@@ -112,7 +95,8 @@ def admission_policy(request, assignment, entry, *, timeout=None):
                "model": model, "api_version": request["api_version"], "endpoint": request["endpoint"],
                "route": request.get("route"), "date": facts.get("retrieved_at", DATE)[:10],
                "source": facts.get("source", modes.default_source or SOURCES[provider])}
-    action = "omit" if assignment is None else modes.on if assignment else modes.off
+    scoped = scoped or {}
+    action = modes.action(assignment, scoped)
     enabled = modes.default_enabled if assignment is None else assignment
     issue = None
     if action in ("unsupported", "unverified"):
@@ -123,7 +107,7 @@ def admission_policy(request, assignment, entry, *, timeout=None):
     if provider == "anthropic" and not issue:
         _required_output(request, entry, generation, origins)
     if assignment is not None and not issue:
-        conflict = _explicit_mode(generation, modes, provider, assignment, action)
+        conflict = modes.conflict(generation, provider, assignment, action, scoped)
         if conflict:
             issue = ("unsupported", conflict)
     if assignment is None:
