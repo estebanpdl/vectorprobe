@@ -1,7 +1,8 @@
 {
-  "version": "2026-11-30.1",
+  "version": "2026-11-30.2",
   "search_estimate": {
     "date": "2026-11-30",
+    "provider_fallback": true,
     "source": "Ceiling of mean input tokens, output tokens and recorded search units in distinct answered search-on receipts",
     "samples": [
       {"provider": "anthropic", "model": "claude-haiku-5-5", "route": "direct", "receipts": 12, "input_floor": 18674, "output": 1065, "searches": 2},

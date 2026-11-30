@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, localcontext
 import json
+from operator import itemgetter
 from pathlib import Path
 
 from .schema import StudyError
@@ -83,7 +84,8 @@ def load_catalog(path=None):
         search_scenario = catalog.get("search_estimate")
         if search_scenario is not None:
             date.fromisoformat(search_scenario["date"])
-            if not isinstance(search_scenario.get("source"), str) or not isinstance(search_scenario.get("samples"), list):
+            if (not isinstance(search_scenario.get("source"), str) or not isinstance(search_scenario.get("samples"), list)
+                    or not isinstance(search_scenario.get("provider_fallback", False), bool)):
                 raise ValueError("invalid search estimate assumptions")
             samples = set()
             for row in search_scenario["samples"]:
@@ -177,6 +179,22 @@ def load_catalog(path=None):
         raise StudyError(f"Invalid price catalog {path}: {err}") from err
 
 
+def _search_sample(scenario, request, route):
+    provider = request["provider"]
+    engine = search_price(request, {}).engine if provider == "openrouter" else None
+    rows = [row for row in scenario["samples"]
+            if row["provider"] == provider and row.get("engine") == engine
+            and (provider == "openrouter" or row["route"] == route)]
+    for row in rows:
+        if (row["model"], row["route"]) == (request["model"], route):
+            return row | {"date": scenario["date"], "source": scenario["source"]}
+    # Gateway-native tools can have different billing units at different upstreams.
+    if rows and scenario.get("provider_fallback") and (provider != "openrouter" or engine == "exa"):
+        row = max(rows, key=itemgetter("searches", "input_floor", "output", "receipts", "model", "route"))
+        return row | {"provider_fallback": True, "date": scenario["date"], "source": scenario["source"]}
+    return None
+
+
 def snapshot(catalog, request, *, as_of=None):
     provider = request["provider"]
     route = (request.get("endpoint"), request.get("api_version"))
@@ -187,12 +205,10 @@ def snapshot(catalog, request, *, as_of=None):
         result["reasoning_estimate"] = {k: v for k, v in scenario.items() if k != "models"}
     if (route == ENDPOINTS.get(provider) and not request.get("region")
             and (provider == "openrouter" or not request.get("route"))):
-        if request.get("web_search"):
-            scenario = catalog.get("search_estimate") or {}
-            for row in scenario.get("samples", []):
-                if (row["provider"], row["model"], row["route"]) == (provider, request["model"], upstream):
-                    result["search_estimate"] = row | {"date": scenario["date"], "source": scenario["source"]}
-                    break
+        if request.get("web_search") and catalog.get("search_estimate"):
+            sample = _search_sample(catalog["search_estimate"], request, upstream)
+            if sample:
+                result["search_estimate"] = sample
         for row in catalog.get("input_allowances", []):
             if (row["provider"], row["model"], row["route"]) == (provider, request["model"], upstream):
                 result["input_allowance"] = row
@@ -309,7 +325,10 @@ def quote(request, prices, *, gateway_credits_confirmed=False):
             if visible is not None:
                 visible = expected_out
             basis = "Mean aggregate output from saved search-on receipts, rounded up"
-        search_basis = (f"{sample['date']} | {sample['receipts']} receipts for this model and requested route. "
+        scope = "this model and requested route"
+        if sample.get("provider_fallback"):
+            scope = f"provider fallback {sample['model']} on {sample['route']}"
+        search_basis = (f"{sample['date']} | {sample['receipts']} receipts for {scope}. "
                         f"{sample['source']}. Input floor {sample['input_floor']}, "
                         f"output sample {sample['output']}, {searches} estimated search units per call.")
     missing, limits = [], []

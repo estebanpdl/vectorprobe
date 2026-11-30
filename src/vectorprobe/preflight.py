@@ -85,7 +85,7 @@ def show_costs(items, *, label):
     incomplete = unbounded = 0
     print("Input estimate: UTF-8 bytes / 4 rounded up plus the saved model, route and search allowance."
           " Without a measured allowance the estimate uses 16 framing tokens plus applicable tool overhead."
-          " Search-on estimates use a matching dated receipt sample where available."
+          " Search-on estimates identify the dated model or provider sample when one applies."
           " Aggregate output is 64 tokens unless a dated scenario or a lower output limit applies."
           " Direct reservations use published model limits. Retrieved text and actual output can change costs.")
     if any(provider == "openrouter" and search for _, provider, _, search, _, _ in groups):

@@ -118,7 +118,43 @@ class PricingTests(TestCase):
                 self.assertEqual((legacy.expected_input, legacy.bound), (previous, current.bound))
         req, _ = priced("openai", True, prompt=prompt, system_prompt=None)
         req["model"] = "gpt-6.2-astra"
-        self.assertEqual(quote(req, snapshot(load_catalog(), req)).expected_input, 30)
+        previous = load_catalog(BUILTIN.with_name("prices-2026-11-27.2.json"))
+        self.assertEqual(quote(req, snapshot(previous, req)).expected_input, 30)
+
+    def test_unsampled_model_uses_provider_receipts_without_borrowing_prices(self):
+        catalog = load_catalog()
+        req = request("openai", model="unlisted-search-model", web_search=True, generation={})
+        prices = snapshot(catalog, req)
+        forecast = quote(req, prices)
+        self.assertEqual((forecast.expected_searches, forecast.expected_input, forecast.expected_output),
+                         (3, 24528, 667))
+        self.assertIn("12 receipts for provider fallback gpt-6-luna on direct", forecast.search_basis)
+        self.assertIsNone(prices["entry"])
+        self.assertIn("missing input price", forecast.missing)
+        self.assertIsNone(forecast.bound)
+        self.assertNotIn("search_estimate", snapshot(catalog, req | {"web_search": False}))
+
+        measured = req | {"model": "gpt-6.1-terra"}
+        own = quote(measured, snapshot(catalog, measured))
+        self.assertEqual((own.expected_searches, own.expected_input), (2, 17338))
+        self.assertIn("this model and requested route", own.search_basis)
+
+        del catalog["search_estimate"]["provider_fallback"]
+        original = snapshot(catalog, req)
+        self.assertNotIn("search_estimate", original)
+        self.assertEqual(quote(req, original).expected_searches, 1)
+
+    def test_gateway_fallback_shares_exa_samples_only_for_exa_estimates(self):
+        catalog = load_catalog()
+        req = request("openrouter", model="other/model", route="other/route", web_search=True,
+                      search_options={"engine": "exa", "max_uses": 2})
+        forecast = quote(req, snapshot(catalog, req))
+        self.assertEqual((forecast.expected_searches, forecast.expected_input), (2, 26530))
+        self.assertIn("provider fallback deepseek/deepseek-v4-flash-0731 on baseten/fp32", forecast.search_basis)
+        native = req | {"search_options": {"engine": "native"}}
+        prices = snapshot(catalog, native)
+        self.assertNotIn("search_estimate", prices)
+        self.assertEqual(quote(native, prices).expected_searches, 1)
 
     def test_absent_anthropic_counter_requires_a_complete_message_without_tool_evidence(self):
         body = BODIES["anthropic"] | {"usage": {"input_tokens": 2227, "output_tokens": 5}}

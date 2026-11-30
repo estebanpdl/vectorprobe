@@ -19,13 +19,6 @@ RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG
 UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW
 """.split())
 
-DIRECT_MODELS = {
-    "openai": {"gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-5", "gpt-5-mini", "gpt-5.1", "gpt-5.2",
-               "gpt-5.4", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"},
-    "anthropic": {"claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-opus-4-6",
-                  "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"},
-    "xai": {"grok-4.3", "grok-4.7"},
-}
 # Normalized profiles qualified on an exact (model, endpoint tag). Each entry
 # requires a reviewed upstream field translation and an executed-engine receipt.
 NATIVE_LOCATION_PROFILES = {}
@@ -108,7 +101,7 @@ def qualification(request):
     location = request.get("search_location")
     if location is None:
         return None
-    provider, model = request["provider"], request["model"]
+    provider = request["provider"]
     fields = location["fields"]
     if fields and provider in {"gemini", "mistral"}:
         return "unsupported", "This search tool has no mapping for the supplied location fields"
@@ -118,7 +111,4 @@ def qualification(request):
         profiles = [fields] if fields else location.get("paired_profiles")
         if profiles:
             return gateway_issue(request, request.get("gateway_endpoint"), profiles)
-    elif fields or provider == "openai":
-        if model not in DIRECT_MODELS.get(provider, ()):
-            return "unverified", f"The search location tool mapping has not been qualified for {model}"
     return None

@@ -111,39 +111,56 @@ class SearchLocationTests(StudyCase):
                         else:
                             self.assertEqual(tool["user_location"], {"type": "approximate", **fields})
 
-    def test_type_only_is_qualified_at_the_openai_sdk_boundary_for_each_model(self):
-        for model in sorted(search_locations.DIRECT_MODELS["openai"]):
-            with self.subTest(model=model):
-                req = compile_plan(self.study(configured("openai", model))).cells[1].request
-                transport = Mock(return_value=httpx2.Response(200, json=fake_transport(req["wire"])))
-                result = collect(req, "fixture", 20, httpx2.MockTransport(transport))
-                transport.assert_called_once()
-                self.assertEqual(result["raw_request"], req["wire"])
-                self.assertEqual(result["raw_request"]["tools"][0]["user_location"], {"type": "approximate"})
-        for literal in ("unlisted-search-model", "gpt-6-luna-2099-01-01"):
-            unknown = compile_plan(self.study(configured("openai", literal)))
-            self.assertEqual([c.admission.capability for c in unknown.cells], ["supported", "unverified"])
-            self.assertIsNone(unknown.cells[1].request["wire"])
+    def test_unlisted_openai_model_validates_and_sends_neutral_and_named_locations(self):
+        model = "gpt-6.3-nova"
+        spec = configured("openai", model, 'transport="direct"\n')
+        pair = spec.replace(f'["{model}"]', f'["gpt-6.2-sol","{model}"]')
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(main(["validate", str(self.write(pair))]), 0)
+        self.assertIn("supported=4, unsupported=0, unverified=0", output.getvalue())
+        for selection, fields in (("", {}), ('search_location=["none"]\n', {}), ('search_location=["city"]\n', CITY)):
+            with self.subTest(selection=selection):
+                spec = configured("openai", model, 'transport="direct"\n' + selection)
+                off, on = compile_plan(self.study(spec)).cells
+                self.assertEqual((off.admission.capability, on.admission.capability), ("supported", "supported"))
+                self.assertNotIn("tools", off.request["wire"])
+                send = Mock(return_value=httpx2.Response(200, json=fake_transport(on.request["wire"])))
+                receipt = collect(on.request, "fixture", 20, httpx2.MockTransport(send))
+                send.assert_called_once()
+                wire = json.loads(send.call_args.args[0].content)
+                self.assertEqual(wire["model"], model)
+                self.assertEqual(wire["tools"], [{"type": "web_search", "user_location": {"type": "approximate", **fields}}])
+                self.assertEqual((receipt["status"], receipt["raw_request"]), ("answered", wire))
+
+    def test_unassigned_country_is_unsupported(self):
         bad = configured("openai", "gpt-6-luna", 'search_location=["other"]\n',
                          '[search_locations.other]\ncountry="zz"')
-        self.assertEqual(compile_plan(self.study(bad)).cells[1].admission.capability, "unsupported")
+        on = compile_plan(self.study(bad)).cells[1]
+        self.assertEqual(on.admission.capability, "unsupported")
+        self.assertIsNone(on.request["wire"])
 
     def test_named_hints_reach_direct_sdk_transports(self):
-        for provider, model in (("openai", "gpt-6-luna"), ("anthropic", "claude-haiku-4-5"), ("xai", "grok-4.3")):
-            req = compile_plan(self.study(configured(provider, model, 'search_location=["city"]\n'))).cells[1].request
+        for provider, model in (("anthropic", "unlisted-claude"), ("xai", "unlisted-grok")):
+            spec = configured(provider, model, 'transport="direct"\nsearch_location=["city"]\n')
+            req = compile_plan(self.study(spec + '\n[defaults.generation]\nmax_output_tokens=128')).cells[1].request
             with self.subTest(provider=provider):
                 if provider == "xai":
-                    channel, rpc = rpc_channel(xai_body())
+                    reply = xai_body()
+                    reply.model = model
+                    channel, rpc = rpc_channel(reply)
                     result = collect(req, "fixture", 20, channel)
                     rpc.with_call.assert_called_once()
-                    self.assertEqual(rpc.with_call.call_args.args[0].tools[0].web_search.user_location.city, CITY["city"])
+                    sent = rpc.with_call.call_args.args[0]
+                    self.assertEqual(sent.model, model)
+                    self.assertEqual({k: getattr(sent.tools[0].web_search.user_location, k) for k in CITY}, CITY)
                 else:
                     sent = Mock(return_value=httpx2.Response(200, json=fake_transport(req["wire"])))
                     result = collect(req, "fixture", 20, httpx2.MockTransport(sent))
                     sent.assert_called_once()
                     self.assertEqual(json.loads(sent.call_args.args[0].content)["tools"][0]["user_location"],
                                      {"type": "approximate", **CITY})
-                self.assertEqual(result["raw_request"], req["wire"])
+                self.assertEqual((result["status"], result["raw_request"]), ("answered", req["wire"]))
 
     def test_ineligible_cells_preserve_requests_and_have_zero_exposure(self):
         spec = configured("gemini", "gemini-3.5-flash-lite", SELECT)
