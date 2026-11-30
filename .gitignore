@@ -4,11 +4,45 @@
 # development plan
 plan/*
 
+# Campaigns and analytical exports
+/examples/results/
+/exports/
+journal.sqlite
+journal.sqlite-wal
+journal.sqlite-shm
+journal.sqlite-journal
+results.jsonl
+results.jsonl.tmp
+attempts.jsonl
+attempts.jsonl.tmp
+study.snapshot.json
+study.snapshot.json.tmp
+*.openrouter.json
+.run.lock
+.vectorprobe-export.lock
+.vectorprobe-export.lock-journal
+.vectorprobe-export.lock-wal
+.vectorprobe-export.lock-shm
+*.sources.csv
+*.sources.xlsx
+*.sources.parquet
+vectorprobe-overflow-*.jsonl
+.*.csv.*/
+.*.xlsx.*/
+.*.parquet.*/
+# Preserve reference data with generated filenames.
+!/tests/fixtures/**
+
+# Local credentials
+/.env.local
+credentials.json
+.credentials.lock
+.credentials-*.tmp
+
 # Python
 __pycache__/
 *.egg-info/
+.pytest_cache/
+.vectorprobe-tests-*/
 /build/
 /dist/
-
-# Generated example observations
-/examples/results/
