@@ -10,8 +10,8 @@ from pathlib import Path
 from ..resources import RESOURCE_ROOT
 from ..configuration.schema import StudyError
 from ..configuration.settings import ENDPOINTS
-from ..gateway_catalog import price_entry
-from ..gateway_search import EXA_MODES
+from ..providers.openrouter.catalog import price_entry
+from ..providers.openrouter.search import EXA_MODES
 from .gateway_search_prices import search_price
 from ..planning.request_policy import effective_generation
 

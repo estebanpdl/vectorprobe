@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from ..gateway_search import native_support, saved_options
+from ..providers.openrouter.search import native_support, saved_options
 
 
 @dataclass(frozen=True)

@@ -19,7 +19,7 @@ from .execution.runner import publish, resume
 from .configuration.schema import StudyError
 from .configuration.settings import ENDPOINTS
 from .configuration.study import load_study
-from .gateway_catalog import refresh
+from .providers.openrouter.catalog import refresh
 
 
 class _AuthParser(argparse.ArgumentParser):

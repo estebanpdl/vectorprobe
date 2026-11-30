@@ -73,7 +73,7 @@ class Outcome:
 
 def extract(response: dict, search_requested: bool, *, observed=None) -> Outcome:
     if observed is None:
-        from ..providers.search_evidence import search_evidence
+        from ..evidence.search_evidence import search_evidence
         observed = search_evidence("openai", response, search_requested)["observed"]
     if not isinstance(response, dict):
         return Outcome("parse_error", "unknown", error_message="expected a response object")

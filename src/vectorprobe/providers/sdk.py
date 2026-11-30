@@ -8,12 +8,12 @@ import httpx2
 from ..auth.schema import require_key
 from ..planning.request_policy import transport_deadlines
 from ..configuration.settings import ENDPOINTS
-from .evidence import is_error_response, received_error, response_metadata, successful, transport_error_fields
-from .redaction import sanitize
-from .reasoning_evidence import reasoning_record
+from ..evidence.evidence import is_error_response, received_error, response_metadata, successful, transport_error_fields
+from ..evidence.redaction import sanitize
+from ..evidence.reasoning_evidence import reasoning_record
 from .requests import OPERATIONS, PACKAGES, prepare
-from .route_evidence import reported_charge
-from .search_evidence import search_evidence, search_record
+from ..evidence.route_evidence import reported_charge
+from ..evidence.search_evidence import search_evidence, search_record
 from .transport import Exchange
 
 
@@ -70,7 +70,7 @@ def collect(request, key, timeout, transport=None):
     deadlines = transport_deadlines(request, timeout)
     timeout = deadlines["transport_seconds"]
     if provider == "xai":
-        from .xai_rpc import RpcExchange
+        from .xai.rpc import RpcExchange
         fixture = transport is not None
         wire = RpcExchange(endpoint, request.get("wire"), key, timeout)
     else:

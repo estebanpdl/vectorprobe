@@ -6,12 +6,12 @@ import httpx
 import httpx2
 
 from vectorprobe.auth.schema import Credential
-from vectorprobe.gateway_catalog import BUNDLED, read_snapshot, sidecar
+from vectorprobe.providers.openrouter.catalog import BUNDLED, read_snapshot, sidecar
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.providers.direct import dispatch_once
-from vectorprobe.providers.reasoning_evidence import reasoning_record
+from vectorprobe.evidence.reasoning_evidence import reasoning_record
 from vectorprobe.providers.sdk import collect
-from vectorprobe.providers.search_evidence import search_evidence
+from vectorprobe.evidence.search_evidence import search_evidence
 from vectorprobe.model_metadata.reasoning_modes import gateway_modes, model_modes
 from tests.support import StudyCase
 from tests.support.providers import BODIES, rpc_channel

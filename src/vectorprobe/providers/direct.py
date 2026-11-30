@@ -9,7 +9,7 @@ import sys
 from ..auth.schema import Credential, require_key
 from ..configuration.schema import integer
 from ..planning.request_policy import transport_deadlines
-from .redaction import sanitize
+from ..evidence.redaction import sanitize
 from .requests import prepare
 
 _BOOTSTRAP = ("import sys; sys.path.insert(0, sys.argv[1]); "

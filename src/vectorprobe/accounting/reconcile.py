@@ -9,8 +9,8 @@ from ..execution.journal import connect, encode, timestamp, upgrade, writer_lock
 from .mistral_billing import merge_components, read_billing_evidence
 from .model_prices import operator_price, with_overrides
 from .pricing import INPUT_RATES, load_catalog, snapshot
-from ..providers.evidence import is_error_response
-from ..providers.search_evidence import search_evidence
+from ..evidence.evidence import is_error_response
+from ..evidence.search_evidence import search_evidence
 from ..execution.results import project
 from ..configuration.schema import StudyError
 from .spend import balance

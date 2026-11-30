@@ -9,11 +9,11 @@ import pyarrow.parquet as pq
 from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.execution.campaign import admit, compare, preview, read_campaign
 from vectorprobe.reporting.exports import export_campaign
-from vectorprobe.gateway_catalog import BUNDLED, read_snapshot, sidecar
+from vectorprobe.providers.openrouter.catalog import BUNDLED, read_snapshot, sidecar
 from vectorprobe.execution.journal import connect, writer_lock
 from vectorprobe.planning.planner import Plan, compile_plan, job_identity, research_digest
 from vectorprobe.accounting.pricing import load_catalog, quote, snapshot
-from vectorprobe.providers.reasoning_evidence import reasoning_record
+from vectorprobe.evidence.reasoning_evidence import reasoning_record
 from vectorprobe.execution.runner import publish, resume
 from vectorprobe.configuration.schema import StudyError
 from vectorprobe.accounting.usage import account

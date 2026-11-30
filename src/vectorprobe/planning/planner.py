@@ -7,7 +7,7 @@ from itertools import product
 from typing import Iterable
 
 from ..execution.adapter import wire_request
-from .. import gateway_catalog, gateway_pool
+from ..providers.openrouter import catalog as gateway_catalog, pool as gateway_pool
 from ..configuration import search_locations
 from ..providers import capabilities
 from ..providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess

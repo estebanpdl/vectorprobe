@@ -116,7 +116,7 @@ class TransportDeadlineTests(TestCase):
         for provider in (*BODIES, "mistral", "openrouter", "xai"):
             with self.subTest(provider=provider):
                 req = request(provider) if provider in BODIES else target(provider)
-                path = ("vectorprobe.providers.xai_rpc.RpcExchange.sample" if provider == "xai"
+                path = ("vectorprobe.providers.xai.rpc.RpcExchange.sample" if provider == "xai"
                         else "vectorprobe.providers.sdk._send")
                 with patch(path, side_effect=failure):
                     def dispatch(saved, credential, *, timeout):

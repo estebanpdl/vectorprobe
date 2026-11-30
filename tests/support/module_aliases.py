@@ -33,6 +33,17 @@ MODULE_ALIASES = (
     ("vectorprobe.spend", "vectorprobe.accounting.spend"),
     ("vectorprobe.mistral_billing", "vectorprobe.accounting.mistral_billing"),
     ("vectorprobe.reconcile", "vectorprobe.accounting.reconcile"),
+    ("vectorprobe.gateway_catalog", "vectorprobe.providers.openrouter.catalog"),
+    ("vectorprobe.gateway_pool", "vectorprobe.providers.openrouter.pool"),
+    ("vectorprobe.gateway_search", "vectorprobe.providers.openrouter.search"),
+    ("vectorprobe.providers.xai_rpc", "vectorprobe.providers.xai.rpc"),
+    ("vectorprobe.providers.evidence", "vectorprobe.evidence.evidence"),
+    ("vectorprobe.providers.location_evidence", "vectorprobe.evidence.location_evidence"),
+    ("vectorprobe.providers.reasoning_evidence", "vectorprobe.evidence.reasoning_evidence"),
+    ("vectorprobe.providers.redaction", "vectorprobe.evidence.redaction"),
+    ("vectorprobe.providers.route_evidence", "vectorprobe.evidence.route_evidence"),
+    ("vectorprobe.providers.route_search", "vectorprobe.evidence.route_search"),
+    ("vectorprobe.providers.search_evidence", "vectorprobe.evidence.search_evidence"),
 )
 
 

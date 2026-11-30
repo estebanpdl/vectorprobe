@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from .schema import StudyError, integer, number, strings, table, text
 from ..model_metadata.family_rules import check_generation
-from .. import gateway_search
+from ..providers.openrouter import search as gateway_search
 
 
 # Endpoint and API identities shared by planning and the direct adapters.

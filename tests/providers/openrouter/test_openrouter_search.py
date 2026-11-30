@@ -8,16 +8,16 @@ from unittest.mock import Mock, patch
 
 import httpx
 
-from vectorprobe import gateway_catalog
+from vectorprobe.providers.openrouter import catalog as gateway_catalog
 from vectorprobe.cli import main
 from vectorprobe.reporting.exports import export_campaign
-from vectorprobe.gateway_search import FIELDS, TOOL, wire_fields
+from vectorprobe.providers.openrouter.search import FIELDS, TOOL, wire_fields
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.accounting.pricing import load_catalog, quote, snapshot
 from vectorprobe.providers.capabilities import assess
-from vectorprobe.providers.evidence import successful
+from vectorprobe.evidence.evidence import successful
 from vectorprobe.providers.requests import fixture_wire
-from vectorprobe.providers.route_evidence import gateway_mismatches
+from vectorprobe.evidence.route_evidence import gateway_mismatches
 from vectorprobe.providers.sdk import collect
 from vectorprobe.execution.runner import publish, resume
 from vectorprobe.configuration.schema import StudyError
@@ -145,7 +145,7 @@ class GatewaySearchTests(StudyCase):
         study = self.study(CFG.replace("web_search=[false,true]", "web_search=[true]"))
         legacy_fields = wire_fields(HISTORICAL)
         send = Mock(side_effect=AssertionError("unexpected dispatch"))
-        with patch("vectorprobe.gateway_search.wire_fields", return_value=legacy_fields):
+        with patch("vectorprobe.providers.openrouter.search.wire_fields", return_value=legacy_fields):
             old = compile_plan(study)
             with self.assertRaises(Interrupted):
                 publish(old, send, silent, fault=interrupt("after_admission"))

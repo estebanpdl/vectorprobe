@@ -9,7 +9,7 @@ import httpx
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from vectorprobe import gateway_catalog
+from vectorprobe.providers.openrouter import catalog as gateway_catalog
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.execution.campaign import preview
 from vectorprobe.cli import main
@@ -17,8 +17,8 @@ from vectorprobe.reporting.exports import CSV_NULL, export_campaign
 from vectorprobe.execution.journal import connect
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.accounting.pricing import load_catalog, quote, snapshot
-from vectorprobe.providers.evidence import successful
-from vectorprobe.providers.route_evidence import gateway_mismatches, serving_evidence
+from vectorprobe.evidence.evidence import successful
+from vectorprobe.evidence.route_evidence import gateway_mismatches, serving_evidence
 from vectorprobe.providers.sdk import collect
 from vectorprobe.execution.runner import publish, resume
 from vectorprobe.configuration.schema import StudyError

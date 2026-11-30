@@ -132,7 +132,7 @@ class ExtendedProviderTests(TestCase):
             rpc.with_call.assert_called_once()
 
     def test_omitted_search_evidence_remains_unknown_and_tool_errors_are_distinct(self):
-        from vectorprobe.providers.search_evidence import search_evidence
+        from vectorprobe.evidence.search_evidence import search_evidence
         for provider in MODELS:
             self.assertEqual(search_evidence(provider, {}, True)["observed"], "unknown")
         examples = {"mistral": {"outputs": [{"type":"tool.execution","name":"web_search","info":{"error":"timeout"}}]},

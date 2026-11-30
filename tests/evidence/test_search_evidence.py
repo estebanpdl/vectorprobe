@@ -4,9 +4,9 @@ from unittest import TestCase
 import httpx2
 
 from vectorprobe.providers.capabilities import ANTHROPIC_SEARCH, assess
-from vectorprobe.providers.evidence import successful
+from vectorprobe.evidence.evidence import successful
 from vectorprobe.providers.requests import fixture_wire
-from vectorprobe.providers.search_evidence import search_evidence
+from vectorprobe.evidence.search_evidence import search_evidence
 from tests.support.providers import BODIES, exchange, request
 from tests.support.search import MODELS, REDIRECT, URL, anthropic_response, gemini_response, openai_response
 

@@ -20,8 +20,8 @@ from .export_schema import (
 from .export_sources import source_projection
 from .export_xlsx import write_xlsx
 from ..execution.journal import FORMAT, check_directory, connect, encode, upgrade
-from ..providers.evidence import response_metadata
-from ..providers.reasoning_evidence import OPAQUE
+from ..evidence.evidence import response_metadata
+from ..evidence.reasoning_evidence import OPAQUE
 from ..execution.results import cell_records, revision_digests
 from ..configuration.schema import StudyError
 

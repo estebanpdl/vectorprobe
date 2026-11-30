@@ -10,7 +10,7 @@ from tests.network_guard import sitecustomize
 import httpx2
 from vectorprobe.auth.schema import AuthError, Credential
 from vectorprobe.providers import direct
-from vectorprobe.providers.redaction import MASK, sanitize
+from vectorprobe.evidence.redaction import MASK, sanitize
 from vectorprobe.providers.requests import PACKAGES
 from vectorprobe.providers.sdk import collect
 from vectorprobe.providers.transport import Exchange

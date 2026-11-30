@@ -81,13 +81,13 @@ class OfflineEntrypointTests(StudyCase):
             (sys.executable, os.environ, ROOT / "src"), (str(python), env, prefix),
         ):
             with self.subTest(module_identity=str(package_root)):
-                self.child([interpreter, aliases, str(package_root)], child_env)
+                self.child([interpreter, "-P", aliases, str(package_root)], child_env)
         # The worker, catalog loaders and reader assets must resolve inside the wheel.
         probe = PROBE + """
 import json
 from hashlib import sha256
 from importlib.resources import files
-from vectorprobe import gateway_catalog
+from vectorprobe.providers.openrouter import catalog as gateway_catalog
 from vectorprobe.accounting import pricing
 from vectorprobe.providers import worker
 prefix = Path(sys.argv[1])

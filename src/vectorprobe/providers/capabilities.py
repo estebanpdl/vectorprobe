@@ -1,6 +1,6 @@
 """Versioned qualification of direct request shapes against offline fixtures."""
 
-from .. import gateway_catalog, gateway_search
+from .openrouter import catalog as gateway_catalog, search as gateway_search
 from ..model_metadata.family_rules import check_generation
 from ..planning.request_policy import effective_generation
 from ..configuration.schema import StudyError

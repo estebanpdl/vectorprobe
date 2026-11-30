@@ -1,6 +1,6 @@
 import json
 
-from vectorprobe import gateway_catalog as gateway
+from vectorprobe.providers.openrouter import catalog as gateway
 from . import BASE, FIXTURE_ROOT, ROW
 
 

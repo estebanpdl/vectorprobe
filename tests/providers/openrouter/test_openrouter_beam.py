@@ -162,7 +162,7 @@ class BeamTests(StudyCase):
         previous = self.study(config + f'\n[budget]\nprice_catalog="{PREVIOUS_CATALOG.as_posix()}"\n')
         old_tool = {"type": "openrouter:web_search", "parameters": {
             "engine": "exa", "mode": "fast", "max_uses": 1, "max_results": 1}}
-        with patch("vectorprobe.gateway_search.wire_fields", return_value={
+        with patch("vectorprobe.providers.openrouter.search.wire_fields", return_value={
                 "tools": [old_tool], "tool_choice": "auto", "max_tool_calls": 1}):
             old = compile_plan(replace(previous, targets=(previous.targets[-1],)))
             publish(old, Mock(side_effect=lambda wire: http_body("openrouter", "tools" in wire)), silent)

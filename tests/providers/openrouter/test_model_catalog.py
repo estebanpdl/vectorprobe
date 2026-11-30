@@ -5,12 +5,12 @@ import io
 import json
 from unittest.mock import Mock, patch
 
-from vectorprobe import gateway_catalog as gateway
+from vectorprobe.providers.openrouter import catalog as gateway
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.accounting.pricing import load_catalog, quote, snapshot
-from vectorprobe.providers.route_evidence import gateway_mismatches
+from vectorprobe.evidence.route_evidence import gateway_mismatches
 from vectorprobe.execution.runner import publish
 from vectorprobe.configuration.schema import StudyError
 from tests.support import BASE, ROW, StudyCase, forbid_provider_key_reads

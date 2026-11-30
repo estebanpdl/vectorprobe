@@ -9,7 +9,7 @@ from vectorprobe.auth import protection
 from vectorprobe.auth.commands import required_credentials
 from vectorprobe.auth.schema import AuthError
 from vectorprobe.providers.direct import dispatch_once
-from vectorprobe.providers.redaction import sanitize
+from vectorprobe.evidence.redaction import sanitize
 from vectorprobe.configuration.settings import ENDPOINTS
 
 PROMPT = "What color is a clear daytime sky? Answer in one word."

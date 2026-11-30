@@ -7,11 +7,11 @@ import os
 
 from ..auth.protection import sync_directory
 from .journal import encode, timestamp
-from ..providers.evidence import response_metadata
-from ..providers.location_evidence import location_record
-from ..providers.route_evidence import executed_engines, gateway_mismatches, gateway_route, serving_evidence
-from ..providers.search_evidence import search_evidence, search_record
-from ..providers.reasoning_evidence import reasoning_record
+from ..evidence.evidence import response_metadata
+from ..evidence.location_evidence import location_record
+from ..evidence.route_evidence import executed_engines, gateway_mismatches, gateway_route, serving_evidence
+from ..evidence.search_evidence import search_evidence, search_record
+from ..evidence.reasoning_evidence import reasoning_record
 from ..accounting.spend import outstanding
 
 
