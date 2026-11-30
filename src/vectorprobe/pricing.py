@@ -7,6 +7,7 @@ import json
 from operator import itemgetter
 from pathlib import Path
 
+from .resources import RESOURCE_ROOT
 from .schema import StudyError
 from .settings import ENDPOINTS
 from .gateway_catalog import price_entry
@@ -15,7 +16,7 @@ from .gateway_search_prices import search_price
 from .request_policy import effective_generation
 
 
-BUILTIN = Path(__file__).with_name("prices.json")
+BUILTIN = RESOURCE_ROOT / "pricing" / "prices.json"
 INPUT_RATES = {"openai": ("input", "cached", "write_short", "write_long"),
                "anthropic": ("input", "cached", "write_short", "write_long"),
                "gemini": ("input", "cached"), "xai": ("input", "cached"),

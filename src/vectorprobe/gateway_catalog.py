@@ -10,13 +10,14 @@ from tempfile import NamedTemporaryFile
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
+from .resources import RESOURCE_ROOT
 from .schema import StudyError
 from .reasoning_modes import gateway_modes
 from . import gateway_search
 
 
 ROOT = "https://openrouter.ai/api/v1"
-BUNDLED = Path(__file__).with_name("openrouter-models.json")
+BUNDLED = RESOURCE_ROOT / "openrouter" / "openrouter-models.json"
 LITERAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*(?::[a-z0-9_-]+)?")
 SEARCH_SOURCE = "https://openrouter.ai/docs/guides/features/server-tools/web-search"
 
@@ -66,7 +67,7 @@ def _listed_alias(row, model):
 
 @cache
 def _archived_aliases():
-    path = Path(__file__).with_name("openrouter-model-aliases.json")
+    path = RESOURCE_ROOT / "openrouter" / "openrouter-model-aliases.json"
     return json.loads(path.read_text("utf-8"))
 
 

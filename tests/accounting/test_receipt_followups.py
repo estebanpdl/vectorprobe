@@ -8,14 +8,14 @@ from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.journal import connect
 from vectorprobe.planner import compile_plan
-from vectorprobe.pricing import load_catalog, quote, snapshot
+from vectorprobe.pricing import BUILTIN, load_catalog, quote, snapshot
 from vectorprobe.providers.evidence import successful
 from vectorprobe.providers.route_evidence import gateway_route, reported_charge
 from vectorprobe.reconcile import reconcile
 from vectorprobe.runner import publish
 from vectorprobe.schema import StudyError
 from vectorprobe.usage import account
-from tests.support import ROOT, StudyCase
+from tests.support import StudyCase
 from tests.support.campaigns import original_records, records, silent
 from tests.support.openrouter import BEAM, NEBIUS, SKY
 from tests.support.providers import KEYS, MODELS, http_body, target
@@ -29,7 +29,7 @@ ALIAS = BEAM + "-20261016"
 
 class ReceiptTests(StudyCase):
     def test_both_allowances_follow_the_model_and_route_and_leave_bounds_alone(self):
-        catalog = load_catalog(ROOT / "src/vectorprobe/prices-2026-11-27.2.json")
+        catalog = load_catalog(BUILTIN.with_name("prices-2026-11-27.2.json"))
         for cell in compile_plan(self.study(BEAM_MATRIX)).cells:
             req = cell.request | {"prompt": SKY, "system_prompt": None}
             prices = snapshot(catalog, req)

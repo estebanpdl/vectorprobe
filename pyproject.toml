@@ -34,5 +34,5 @@ app = ["streamlit==1.66.1", "pandas==3.0.6"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-vectorprobe = ["prices.json", "prices-*.json", "openrouter-models.json", "openrouter-model-aliases.json"]
+"vectorprobe.resources" = ["pricing/*.json", "openrouter/*.json"]
 "vectorprobe.app.streamlit_app" = [".streamlit/config.toml", "theme/*.css", "static/fonts/*.woff2", "static/fonts/LICENSES/*.txt"]
