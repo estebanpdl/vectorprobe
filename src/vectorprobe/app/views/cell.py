@@ -15,10 +15,30 @@ from ..text import inline_text, neutralize_markdown
 
 GAP_COPY = {
     "incomplete": "The response contained search results but no final answer.",
-    "received_error": "The provider returned an error. No answer was recorded.",
     "unverified": "This cell was admitted to the study and was never sent.",
     "unsupported": "This cell was admitted to the study and was never sent.",
 }
+ERROR_SOURCE_FIELDS = (
+    "http_status", "provider_error_type", "provider_error_code", "upstream_error_code", "upstream_provider",
+)
+
+_error_message = st.components.v2.component(
+    "provider_error_message",
+    html='<pre data-testid="provider-error-message"></pre>',
+    css="""
+pre {
+    margin: 0;
+    font: inherit;
+    white-space: break-spaces;
+    overflow-wrap: anywhere;
+}
+""",
+    js="""
+export default function ({ parentElement, data }) {
+    parentElement.querySelector("pre").textContent = data.message;
+}
+""",
+)
 
 
 def provider_default_note(cell: dict) -> str | None:
@@ -102,18 +122,59 @@ def _details(cell):
                 st.text(f"{label} · {value:,}" if isinstance(value, int) else f"{label} · {value}")
 
 
-def _gap(cell, label):
+def _error_field_sources(cell, message_field):
+    evidence = cell.get("provider_error_evidence") or {}
+    lines = []
+    for field in (*ERROR_SOURCE_FIELDS, message_field):
+        value = cell.get(field)
+        if value is None:
+            continue
+        parts = [field]
+        if path := evidence.get(field, {}).get("path"):
+            parts.append(path)
+        if field != message_field:
+            parts.append(str(value))
+        lines.append(" · ".join(parts))
+    if lines:
+        with st.expander("Error field sources"), st.container(gap="xsmall"):
+            for line in lines:
+                st.text(line)
+
+
+def show_error(cell: dict, *, key: str) -> None:
+    secondary_text("The provider returned an error.")
+    http_status = cell.get("http_status")
+    diagnostics = [f"HTTP {http_status}"] if http_status is not None else []
+    if (error_type := cell.get("provider_error_type")) is not None:
+        diagnostics.append(str(error_type))
+    # A numeric code can repeat the HTTP status. Both fields remain visible in the sources.
+    if (code := cell.get("provider_error_code")) is not None and code != http_status:
+        diagnostics.append(str(code))
+    provider = cell.get("upstream_provider")
+    if (upstream_code := cell.get("upstream_error_code")) is not None:
+        diagnostics.append(f"{upstream_code} ({provider})" if provider else str(upstream_code))
+    elif provider is not None:
+        diagnostics.append(f"upstream provider {provider}")
+    if diagnostics:
+        st.text(" · ".join(diagnostics))
+    if (attempts := cell.get("attempt_count")) is not None:
+        st.text(f"Attempts · {attempts:,}")
+    message_field = "provider_error_message" if cell.get("provider_error_message") is not None else "error_message"
+    if (message := cell.get(message_field)) is not None:
+        # Streamlit's native text element trims indentation and trailing newlines.
+        _error_message(data={"message": message}, key=f"provider-error-message-{key}")
+    _error_field_sources(cell, message_field)
+
+
+def _gap(cell, label, key):
     st.markdown(f"**{inline_text(label)}**")
     status = cell["status"]
+    if status == "received_error":
+        show_error(cell, key=key)
+        return
     if status in GAP_COPY:
         secondary_text(GAP_COPY[status])
-    if status == "received_error":
-        diagnostics = [status]
-        if (http_status := cell.get("http_status")) is not None:
-            diagnostics.append(f"HTTP {http_status}")
-        diagnostics.append(cell.get("error_class") or "unclassified")
-        st.text(" · ".join(diagnostics))
-    if status in NOT_SENT or status == "received_error":
+    if status in NOT_SENT:
         if (attempts := cell.get("attempt_count")) is not None:
             st.text(f"Attempts · {attempts:,}")
     for message in dict.fromkeys((cell.get("reason"), cell.get("error_message"))):
@@ -181,7 +242,7 @@ def show_cell(
             st.markdown(neutralize_markdown(answer))
     else:
         with st.container(border=True, key=f"gap-{key}"):
-            _gap(cell, label)
+            _gap(cell, label, key)
             if status == "answered":
                 secondary_text("Answer text was unavailable in this export.")
 

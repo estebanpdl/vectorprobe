@@ -1,4 +1,5 @@
 from importlib.util import find_spec
+import json
 import os
 from pathlib import Path
 import sys
@@ -74,6 +75,13 @@ class ReaderViewTests(TestCase):
 
     def _headings(self, app):
         return [item.value.removeprefix("### ") for item in app.markdown if item.value.startswith("### ")]
+
+    def _error_messages(self, app):
+        return [
+            json.loads(element.proto.json)["message"]
+            for element in app.get("bidi_component")
+            if element.proto.component_name == "provider_error_message"
+        ]
 
     def _secondary_notes(self, app):
         prefix = ":small[:gray["
@@ -188,6 +196,117 @@ class ReaderViewTests(TestCase):
         self.assertTrue(any("precision unknown" in note for note in notes))
         self.assertTrue(any(note.startswith("Repetition 3") for note in notes))
         self.assertIn(gap["reason"], [item.value for item in app.text])
+
+    def test_read_shows_reported_error_shapes_and_field_sources(self):
+        from vectorprobe.evidence.provider_errors import ERROR_FIELDS
+
+        message = (
+            '    server detail\nroot cause\n'
+            '<img src="https://example.org/p.png"> · [help](https://example.org/)\n\n'
+        )
+        defaults = dict.fromkeys(ERROR_FIELDS) | dict(
+            schema_version=7, search_location_profile=None, search_location_requested=None,
+            search_location_reported=None, search_location_evidence=None,
+        )
+        code_path = "$.error.code"
+        message_path = "$.error.message"
+        upstream_path = "$.error.metadata.provider_error_code"
+        provider_path = "$.error.metadata.provider_name"
+        shapes = (
+            (403, {"provider_error_code": (code_path, 403)}, "HTTP 403"),
+            (403, {"provider_error_code": (code_path, 403),
+                   "upstream_error_code": (upstream_path, "data_inspection_failed"),
+                   "upstream_provider": (provider_path, "Alibaba")},
+             "HTTP 403 · data_inspection_failed (Alibaba)"),
+            (200, {"provider_error_code": (code_path, "image_content_policy_violation"),
+                   "provider_error_type": ("$.error_type", "content_policy_violation")},
+             "HTTP 200 · content_policy_violation · image_content_policy_violation"),
+            (429, {"provider_error_code": (code_path, 429), "upstream_provider": (provider_path, "Alibaba")},
+             "HTTP 429 · upstream provider Alibaba"),
+        )
+        rows = []
+        for rep, (status, fields, _) in enumerate(shapes, 1):
+            reported = fields | {"provider_error_message": (message_path, message)}
+            evidence = {name: {"path": path, "value": value} for name, (path, value) in reported.items()}
+            values = {name: str(value) for name, (_, value) in reported.items()}
+            values["provider_error_evidence"] = json.dumps(evidence)
+            for language in ("en", "es"):
+                rows.append(self._question_cell(
+                    language, f"{language}-error-{rep}", **(defaults | values), search_requested=False,
+                    repetition_index=rep, status="received_error", answer=None,
+                    http_status=status, attempt_count=1, error_class="terminal",
+                    reason="Inferred explanation", error_message="SDK message",
+                ))
+        write_pair(self.study, "study-errors", rows)
+
+        for rep, (status, fields, summary) in enumerate(shapes, 1):
+            with self.subTest(rep=rep):
+                app = self._read([str(self.study)], {"rep": str(rep)})
+                self.assertIn("The provider returned an error.", self._secondary_notes(app))
+                text = [item.value for item in app.text]
+                self.assertIn(summary, text)
+                self.assertIn("Attempts · 1", text)
+                self.assertEqual(self._error_messages(app), [message, message])
+                details = next(item for item in app.expander if item.label == "Error field sources")
+                origins = [item.value for item in details.text]
+                self.assertEqual(len(origins), len(fields) + 2)
+                self.assertIn(f"http_status · {status}", origins)
+                self.assertIn(f"provider_error_message · {message_path}", origins)
+                for name, (path, value) in fields.items():
+                    self.assertIn(f"{name} · {path} · {value}", origins)
+                for omitted in ("received_error", "terminal", "Inferred explanation", "SDK message"):
+                    self.assertNotIn(omitted, "\n".join(text))
+                self.assertFalse(any(message in item.value for item in app.markdown))
+
+    def test_legacy_error_keeps_the_recorded_message_and_http_status(self):
+        message = "    Recorded error.\r\nDetails\r\n\r\n"
+        write_pair(self.study, "study-old-error", [
+            self._question_cell("en", "legacy", status="received_error", answer=None, http_status=429,
+                                error_message=message, error_class="transient"),
+        ])
+        app = self._read([str(self.study)])
+        text = [item.value for item in app.text]
+        self.assertIn("HTTP 429", text)
+        self.assertEqual(self._error_messages(app), [message])
+        self.assertIn("http_status · 429", text)
+        self.assertIn("error_message", text)
+        self.assertTrue(all("transient" not in value and "provider_error_code" not in value for value in text))
+
+    def test_coverage_error_details_follow_the_repetition_to_open(self):
+        from streamlit.testing.v1 import AppTest
+
+        message = "    upstream detail\nroot cause\n\n"
+        write_pair(self.study, "study-error", [
+            self._question_cell("en", "answer", repetition_index=1, http_status=None,
+                                upstream_error_code=None, upstream_provider=None, error_message=None),
+            self._question_cell("en", "error", repetition_index=2, status="received_error", answer=None,
+                                http_status=403, upstream_error_code="data_inspection_failed",
+                                upstream_provider="Alibaba", error_message=message),
+        ])
+        app = AppTest.from_string(f"""
+from pathlib import Path
+import streamlit as st
+from vectorprobe.app.data import load_study
+from vectorprobe.app.views.coverage import show
+show(load_study(Path({str(self.study)!r})), lambda link: st.text(link["rep"]), True)
+""")
+        with sitecustomize.loopback_tcp():
+            app.run()
+            app.segmented_control(key="coverage-rep-0").set_value(2).run()
+        self.assertEqual(app.dataframe[0].value.iloc[0]["EN +/+"], "●✕")
+        # AppTest has no cell selection action. Send the same positional state as the ledger.
+        state = app._tree.get_widget_states()
+        widget = state.widgets.add()
+        widget.id = app.dataframe[0].proto.id
+        widget.string_value = json.dumps({"selection": {"cells": [[0, "EN +/+"]]}})
+        with sitecustomize.loopback_tcp():
+            app._run(widget_state=state)
+        self.assertFalse(app.exception)
+        self.assertFalse(any(item.value == "2" for item in app.text))
+        self.assertIn("HTTP 403 · data_inspection_failed (Alibaba)", [item.value for item in app.text])
+        self.assertEqual(self._error_messages(app), [message])
+        self.assertIn("Repetition 2", next(item.value for item in app.text if "sample/model" in item.value))
+        self.assertEqual(app.button(key="coverage-open-error").label, "Open in Read")
 
     def test_coverage_keeps_distinct_routes_severity_and_additional_takes(self):
         from streamlit.testing.v1 import AppTest
