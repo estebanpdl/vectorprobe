@@ -9,13 +9,14 @@ import tomllib
 import pandas as pd
 import streamlit as st
 
-from ..coordinates import Condition, ModelRoute, cell_link, language_name, select_question, study_questions
+from ..coordinates import Condition, ModelRoute, cell_link, language_name, select_question, study_questions, take_picker_key
 from ..data import StudyData
 from ..presentation import (
     MATRIX_CONDITION_WIDTH, MATRIX_ROUTE_WIDTH, MATRIX_ROW_HEIGHT, OTHER_OUTCOME, OUTCOMES,
     counts_line, is_visible, question_panel, secondary_text,
 )
 from ..streamlit_app import APP_DIR
+from .cell import show_error
 
 
 LEDGER_PRECISION_WIDTH = 76
@@ -117,6 +118,21 @@ def _ledger_slot(study, question, route, condition, reps, show_not_sent):
     return summary, max(outcomes, key=lambda outcome: outcome.severity, default=None)
 
 
+def _clear_selection() -> None:
+    st.session_state["coverage-navigation"] = st.session_state.get("coverage-navigation", 0) + 1
+
+
+@st.dialog("Error details", width="medium", on_dismiss=_clear_selection)
+def _show_error_details(take, target, condition, link, open_cell):
+    route = ModelRoute.from_coordinate(target)
+    st.text(f"{route.ledger_label()} · {condition.description()} · Repetition {target.repetition:,}")
+    show_error(take.cell)
+    if st.button("Open in Read", key="coverage-open-error"):
+        st.session_state.pop(take_picker_key(target), None)
+        _clear_selection()
+        open_cell(link)
+
+
 def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not_sent: bool) -> None:
     st.title("Coverage")
     questions = study_questions(study)
@@ -145,12 +161,12 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
     reps = question.repetitions()
     rep = st.segmented_control(
         "Repetition to open", reps, default=reps[0], required=True, key=f"coverage-rep-{index}",
-        help="Each ledger cell lists repetitions in order. Selecting a cell opens this repetition in Read.",
+        help="Selecting a cell opens this repetition in Read. An error opens its details first.",
     )
     rep_order = ", ".join(f"{value:,}" for value in reps)
     secondary_text(
         f"Columns show language, search, then reasoning (+/−). Repetitions left to right · {rep_order}. "
-        "+n = additional takes."
+        "+n = additional takes. Select an error to see its details."
     )
     secondary_text(
         " · ".join(f"{outcome.glyph} {outcome.label}" for outcome in (*OUTCOMES.values(), OTHER_OUTCOME))
@@ -203,10 +219,13 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
         target = question.coordinate(condition.query, visible_routes[row], condition.search, condition.reasoning, rep)
         takes = study.takes.get(target, ())
         if takes and is_visible(takes[0], show_not_sent):
-            st.session_state["coverage-navigation"] = generation + 1
             link = cell_link(target, question)
             if len(questions) > 1:
                 link["question"] = question.label()
-            open_cell(link)
+            if takes[0].cell["status"] == "received_error":
+                _show_error_details(takes[0], target, condition, link, open_cell)
+            else:
+                _clear_selection()
+                open_cell(link)
         else:
             st.info(f"No visible export row for repetition {rep:,} at this selection.")

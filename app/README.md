@@ -4,7 +4,9 @@ From the repository root, install the optional dependencies with `python -m pip 
 
 The first visit follows your system's Light or Dark setting. Open the menu in the upper right to select **Light**, **Dark** or **System**. The browser remembers the selection for that page.
 
-Read opens on the first question and selects the first axis with at least two values, checking Language, Search, Reasoning and Model in order. Values follow campaign and admission order. Two values appear side by side. With three or more, choose which two to compare. Coverage uses the same condition order and opens a selected cell and repetition in Read.
+Read opens on the first question and selects the first axis with at least two values, checking Language, Search, Reasoning and Model in order. Values follow campaign and admission order. Two values appear side by side. With three or more, choose which two to compare. Error cards show the recorded HTTP status, provider fields and message when available. Expand **Error field sources** to see which fields and response paths supplied the values.
+
+Coverage uses the same condition order and opens a selected cell and repetition in Read. Selecting an error opens its details first. Choose **Open in Read** to see the full cell.
 
 Sources groups cited, returned and media rows from the default takes by exported domain. Filter by condition, model route and evidence kind, then select a domain to see its repetition matrix and source rows. Select a row and choose **Open in Read** to view that take. Titles and URLs are plain text.
 
