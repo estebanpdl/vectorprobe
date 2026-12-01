@@ -18,7 +18,9 @@ GAP_COPY = {
     "unverified": "This cell was admitted to the study and was never sent.",
     "unsupported": "This cell was admitted to the study and was never sent.",
 }
-ERROR_FIELDS = ("http_status", "provider_error_type", "provider_error_code", "upstream_error_code", "upstream_provider")
+ERROR_SOURCE_FIELDS = (
+    "http_status", "provider_error_type", "provider_error_code", "upstream_error_code", "upstream_provider",
+)
 
 
 def provider_default_note(cell: dict) -> str | None:
@@ -105,7 +107,7 @@ def _details(cell):
 def _error_field_sources(cell, message_field):
     evidence = cell.get("provider_error_evidence") or {}
     lines = []
-    for field in (*ERROR_FIELDS, message_field):
+    for field in (*ERROR_SOURCE_FIELDS, message_field):
         value = cell.get(field)
         if value is None:
             continue
@@ -116,8 +118,9 @@ def _error_field_sources(cell, message_field):
             parts.append(str(value))
         lines.append(" · ".join(parts))
     if lines:
-        with st.expander("Error field sources"):
-            st.text("\n".join(lines))
+        with st.expander("Error field sources"), st.container(gap="xsmall"):
+            for line in lines:
+                st.text(line)
 
 
 def show_error(cell: dict) -> None:
@@ -133,7 +136,7 @@ def show_error(cell: dict) -> None:
     if (upstream_code := cell.get("upstream_error_code")) is not None:
         diagnostics.append(f"{upstream_code} ({provider})" if provider else str(upstream_code))
     elif provider is not None:
-        diagnostics.append(str(provider))
+        diagnostics.append(f"upstream provider {provider}")
     if diagnostics:
         st.text(" · ".join(diagnostics))
     if (attempts := cell.get("attempt_count")) is not None:

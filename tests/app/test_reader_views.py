@@ -211,6 +211,8 @@ class ReaderViewTests(TestCase):
             (200, {"provider_error_code": (code_path, "image_content_policy_violation"),
                    "provider_error_type": ("$.error_type", "content_policy_violation")},
              "HTTP 200 · content_policy_violation · image_content_policy_violation"),
+            (429, {"provider_error_code": (code_path, 429), "upstream_provider": (provider_path, "Alibaba")},
+             "HTTP 429 · upstream provider Alibaba"),
         )
         rows = []
         for rep, (status, fields, _) in enumerate(shapes, 1):
@@ -233,7 +235,8 @@ class ReaderViewTests(TestCase):
                 self.assertIn("Attempts · 1", text)
                 self.assertIn(message, text)
                 details = next(item for item in app.expander if item.label == "Error field sources")
-                origins = details.text[0].value.splitlines()
+                origins = [item.value for item in details.text]
+                self.assertEqual(len(origins), len(fields) + 2)
                 self.assertIn(f"http_status · {status}", origins)
                 self.assertIn(f"provider_error_message · {message_path}", origins)
                 for name, (path, value) in fields.items():
@@ -251,7 +254,8 @@ class ReaderViewTests(TestCase):
         text = [item.value for item in app.text]
         self.assertIn("HTTP 429", text)
         self.assertIn("Recorded error.", text)
-        self.assertIn("http_status · 429\nerror_message", text)
+        self.assertIn("http_status · 429", text)
+        self.assertIn("error_message", text)
         self.assertTrue(all("transient" not in value and "provider_error_code" not in value for value in text))
 
     def test_coverage_error_details_follow_the_repetition_to_open(self):
