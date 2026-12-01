@@ -11,6 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import streamlit as st
 
+from ..evidence.provider_errors import ERROR_FIELDS, ERROR_VALUES
 from ..reporting.export_schema import COLUMNS_BY_VERSION, COLUMNS_V4
 
 
@@ -110,10 +111,12 @@ def _read_pair(pair):
             raise ExportError(f"Unknown export schema in {pair.campaign}: expected an integer schema_version.")
         versions = parquet.read(columns=["schema_version"]).column(0).unique().to_pylist()
         if versions and (len(versions) != 1 or versions[0] not in COLUMNS_BY_VERSION):
-            raise ExportError(f"Unknown export schema in {pair.campaign}: expected 4, 5 or 6, found {versions}.")
-        if versions == [6] and not {"search_location_profile", "search_location_requested",
-                                     "search_location_reported", "search_location_evidence"} <= names:
+            raise ExportError(f"Unknown export schema in {pair.campaign}: expected 4 through 7, found {versions}.")
+        if versions and versions[0] >= 6 and not {"search_location_profile", "search_location_requested",
+                                                  "search_location_reported", "search_location_evidence"} <= names:
             raise ExportError(f"Missing search location columns in {pair.campaign}.")
+        if versions == [7] and not set(ERROR_FIELDS) <= names:
+            raise ExportError(f"Missing provider error columns in {pair.campaign}.")
         if not versions:
             legacy = {column.name for column in COLUMNS_V4}
             schemas = [{column.name for column in cols} for cols in COLUMNS_BY_VERSION.values()]
@@ -133,6 +136,14 @@ def _structured(value):
     return json.loads(value) if isinstance(value, str) else value
 
 
+def _read_error_fields(record):
+    evidence = _structured(record.get("provider_error_evidence"))
+    record["provider_error_evidence"] = evidence
+    for name in ERROR_VALUES:
+        # The evidence retains the original JSON type of a numeric or string code.
+        record[name] = evidence[name]["value"] if evidence and name in evidence else record.get(name)
+
+
 def coordinate(cell: dict) -> Coordinate:
     condition = cell["reasoning_condition"]
     arm = "default" if condition == "provider_default" else condition or "unknown"
@@ -142,8 +153,8 @@ def coordinate(cell: dict) -> Coordinate:
         evidence = _structured(cell.get("search_location_evidence")) or {}
         fields = tuple(sorted((requested or {}).items()))
         profile = cell.get("search_location_profile")
-        if evidence.get("disposition") == "historical_us_default":
-            historical = "historical_us_default"
+        if evidence.get("disposition") in ("historical_us_default", "historical_unverified"):
+            historical = evidence["disposition"]
         if cell["schema_version"] < 6:
             if cell["provider"] == "openai":
                 historical = ("historical_us_default" if cell.get("search_mechanism") == "web_search"
@@ -178,9 +189,14 @@ def _load(fingerprint):
             jobs[job] = cell
             study_ids.add(cell["study_id"])
             cell.setdefault("listed_route_precision", None)
+            _read_error_fields(cell)
+            for attempt in cell.get("attempts") or ():
+                _read_error_fields(attempt)
             key = (cell["run_id"], job, cell["attempt_id"])
             # A journal export and a combined selection can contain the same receipt.
-            by_coordinate[coordinate(cell)].setdefault(key, Take(pair.campaign, cell))
+            group = by_coordinate[coordinate(cell)]
+            if key not in group or cell["schema_version"] > group[key].cell["schema_version"]:
+                group[key] = Take(pair.campaign, cell)
         for source in sources:
             job = source["job_id"]
             cell = jobs.get(job)

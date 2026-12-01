@@ -219,7 +219,7 @@ class SearchLocationTests(StudyCase):
             path = self.root / ("sample." + ext)
             export_campaign(directory, path)
             row, = (csv_rows(path) if ext == "csv" else xlsx_rows(path) if ext == "xlsx" else pq.read_table(path).to_pylist())
-            self.assertEqual((int(row["schema_version"]), row["search_location_profile"]), (6, "city"))
+            self.assertEqual((int(row["schema_version"]), row["search_location_profile"]), (7, "city"))
             self.assertEqual(json.loads(row["search_location_requested"]), CITY)
             self.assertIn(row["search_location_reported"], (None, CSV_NULL))
             self.assertEqual(json.loads(row["search_location_evidence"]), evidence)

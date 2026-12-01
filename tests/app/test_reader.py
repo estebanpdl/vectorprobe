@@ -152,6 +152,33 @@ class ReaderDataTests(TestCase):
         with self.assertRaisesRegex(self.data.ExportError, "Unknown export schema"):
             self.data.load_study(self.study)
 
+    def test_newer_duplicate_exposes_typed_error_evidence_and_legacy_nulls(self):
+        from vectorprobe.evidence.provider_errors import ERROR_FIELDS
+
+        old = cell(status="received_error", answer=None, search_requested=False)
+        other = cell(job="other", status="pending")
+        evidence = {"provider_error_code": {"path": "$.error.code", "value": 403}}
+        fields = dict.fromkeys(ERROR_FIELDS) | {"provider_error_code": "403", "provider_error_evidence": json.dumps(evidence)}
+        new = old | fields | dict(schema_version=7, search_location_profile=None, search_location_requested=None,
+                                  search_location_reported=None, search_location_evidence=None, attempts=[fields])
+        write_pair(self.study, "a-historical", [old, other])
+        write_pair(self.study, "z-current", [new])
+        data = self.data.load_study(self.study)
+        take, = data.takes[self.data.coordinate(old)]
+        self.assertEqual(take.campaign, "z-current")
+        for item in (take.cell, take.cell["attempts"][0]):
+            self.assertEqual(item["provider_error_code"], 403)
+            self.assertEqual(item["provider_error_evidence"], evidence)
+        self.assertTrue(all(data.takes[self.data.coordinate(other)][0].cell[key] is None for key in ERROR_FIELDS))
+        old_location = cell(provider="openai", search_mechanism=None)
+        refreshed = old_location | {"schema_version": 7, "search_location_profile": None,
+                                    "search_location_evidence": '{"disposition":"historical_unverified"}'}
+        self.assertEqual(self.data.coordinate(old_location), self.data.coordinate(refreshed))
+        del new["provider_error_evidence"]
+        write_pair(self.study, "z-current", [new])
+        with self.assertRaisesRegex(self.data.ExportError, "Missing provider error"):
+            self.data.load_study(self.study)
+
     def test_three_schema_versions_preserve_location_arms_and_per_take_source_joins(self):
         def current(run, profile, fields, disposition, **changes):
             evidence = {"disposition": disposition, "search_observed": "used", "native_comparison": True}

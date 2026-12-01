@@ -33,7 +33,7 @@ Export schema version 4 adds the OpenRouter search settings from the saved reque
 
 Later schema 4 writers append `listed_route_precision` after `attempts`. It records a recognized precision suffix on the preferred OpenRouter endpoint in the dated snapshot. Earlier schema 4 tables omit this column.
 
-Schema 5 records the saved pool and serving evidence. Schema 6 adds search location to the cell table for new campaigns. Read-only exports use the campaign's saved version. A compatible admission of a new search-location cell advances an older campaign to schema 6. A fallback-only addition advances schema 4 to at least schema 5. The companion source table joins on the selected `run_id`, `job_id` and `attempt_id`.
+Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. New campaigns use schema 7. Exports use the saved schema by default. Pass `--latest-schema` to export older journals in the current format. A compatible addition with search location advances older admissions to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5. The companion source table joins on the selected `run_id`, `job_id` and `attempt_id`.
 
 | Schema 6 column | Interpretation |
 | --- | --- |
@@ -61,7 +61,7 @@ The result JSONL carries the same selected-attempt difference and precision. Its
 
 | Columns in file order | Type | Meaning and source |
 | --- | --- | --- |
-| `schema_version` | Integer | Version 4 of the analytical export. The journal and JSONL projections retain their own versions. |
+| `schema_version` | Integer | Cell export schema. Journal and JSONL formats have independent versions. |
 | `study_id`, `query_id`, `language`, `narrative` | Text | Study and query identifiers, language, and the study-supplied narrative label. Pair translations using the study's intended prompt mapping. |
 | `prompt`, `system_prompt` | Text | Frozen user and optional system instructions from the effective request. |
 | `provider`, `requested_model`, `returned_model`, `returned_model_version` | Text | Assigned adapter and model, followed by the model and version the provider actually reported. Either returned field can be absent. |
@@ -77,6 +77,26 @@ The result JSONL carries the same selected-attempt difference and precision. Its
 | `search_requested`, `search_observed` | Flag, text | Assigned search condition and evidence of tool use in the receipt. |
 | `reasoning_requested`, `reasoning_condition`, `echoed_effort`, `reasoning_observed` | Flag, text, text, text | Explicit binary assignment, saved condition (on, off or provider_default), returned effort and observed reasoning use. An omitted assignment has a null flag. |
 | `status`, `finish_reason`, `reason`, `error_class` | Text | Normalized cell outcome, provider finish reason, outcome explanation and error classification. Correctness is assessed by the study. |
+
+### Reported errors (schema 7)
+
+The seven columns immediately after `error_class` describe the selected attempt. Each entry in `attempts` also has these columns and its own retry class. Only a received error contributes values. A successful replacement can therefore have null error fields while its earlier attempt retains the original rejection.
+
+| Column | Source |
+| --- | --- |
+| `provider_error_code` | `$.error.code` in a nested error, or `$.code` in a flat Mistral error or xAI gRPC status body. |
+| `provider_error_type` | `$.error.type` for a nested OpenAI, Anthropic, Mistral or OpenRouter error. Gemini supplies `$.error.status`. A flat Mistral error can supply `$.type`. A response can supply `$.error_type` when its nested type is absent or null. |
+| `upstream_error_code` | OpenRouter's `$.error.metadata.provider_error_code`. |
+| `upstream_provider` | OpenRouter's `$.error.metadata.provider_name`. An endpoint pin or serving-route observation provides no value here. |
+| `provider_error_message` | `$.error.message` in a nested error, or `$.message` in a flat Mistral or xAI body. Whitespace and casing are preserved. |
+| `sdk_error_type` | `sdk_receipt.sdk_error.type` in the saved attempt observation, when the client recorded an exception. |
+| `provider_error_evidence` | JSON object keyed by column name. Each entry holds `path` and the original typed `value`. Paths starting with `$` address the raw response body. A present null has an entry with a null value. An absent field has no entry. |
+
+The six scalar columns use text in CSV, XLSX and Parquet so integer and string codes share a column. The evidence distinguishes the integer `403` from the string `"403"`. The JSONL projections and reader expose the original types. Missing values stay null, including when only an HTTP status or SDK diagnostic is available.
+
+When a saved pre-location OpenAI admission contains no search tool, a current-schema replay preserves the `historical_unverified` location and a null profile.
+
+`status = received_error` records delivery and `http_status` records the envelope. The retry class is terminal for an embedded error explicitly reporting `content_policy_violation` or `image_content_policy_violation` in a 2xx response. Message text alone does not establish that class. The journal retains its original scheduling and accounting decisions.
 
 ### Sources in the cell summary
 

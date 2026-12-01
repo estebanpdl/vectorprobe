@@ -3,6 +3,7 @@
 from ..execution.adapter import Outcome, extract
 from ..execution.rate_limits import error_tags, pressure_reason, receipt_conflict
 from . import route_evidence
+from .provider_errors import embedded_policy_rejection
 from .search_evidence import search_evidence
 
 GEMINI_BILLING = "https://aistudio.google.com/docs/billing#am-i-charged-for-failed-requests"
@@ -70,7 +71,7 @@ def received_error(provider, status, body, *, search_requested=False, grpc_statu
         "invalid_api_key", "invalid_argument", "permission_denied", "not_found", "unauthenticated",
         "failed_precondition", "out_of_range", "unimplemented",
     }
-    if (hard_quota or status in (400, 401, 402, 403, 404, 405, 413, 422)
+    if (hard_quota or embedded_policy_rejection(status, body) or status in (400, 401, 402, 403, 404, 405, 413, 422)
             or terminal_codes.intersection(tags + [(code or "").casefold()])):
         classification = "terminal"
     elif pressure or status in (408, 409, 500, 502, 503, 504, 529) or code in (

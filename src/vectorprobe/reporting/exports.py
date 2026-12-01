@@ -15,14 +15,15 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from ..auth.protection import sync_directory
 from ..execution.campaign import locate, read_campaign
 from .export_schema import (
-    ATTEMPT_FIELDS, BLOCK_FIELDS, COLUMNS, COLUMNS_BY_VERSION, COLUMNS_V4, EXPORT_SCHEMA_VERSION, SOURCE_COLUMNS, STRUCTS, project_fields,
+    ATTEMPT_FIELDS, ATTEMPT_FIELDS_V7, BLOCK_FIELDS, COLUMNS, COLUMNS_BY_VERSION, COLUMNS_V4,
+    EXPORT_SCHEMA_VERSION, SOURCE_COLUMNS, STRUCTS, project_fields,
 )
 from .export_sources import source_projection
 from .export_xlsx import write_xlsx
-from ..execution.journal import FORMAT, check_directory, connect, encode, upgrade
+from ..execution.journal import FORMAT, check_directory, connect, encode, upgrade, writer_lock
 from ..evidence.evidence import response_metadata
 from ..evidence.reasoning_evidence import OPAQUE
-from ..execution.results import cell_records, revision_digests
+from ..execution.results import cell_records, project, revision_digests
 from ..configuration.schema import StudyError
 
 
@@ -106,7 +107,7 @@ def summary_row(result, attempts, *, source_fields=None, version=EXPORT_SCHEMA_V
     selected = {}
     for attempt in attempts:
         detail = _attempt(result["provider"], attempt, exposures.get(attempt["attempt_id"]))
-        history.append(project_fields(detail, ATTEMPT_FIELDS))
+        history.append(project_fields(detail, ATTEMPT_FIELDS_V7 if version >= 7 else ATTEMPT_FIELDS))
         if attempt["attempt_id"] == result["attempt_id"]:
             selected = detail
     blocks = selected.get("reasoning_blocks") if selected else _blocks(result.get("reasoning"))
@@ -229,7 +230,14 @@ def _publish_pair(stage, output, companion):
         sync_directory(output.parent)
 
 
-def export_campaign(locator, output):
+def reproject_campaign(locator):
+    """Refresh JSONL using the latest projection while keeping the saved admission manifest."""
+    directory, expected_run = locate(locator)
+    with writer_lock(directory, existing=True), _snapshot(directory, expected_run) as (db, campaign):
+        return project(db, directory, campaign, lambda _: None, version=EXPORT_SCHEMA_VERSION)
+
+
+def export_campaign(locator, output, *, latest_schema=False):
     suffix = output.suffix.lower()
     if suffix not in (".csv", ".xlsx", ".parquet"):
         raise StudyError("Export output must end in .csv, .xlsx or .parquet")
@@ -239,9 +247,9 @@ def export_campaign(locator, output):
         stage = Path(staging)
         with TemporaryFile(mode="w+", encoding="utf-8", newline="\n", dir=stage) as spool:
             with _snapshot(directory, expected_run) as (db, campaign):
-                version = campaign.manifest.get("cell_export_schema", 4)
+                version = EXPORT_SCHEMA_VERSION if latest_schema else campaign.manifest.get("cell_export_schema", 4)
                 def cells():
-                    for result, attempts in cell_records(db, campaign, revision_digests(db)):
+                    for result, attempts in cell_records(db, campaign, revision_digests(db), version=version):
                         fields, sources = source_projection(result)
                         for source in sources:
                             spool.write(encode(source) + "\n")

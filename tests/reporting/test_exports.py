@@ -29,7 +29,8 @@ GOLDEN_HEADER = """
 schema_version study_id query_id language narrative prompt system_prompt provider requested_model
 returned_model returned_model_version reasoning_text answer repetition_index search_requested
 search_observed reasoning_requested reasoning_condition echoed_effort reasoning_observed status
-finish_reason reason error_class source_count cited_count media_count source_domains source_urls source_kinds source_titles
+finish_reason reason error_class provider_error_code provider_error_type upstream_error_code upstream_provider
+provider_error_message sdk_error_type provider_error_evidence source_count cited_count media_count source_domains source_urls source_kinds source_titles
 input_tokens output_tokens reasoning_tokens cached_input_tokens
 billed_search_units non_reasoning_output_tokens total_tokens reported_total_tokens
 cache_write_tokens reasoning_reported_tokens native_output_tokens native_candidate_tokens
@@ -104,7 +105,7 @@ class ExportTests(StudyCase):
             self.assertNotIn(marker, str(rows))
             for row, raw in zip(rows, expected):
                 attempt_id = row["attempt_id"] if row["attempt_id"] != CSV_NULL else None
-                self.assertEqual(int(row["schema_version"]), 6)
+                self.assertEqual(int(row["schema_version"]), 7)
                 self.assertEqual(raw["schema_version"], 1)
                 self.assertEqual(row["run_id"], raw["run_id"])
                 self.assertEqual((attempt_id, row["status"]), (raw["attempt_id"], raw["status"]))

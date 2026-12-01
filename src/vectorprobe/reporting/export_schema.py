@@ -2,6 +2,7 @@
 
 from typing import NamedTuple
 
+from ..evidence.provider_errors import ERROR_VALUES
 from ..execution.journal import encode
 
 
@@ -39,7 +40,9 @@ ATTEMPT_FIELDS = (
     Column("echoed_effort"), Column("echoed_effort_path"),
 )
 
-EXPORT_SCHEMA_VERSION = 6
+PROVIDER_ERROR_COLUMNS = tuple(Column(name) for name in ERROR_VALUES) + (Column("provider_error_evidence", "json"),)
+ATTEMPT_FIELDS_V7 = ATTEMPT_FIELDS + (Column("error_class", source="outcome.error_class"), *PROVIDER_ERROR_COLUMNS)
+EXPORT_SCHEMA_VERSION = 7
 
 COLUMNS_V4 = (
     # Researcher view
@@ -148,11 +151,15 @@ COLUMNS_V5 = tuple(column._replace(source="gateway_route.served_tag") if column.
     Column("served_precision_source", source="gateway_route.served_precision_source"),
 )
 
-COLUMNS = COLUMNS_V5 + (Column("search_location_profile"), Column("search_location_requested", "json"),
-                        Column("search_location_reported", "json"), Column("search_location_evidence", "json"))
-COLUMNS_BY_VERSION = {4: COLUMNS_V4, 5: COLUMNS_V5, 6: COLUMNS}
+COLUMNS_V6 = COLUMNS_V5 + (Column("search_location_profile"), Column("search_location_requested", "json"),
+                           Column("search_location_reported", "json"), Column("search_location_evidence", "json"))
+_AFTER_OUTCOME = COLUMNS_V6.index(Column("error_class")) + 1
+COLUMNS = COLUMNS_V6[:_AFTER_OUTCOME] + PROVIDER_ERROR_COLUMNS + tuple(
+    Column("attempts", "attempts_v7") if column.name == "attempts" else column for column in COLUMNS_V6[_AFTER_OUTCOME:])
+COLUMNS_BY_VERSION = {4: COLUMNS_V4, 5: COLUMNS_V5, 6: COLUMNS_V6, 7: COLUMNS}
 
-STRUCTS = {"blocks": BLOCK_FIELDS, "occurrences": OCCURRENCE_FIELDS, "attempts": ATTEMPT_FIELDS}
+STRUCTS = {"blocks": BLOCK_FIELDS, "occurrences": OCCURRENCE_FIELDS, "attempts": ATTEMPT_FIELDS,
+           "attempts_v7": ATTEMPT_FIELDS_V7}
 
 
 def project_fields(record, fields):
