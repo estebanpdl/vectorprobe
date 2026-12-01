@@ -126,7 +126,7 @@ def _clear_selection() -> None:
 def _show_error_details(take, target, condition, link, open_cell):
     route = ModelRoute.from_coordinate(target)
     st.text(f"{route.ledger_label()} · {condition.description()} · Repetition {target.repetition:,}")
-    show_error(take.cell)
+    show_error(take.cell, key="coverage")
     if st.button("Open in Read", key="coverage-open-error"):
         st.session_state.pop(take_picker_key(target), None)
         _clear_selection()

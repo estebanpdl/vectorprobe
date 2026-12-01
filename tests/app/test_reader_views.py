@@ -76,6 +76,13 @@ class ReaderViewTests(TestCase):
     def _headings(self, app):
         return [item.value.removeprefix("### ") for item in app.markdown if item.value.startswith("### ")]
 
+    def _error_messages(self, app):
+        return [
+            json.loads(element.proto.json)["message"]
+            for element in app.get("bidi_component")
+            if element.proto.component_name == "provider_error_message"
+        ]
+
     def _secondary_notes(self, app):
         prefix = ":small[:gray["
         return [item.value.removeprefix(prefix).removesuffix("]]")
@@ -193,7 +200,10 @@ class ReaderViewTests(TestCase):
     def test_read_shows_reported_error_shapes_and_field_sources(self):
         from vectorprobe.evidence.provider_errors import ERROR_FIELDS
 
-        message = 'Output <img src="https://example.org/p.png"> · [help](https://example.org/)'
+        message = (
+            '    server detail\nroot cause\n'
+            '<img src="https://example.org/p.png"> · [help](https://example.org/)\n\n'
+        )
         defaults = dict.fromkeys(ERROR_FIELDS) | dict(
             schema_version=7, search_location_profile=None, search_location_requested=None,
             search_location_reported=None, search_location_evidence=None,
@@ -220,10 +230,13 @@ class ReaderViewTests(TestCase):
             evidence = {name: {"path": path, "value": value} for name, (path, value) in reported.items()}
             values = {name: str(value) for name, (_, value) in reported.items()}
             values["provider_error_evidence"] = json.dumps(evidence)
-            rows.append(self._question_cell("en", f"error-{rep}", **(defaults | values), search_requested=False,
-                                            repetition_index=rep, status="received_error", answer=None,
-                                            http_status=status, attempt_count=1, error_class="terminal",
-                                            reason="Inferred explanation", error_message="SDK message"))
+            for language in ("en", "es"):
+                rows.append(self._question_cell(
+                    language, f"{language}-error-{rep}", **(defaults | values), search_requested=False,
+                    repetition_index=rep, status="received_error", answer=None,
+                    http_status=status, attempt_count=1, error_class="terminal",
+                    reason="Inferred explanation", error_message="SDK message",
+                ))
         write_pair(self.study, "study-errors", rows)
 
         for rep, (status, fields, summary) in enumerate(shapes, 1):
@@ -233,7 +246,7 @@ class ReaderViewTests(TestCase):
                 text = [item.value for item in app.text]
                 self.assertIn(summary, text)
                 self.assertIn("Attempts · 1", text)
-                self.assertIn(message, text)
+                self.assertEqual(self._error_messages(app), [message, message])
                 details = next(item for item in app.expander if item.label == "Error field sources")
                 origins = [item.value for item in details.text]
                 self.assertEqual(len(origins), len(fields) + 2)
@@ -246,14 +259,15 @@ class ReaderViewTests(TestCase):
                 self.assertFalse(any(message in item.value for item in app.markdown))
 
     def test_legacy_error_keeps_the_recorded_message_and_http_status(self):
+        message = "    Recorded error.\r\nDetails\r\n\r\n"
         write_pair(self.study, "study-old-error", [
             self._question_cell("en", "legacy", status="received_error", answer=None, http_status=429,
-                                error_message="Recorded error.", error_class="transient"),
+                                error_message=message, error_class="transient"),
         ])
         app = self._read([str(self.study)])
         text = [item.value for item in app.text]
         self.assertIn("HTTP 429", text)
-        self.assertIn("Recorded error.", text)
+        self.assertEqual(self._error_messages(app), [message])
         self.assertIn("http_status · 429", text)
         self.assertIn("error_message", text)
         self.assertTrue(all("transient" not in value and "provider_error_code" not in value for value in text))
@@ -261,12 +275,13 @@ class ReaderViewTests(TestCase):
     def test_coverage_error_details_follow_the_repetition_to_open(self):
         from streamlit.testing.v1 import AppTest
 
+        message = "    upstream detail\nroot cause\n\n"
         write_pair(self.study, "study-error", [
             self._question_cell("en", "answer", repetition_index=1, http_status=None,
-                                upstream_error_code=None, upstream_provider=None),
+                                upstream_error_code=None, upstream_provider=None, error_message=None),
             self._question_cell("en", "error", repetition_index=2, status="received_error", answer=None,
                                 http_status=403, upstream_error_code="data_inspection_failed",
-                                upstream_provider="Alibaba"),
+                                upstream_provider="Alibaba", error_message=message),
         ])
         app = AppTest.from_string(f"""
 from pathlib import Path
@@ -289,6 +304,7 @@ show(load_study(Path({str(self.study)!r})), lambda link: st.text(link["rep"]), T
         self.assertFalse(app.exception)
         self.assertFalse(any(item.value == "2" for item in app.text))
         self.assertIn("HTTP 403 · data_inspection_failed (Alibaba)", [item.value for item in app.text])
+        self.assertEqual(self._error_messages(app), [message])
         self.assertIn("Repetition 2", next(item.value for item in app.text if "sample/model" in item.value))
         self.assertEqual(app.button(key="coverage-open-error").label, "Open in Read")
 

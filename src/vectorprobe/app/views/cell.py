@@ -22,6 +22,24 @@ ERROR_SOURCE_FIELDS = (
     "http_status", "provider_error_type", "provider_error_code", "upstream_error_code", "upstream_provider",
 )
 
+_error_message = st.components.v2.component(
+    "provider_error_message",
+    html='<pre data-testid="provider-error-message"></pre>',
+    css="""
+pre {
+    margin: 0;
+    font: inherit;
+    white-space: break-spaces;
+    overflow-wrap: anywhere;
+}
+""",
+    js="""
+export default function ({ parentElement, data }) {
+    parentElement.querySelector("pre").textContent = data.message;
+}
+""",
+)
+
 
 def provider_default_note(cell: dict) -> str | None:
     if cell.get("reasoning_condition") != "provider_default":
@@ -123,7 +141,7 @@ def _error_field_sources(cell, message_field):
                 st.text(line)
 
 
-def show_error(cell: dict) -> None:
+def show_error(cell: dict, *, key: str) -> None:
     secondary_text("The provider returned an error.")
     http_status = cell.get("http_status")
     diagnostics = [f"HTTP {http_status}"] if http_status is not None else []
@@ -143,15 +161,16 @@ def show_error(cell: dict) -> None:
         st.text(f"Attempts · {attempts:,}")
     message_field = "provider_error_message" if cell.get("provider_error_message") is not None else "error_message"
     if (message := cell.get(message_field)) is not None:
-        st.text(message)
+        # Streamlit's native text element trims indentation and trailing newlines.
+        _error_message(data={"message": message}, key=f"provider-error-message-{key}")
     _error_field_sources(cell, message_field)
 
 
-def _gap(cell, label):
+def _gap(cell, label, key):
     st.markdown(f"**{inline_text(label)}**")
     status = cell["status"]
     if status == "received_error":
-        show_error(cell)
+        show_error(cell, key=key)
         return
     if status in GAP_COPY:
         secondary_text(GAP_COPY[status])
@@ -223,7 +242,7 @@ def show_cell(
             st.markdown(neutralize_markdown(answer))
     else:
         with st.container(border=True, key=f"gap-{key}"):
-            _gap(cell, label)
+            _gap(cell, label, key)
             if status == "answered":
                 secondary_text("Answer text was unavailable in this export.")
 
