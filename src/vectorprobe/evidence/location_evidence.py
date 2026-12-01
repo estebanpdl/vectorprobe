@@ -47,19 +47,26 @@ def _reported(provider, body):
                 yield "tool_input", path + ".input.user_location", data["user_location"]
 
 
-def location_record(request, raw_request, body, delivery, search, *, dispatch_marked=False):
+def location_record(request, raw_request, body, delivery, search, *, dispatch_marked=False, legacy_campaign=False):
     if not request["web_search"]:
         return {}
     provider = request["provider"]
     location = request.get("search_location") or {}
     profile, fields = location.get("profile"), location.get("fields")
     planned_path, _ = _tool_location(provider, request.get("wire"))
-    historical = not location and provider == "openai" and planned_path is not None
+    historical = None
+    if not location and provider == "openai":
+        if planned_path is not None:
+            historical = "historical_us_default"
+        elif legacy_campaign:
+            historical = "historical_unverified"
     basis = location.get("basis")
     if not location:
         description, source = NEUTRAL[provider]
-        if historical:
+        if historical == "historical_us_default":
             description = "The historical Responses tool omitted user_location. The documented default was US."
+        elif historical == "historical_unverified":
+            description = "The saved admission contains no OpenAI search tool establishing a location."
         basis = {"source": source, "description": description, "checked": "2026-11-29"}
     raw_path, sent = _tool_location(provider, raw_request)
     if raw_path and delivery not in (None, "unsent"):
@@ -92,7 +99,7 @@ def location_record(request, raw_request, body, delivery, search, *, dispatch_ma
     if native_comparison and engines & {"exa", "firecrawl", "parallel", "perplexity"}:
         disposition = "excluded_non_native"
     elif not fields and not native_comparison:
-        disposition = "historical_us_default" if historical else "neutral"
+        disposition = historical or "neutral"
     elif observed == "not_applicable":
         disposition = "not_sent"
     elif observed == "not_used":

@@ -294,8 +294,10 @@ def _manifest(plan, campaign, view):
         operations["request_timeout_seconds"] = previous["operations"].get("request_timeout_seconds")
     version = campaign.manifest.get("cell_export_schema", 4)
     changes = view.additions + view.upgrades
-    if not campaign.revision or any("search_location" in c.request for c in changes):
+    if not campaign.revision:
         version = EXPORT_SCHEMA_VERSION
+    elif any("search_location" in c.request for c in changes):
+        version = max(version, 6)
     elif any("gateway_pool" in c.request for c in changes):
         version = max(version, 5)
     return {"schema_version": 1, **({"cell_export_schema": version} if version != 4 else {}),

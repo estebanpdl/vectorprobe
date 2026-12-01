@@ -10,7 +10,7 @@ from .execution.adapter import Transport, fake_transport
 from .auth.commands import manage
 from .auth.schema import AuthError
 from .execution.campaign import Preview, preview
-from .reporting.exports import export_campaign, sources_path
+from .reporting.exports import export_campaign, reproject_campaign, sources_path
 from .planning.planner import Plan, compile_plan
 from .preflight import format_balance, proposal_costs, resume_costs, show_fixture_spend, show_gateway_pools
 from .accounting.reconcile import reconcile
@@ -45,6 +45,10 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     export = commands.add_parser("export", help="Write cell and source tables as CSV, XLSX or Parquet", allow_abbrev=False)
     export.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     export.add_argument("output", type=Path, metavar="OUTPUT")
+    export.add_argument("--latest-schema", action="store_true", help="Use the current schema for a saved campaign")
+    project = commands.add_parser("reproject", help="Refresh JSONL from a read-only journal using the current schema",
+                                  allow_abbrev=False)
+    project.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     recovery = commands.add_parser("resume", help="Recover a campaign using its saved policy", allow_abbrev=False)
     recovery.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     recovery.add_argument("--resend-unknown", action="store_true",
@@ -131,9 +135,13 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
             from .app import launch
             return launch(args.study)
         if args.command == "export":
-            count = export_campaign(args.campaign, args.output)
+            count = export_campaign(args.campaign, args.output, latest_schema=args.latest_schema)
             print(f"Exported {count} admitted cell(s) to {args.output}")
             print(f"Sources: {sources_path(args.output)}")
+            return 0
+        if args.command == "reproject":
+            counts = reproject_campaign(args.campaign)
+            print(f"Reprojected {sum(counts.values())} admitted cell(s) from saved receipts")
             return 0
         if args.command == "refresh-models":
             study = load_study(args.study)

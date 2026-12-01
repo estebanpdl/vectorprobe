@@ -9,6 +9,7 @@ from ..auth.protection import sync_directory
 from .journal import encode, timestamp
 from ..evidence.evidence import response_metadata
 from ..evidence.location_evidence import location_record
+from ..evidence.provider_errors import ERROR_FIELDS, embedded_policy_rejection, reported_error_fields
 from ..evidence.route_evidence import executed_engines, gateway_mismatches, gateway_route, serving_evidence
 from ..evidence.search_evidence import search_evidence, search_record
 from ..evidence.reasoning_evidence import reasoning_record
@@ -36,7 +37,7 @@ def _projection(directory, name, fault):
         stage.unlink(missing_ok=True)
 
 
-def _attempt_record(row, job, mode, dispatch_order=None, *, serving=False, locations=False):
+def _attempt_record(row, job, mode, dispatch_order=None, *, version, legacy_location):
     observation = json.loads(row["observation"]) if row["observation"] else {}
     outcome = json.loads(row["outcome"]) if row["outcome"] else {}
     request = job.cell.request
@@ -50,6 +51,15 @@ def _attempt_record(row, job, mode, dispatch_order=None, *, serving=False, locat
     cost_kind = (accounting or billing or {}).get("kind", "unknown")
     evidence = outcome.pop("search_evidence", None)
     body = observation.get("body")
+    serving = version >= 5
+    errors = {}
+    if version >= 7:
+        if observation.get("delivery") == "received" and outcome.get("status") == "received_error":
+            errors = reported_error_fields(job.provider, body, sdk)
+            if outcome.get("error_class") == "unclassified" and embedded_policy_rejection(observation.get("http_status"), body):
+                outcome["error_class"] = "terminal"
+        else:
+            errors = dict.fromkeys(ERROR_FIELDS)
     reasoning = outcome.pop("reasoning", None)
     if reasoning is None and "reasoning" in request:
         reasoning = reasoning_record(request, observation.get("delivery"), body, upstream=sdk.get("returned_upstream"))
@@ -102,7 +112,7 @@ def _attempt_record(row, job, mode, dispatch_order=None, *, serving=False, locat
         **({"sdk_error": sdk["sdk_error"]} if "sdk_error" in sdk else {}),
         "receipt": observation.get("delivery"), "http_status": observation.get("http_status"),
         "grpc_status": observation.get("grpc_status"), "returned_upstream": sdk.get("returned_upstream"),
-        **routing,
+        **routing, **errors,
         "served_region": sdk.get("served_region"),
         "retry_after": observation.get("retry_after"), "retry_at": timestamp(row["retry_at"]),
         "retry_not_before_epoch": row["retry_at"],
@@ -112,12 +122,13 @@ def _attempt_record(row, job, mode, dispatch_order=None, *, serving=False, locat
         "accounting": accounting, "cost_kind": cost_kind,
         "search": search,
         **(location_record(request, raw_request, body, observation.get("delivery"), search,
-                           dispatch_marked=row["dispatched_at"] is not None) if locations else {}),
+                           dispatch_marked=row["dispatched_at"] is not None, legacy_campaign=legacy_location)
+           if version >= 6 else {}),
         "billing_evidence": billing,
     }
 
 
-def _result(campaign, job, attempts, revisions, exposures):
+def _result(campaign, job, attempts, revisions, exposures, version):
     active = job.cell.admission
     first = job.original.admission
     selected = attempts[-1] if attempts else {}
@@ -131,7 +142,7 @@ def _result(campaign, job, attempts, revisions, exposures):
     upstream = selected.get("returned_upstream") or metadata.get("returned_upstream")
     route_evidence = None
     routing = {}
-    serving = campaign.manifest.get("cell_export_schema", 4) >= 5
+    serving = version >= 5
     if job.provider == "openrouter":
         route = selected.get("gateway_route") or (serving_evidence(request, body) if serving else gateway_route(request, body, upstream))
         routing["gateway_route"] = route
@@ -154,9 +165,10 @@ def _result(campaign, job, attempts, revisions, exposures):
     search = selected.get("search") or search_record(request, None, None, "offline" if mode == "fake" else "direct",
                                                     legacy_engines=not serving)
     location = {}
-    if campaign.manifest.get("cell_export_schema", 4) >= 6:
+    if version >= 6:
         location = ({k: v for k, v in selected.items() if k.startswith("search_location_")}
-                    if selected else location_record(request, None, None, None, search))
+                    if selected else location_record(request, None, None, None, search,
+                                                     legacy_campaign=campaign.manifest.get("cell_export_schema", 4) < 6))
     return {
         "schema_version": 1, "transport_mode": mode, "study_id": campaign.manifest["study_id"],
         **first.identity_fields(), "plan_revision": job.admitted_revision, "spec_digest": revisions[job.admitted_revision],
@@ -187,6 +199,7 @@ def _result(campaign, job, attempts, revisions, exposures):
         "error_code": outcome.get("error_code"), "error_message": outcome.get("error_message"),
         **({"sdk_error": selected["sdk_error"]} if "sdk_error" in selected else {}),
         "error_class": outcome.get("error_class"), "retry_at": selected.get("retry_at"),
+        **({field: selected.get(field) for field in ERROR_FIELDS} if version >= 7 else {}),
         "usage": metadata.get("usage"), "cost_usd": selected.get("cost_usd"),
         "token_counts": (selected.get("accounting") or {}).get("token_counts"),
         "cost_kind": selected.get("cost_kind", "unknown"), "accounting": selected.get("accounting"),
@@ -200,8 +213,11 @@ def revision_digests(db):
     return dict(db.execute("SELECT revision, spec_digest FROM revisions ORDER BY revision"))
 
 
-def cell_records(db, campaign, revisions):
+def cell_records(db, campaign, revisions, *, version=None):
     """Yield the result and its ordered attempt ledger from the same journal view."""
+    saved_version = campaign.manifest.get("cell_export_schema", 4)
+    if version is None:
+        version = saved_version
     order = {row[0]: i for i, row in enumerate(db.execute(
         "SELECT attempt_id FROM attempts WHERE dispatched_at IS NOT NULL ORDER BY dispatched_at, rowid"), 1)}
     for position, job in enumerate(campaign.jobs.values(), 1):
@@ -210,15 +226,14 @@ def cell_records(db, campaign, revisions):
                              FROM attempts a JOIN exposures e USING(attempt_id)
                              WHERE a.job_id=? ORDER BY ordinal""", (job.id,))
         attempts = [_attempt_record(row, job, campaign.manifest["transport_mode"], order.get(row["attempt_id"]),
-                                    serving=campaign.manifest.get("cell_export_schema", 4) >= 5,
-                                    locations=campaign.manifest.get("cell_export_schema", 4) >= 6)
+                                    version=version, legacy_location=saved_version < 6)
                     for row in rows]
-        result = _result(campaign, job, attempts, revisions, outstanding(db, job.id))
+        result = _result(campaign, job, attempts, revisions, outstanding(db, job.id), version)
         result["planned_order"] = position
         yield result, attempts
 
 
-def project(db, directory, campaign, fault):
+def project(db, directory, campaign, fault, *, version=None):
     revisions = revision_digests(db)
     counts = Counter()
     snapshot = campaign.manifest | {"revision": campaign.revision, "spec_digest": revisions[campaign.revision],
@@ -226,7 +241,7 @@ def project(db, directory, campaign, fault):
     with _projection(directory, "study.snapshot.json", fault) as stream:
         stream.write(encode(snapshot) + "\n")
     with _projection(directory, "results.jsonl", fault) as results, _projection(directory, "attempts.jsonl", fault) as ledger:
-        for result, attempts in cell_records(db, campaign, revisions):
+        for result, attempts in cell_records(db, campaign, revisions, version=version):
             for record in attempts:
                 ledger.write(encode(record) + "\n")
             results.write(encode(result) + "\n")
