@@ -54,6 +54,28 @@ class History:
                 or {r.observation_id for r in self.current.values()} != owners
                 or len(owners) != len(self.current)):
             raise StudyError("Conflicting current observations in published manual campaigns")
+        self.heads = {entry.observation_id: entry.revision_id for entry in self.current.values()}
+        self.positions = {}
+        for head in self.heads.values():
+            chain = []
+            item = self.revisions[head]
+            while True:
+                chain.append(item.revision_id)
+                if item.supersedes is None:
+                    break
+                item = self.revisions[item.supersedes]
+            self.positions.update((key, number) for number, key in enumerate(reversed(chain), 1))
+        if len(self.positions) != len(self.revisions):
+            raise StudyError("Disconnected manual observation revision chain")
+
+    def audit_fields(self, revision):
+        head = self.heads[revision.observation_id]
+        return {
+            "observation_id": revision.observation_id, "observation_revision_id": revision.revision_id,
+            "supersedes": revision.supersedes, "revision_number": self.positions[revision.revision_id],
+            "current_revision_id": head, "current_revision_number": self.positions[head],
+            "is_current_revision": revision.revision_id == head,
+        }
 
     def new_revisions(self, study_id, rows):
         errors, accepted = [], []

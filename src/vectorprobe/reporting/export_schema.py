@@ -20,9 +20,10 @@ SOURCE_KEYS = (
     Column("reasoning_requested", "bool"), Column("reasoning_condition", source="reasoning.requested"),
     Column("repetition_index", "int"),
 )
-SOURCE_COLUMNS = SOURCE_KEYS + (
+SOURCE_COLUMNS_V7 = SOURCE_KEYS + (
     Column("rank", "int"), Column("kind"), Column("title"), Column("url"), Column("domain"), Column("path"),
 )
+SOURCE_COLUMNS = SOURCE_COLUMNS_V7 + (Column("observation_revision_id"), Column("label"))
 
 ATTEMPT_FIELDS = (
     Column("attempt_id"), Column("ordinal", "int"), Column("active_revision", "int"),
@@ -42,7 +43,7 @@ ATTEMPT_FIELDS = (
 
 PROVIDER_ERROR_COLUMNS = tuple(Column(name) for name in ERROR_VALUES) + (Column("provider_error_evidence", "json"),)
 ATTEMPT_FIELDS_V7 = ATTEMPT_FIELDS + (Column("error_class", source="outcome.error_class"), *PROVIDER_ERROR_COLUMNS)
-EXPORT_SCHEMA_VERSION = 7
+EXPORT_SCHEMA_VERSION = 8
 
 COLUMNS_V4 = (
     # Researcher view
@@ -154,12 +155,27 @@ COLUMNS_V5 = tuple(column._replace(source="gateway_route.served_tag") if column.
 COLUMNS_V6 = COLUMNS_V5 + (Column("search_location_profile"), Column("search_location_requested", "json"),
                            Column("search_location_reported", "json"), Column("search_location_evidence", "json"))
 _AFTER_OUTCOME = COLUMNS_V6.index(Column("error_class")) + 1
-COLUMNS = COLUMNS_V6[:_AFTER_OUTCOME] + PROVIDER_ERROR_COLUMNS + tuple(
+COLUMNS_V7 = COLUMNS_V6[:_AFTER_OUTCOME] + PROVIDER_ERROR_COLUMNS + tuple(
     Column("attempts", "attempts_v7") if column.name == "attempts" else column for column in COLUMNS_V6[_AFTER_OUTCOME:])
-COLUMNS_BY_VERSION = {4: COLUMNS_V4, 5: COLUMNS_V5, 6: COLUMNS_V6, 7: COLUMNS}
+MANUAL_COLUMNS = (
+    Column("surface"), Column("model_label"), Column("verbatim_paste_attested", "bool"),
+    Column("ui_search_shown"), Column("ui_reasoning_shown"), Column("repetition", "int"),
+    Column("observed_at", "utc"), Column("observed_at_offset"), Column("observer"), Column("new_chat"),
+    Column("temporary_chat"), Column("memory_personalization"), Column("custom_instructions"),
+    Column("account_context", "json"), Column("observer_outcome"), Column("answer_text"), Column("ui_message"),
+    Column("notes"), Column("evidence_files", "evidence"), Column("input_sha256"), Column("input_format"),
+    Column("imported_at", "utc"), Column("source_row", "int"), Column("observation_id"),
+    Column("observation_revision_id"), Column("supersedes"), Column("revision_number", "int"),
+    Column("current_revision_id"), Column("current_revision_number", "int"), Column("is_current_revision", "bool"),
+    Column("coverage_state"), Column("manual_campaign_count", "int"),
+)
+COLUMNS = COLUMNS_V7 + (Column("row_kind"), Column("prompt_sha256"), Column("paired", "bool"),
+                         Column("system_prompt_notice"), *MANUAL_COLUMNS)
+COLUMNS_BY_VERSION = {4: COLUMNS_V4, 5: COLUMNS_V5, 6: COLUMNS_V6, 7: COLUMNS_V7, 8: COLUMNS}
 
 STRUCTS = {"blocks": BLOCK_FIELDS, "occurrences": OCCURRENCE_FIELDS, "attempts": ATTEMPT_FIELDS,
-           "attempts_v7": ATTEMPT_FIELDS_V7}
+           "attempts_v7": ATTEMPT_FIELDS_V7,
+           "evidence": tuple(Column(name) for name in ("path", "sha256", "stored_path", "availability"))}
 
 
 def project_fields(record, fields):

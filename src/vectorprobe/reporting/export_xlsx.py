@@ -34,6 +34,8 @@ class Overflow:
             self.stack.callback(Path(self.stream.name).unlink, missing_ok=True)
             self.stack.enter_context(self.stream)
         record = {"run_id": row["run_id"], "job_id": row["job_id"], "column": column, "value": value}
+        if row.get("observation_revision_id"):
+            record["observation_revision_id"] = row["observation_revision_id"]
         if "rank" in row:
             record.update(attempt_id=row["attempt_id"], rank=row["rank"])
         line = (encode(record) + "\n").encode("utf-8")

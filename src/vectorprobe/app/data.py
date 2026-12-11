@@ -1,7 +1,7 @@
 """Read paired study exports and index the takes available for comparison."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -11,19 +11,12 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import streamlit as st
 
+from ..auth.schema import AuthError
 from ..evidence.provider_errors import ERROR_FIELDS, ERROR_VALUES
-from ..reporting.export_schema import COLUMNS_BY_VERSION, COLUMNS_V4
-
-
-class ExportError(ValueError):
-    """The selected study cannot be read as a consistent set of exports."""
-
-
-@dataclass(frozen=True)
-class ExportPair:
-    campaign: str
-    cells: Path
-    sources: Path
+from ..reporting.export_schema import COLUMNS_BY_VERSION, COLUMNS_V4, EXPORT_SCHEMA_VERSION, MANUAL_COLUMNS
+from ..reporting.manual_projection import prompt_hash
+from .export_files import ExportError, ExportPair, Take, discover_exports
+from .manual_data import ManualData, ManualIndex
 
 
 class Coordinate(NamedTuple):
@@ -41,17 +34,13 @@ class Coordinate(NamedTuple):
     historical_location: str | None = None
 
 
-class Take(NamedTuple):
-    campaign: str
-    cell: dict
-
-
 @dataclass
 class StudyData:
     study_id: str | None
     campaigns: tuple[str, ...]
     takes: dict[Coordinate, tuple[Take, ...]]
     sources: dict[tuple[str, str], tuple[dict, ...]]
+    manual: ManualData = field(default_factory=ManualData)
 
     def for_location(self, profile, *, qualified_only=False):
         """Filter by requested profile, optionally keeping only observed comparable executions."""
@@ -70,24 +59,6 @@ class StudyData:
             if kept:
                 result[key] = tuple(kept)
         return result
-
-
-def discover_exports(study: Path) -> tuple[ExportPair, ...]:
-    """Return paired campaign files in relative-path order, including subfolders."""
-    root = Path(study).resolve() / "exports"
-    pairs = []
-    for cells in sorted(root.rglob("*-*.parquet")):
-        stem = cells.stem
-        if (stem.endswith((".sources", "-linkage", "-mapping")) or stem.startswith("vectorprobe-overflow-")
-                or any(part.startswith(".") for part in cells.relative_to(root).parts)):
-            continue
-        sources = cells.with_name(stem + ".sources.parquet")
-        if cells.is_file() and sources.is_file():
-            if not all(path.resolve().is_relative_to(root) for path in (cells, sources)):
-                raise ExportError(f"Export pair points outside the study exports: {cells.name}")
-            campaign = cells.relative_to(root).with_suffix("").as_posix()
-            pairs.append(ExportPair(campaign, cells, sources))
-    return tuple(pairs)
 
 
 def _fingerprint(pairs):
@@ -111,12 +82,14 @@ def _read_pair(pair):
             raise ExportError(f"Unknown export schema in {pair.campaign}: expected an integer schema_version.")
         versions = parquet.read(columns=["schema_version"]).column(0).unique().to_pylist()
         if versions and (len(versions) != 1 or versions[0] not in COLUMNS_BY_VERSION):
-            raise ExportError(f"Unknown export schema in {pair.campaign}: expected 4 through 7, found {versions}.")
+            raise ExportError(f"Unknown export schema in {pair.campaign}: expected 4 through {EXPORT_SCHEMA_VERSION}, found {versions}.")
         if versions and versions[0] >= 6 and not {"search_location_profile", "search_location_requested",
                                                   "search_location_reported", "search_location_evidence"} <= names:
             raise ExportError(f"Missing search location columns in {pair.campaign}.")
-        if versions == [7] and not set(ERROR_FIELDS) <= names:
+        if versions and versions[0] >= 7 and not set(ERROR_FIELDS) <= names:
             raise ExportError(f"Missing provider error columns in {pair.campaign}.")
+        if versions == [8] and not {c.name for c in COLUMNS_BY_VERSION[8]} <= names:
+            raise ExportError(f"Missing schema 8 cell columns in {pair.campaign}.")
         if not versions:
             legacy = {column.name for column in COLUMNS_V4}
             schemas = [{column.name for column in cols} for cols in COLUMNS_BY_VERSION.values()]
@@ -126,7 +99,10 @@ def _read_pair(pair):
             raise ExportError(f"Missing cell columns in {pair.campaign}: {', '.join(missing)}.")
         cells = parquet.read().to_pylist()
     with pq.ParquetFile(pair.sources) as parquet:
-        if missing := sorted(_SOURCE_KEYS - set(parquet.schema_arrow.names)):
+        expected = _SOURCE_KEYS
+        if "row_kind" in names:
+            expected = expected | {"observation_revision_id", "label", "study_id", "query_id", "language"}
+        if missing := sorted(expected - set(parquet.schema_arrow.names)):
             raise ExportError(f"Missing source columns in {pair.campaign}: {', '.join(missing)}.")
         sources = parquet.read().to_pylist()
     return cells, sources
@@ -178,16 +154,32 @@ def _load(fingerprint):
     study_ids = set()
     by_coordinate = defaultdict(dict)
     by_job = {}
-    for pair, _, _ in fingerprint:
+    manual = ManualIndex()
+    for pair, cell_stamp, source_stamp in fingerprint:
         cells, sources = _read_pair(pair)
         jobs = {}
         ranked = defaultdict(list)
+        gui, gui_sources = [], []
         for cell in cells:
+            study_ids.add(cell["study_id"])
+            if cell["schema_version"] < 8:
+                cell.update(dict.fromkeys(c.name for c in MANUAL_COLUMNS))
+                cell.update(row_kind="api_cell", prompt_sha256=prompt_hash(cell.get("prompt")))
+            kind = cell["row_kind"]
+            if (cell["schema_version"] >= 8 and kind != "manual_coverage"
+                    and cell["prompt_sha256"] != prompt_hash(cell.get("prompt"))):
+                raise ExportError(f"Prompt SHA-256 differs from the exported text in {pair.campaign}.")
+            if kind in {"manual_observation", "manual_coverage"}:
+                if cell.get("transport_mode") != "manual" or cell["job_id"] is not None:
+                    raise ExportError(f"Inconsistent manual transport in {pair.campaign}.")
+                gui.append(cell)
+                continue
+            if kind != "api_cell" or cell.get("transport_mode") == "manual" or cell["job_id"] is None:
+                raise ExportError(f"Invalid API cell in {pair.campaign}.")
             job = cell["job_id"]
             if job in jobs:
                 raise ExportError(f"Duplicate job in {pair.campaign}: {job}.")
             jobs[job] = cell
-            study_ids.add(cell["study_id"])
             cell.setdefault("listed_route_precision", None)
             _read_error_fields(cell)
             for attempt in cell.get("attempts") or ():
@@ -198,6 +190,9 @@ def _load(fingerprint):
             if key not in group or cell["schema_version"] > group[key].cell["schema_version"]:
                 group[key] = Take(pair.campaign, cell)
         for source in sources:
+            if source.get("observation_revision_id") is not None:
+                gui_sources.append(source)
+                continue
             job = source["job_id"]
             cell = jobs.get(job)
             if cell is None or (source["run_id"], source["attempt_id"]) != (cell["run_id"], cell["attempt_id"]):
@@ -208,12 +203,13 @@ def _load(fingerprint):
             if len(items) != (cell["source_count"] or 0):
                 raise ExportError(f"Source count differs from the cell table in {pair.campaign}: {job}.")
             by_job[pair.campaign, job] = tuple(items)
+        manual.add_pair(pair.campaign, gui, gui_sources, max(cell_stamp[0], source_stamp[0]))
     if len(study_ids) > 1:
         raise ExportError("The exports folder contains more than one study ID.")
     takes = {key: tuple(sorted(group.values(), key=_take_order, reverse=True))
              for key, group in by_coordinate.items()}
     return StudyData(next(iter(study_ids), None), tuple(pair.campaign for pair, _, _ in fingerprint),
-                     takes, by_job)
+                     takes, by_job, manual.finish(takes))
 
 
 def load_study(study: Path) -> StudyData:
@@ -224,5 +220,5 @@ def load_study(study: Path) -> StudyData:
         if _fingerprint(discover_exports(study)) != before:
             raise ExportError("Exports changed while reading. Refresh to read the new files.")
         return result
-    except (OSError, pa.ArrowException) as exc:
+    except (AuthError, OSError, pa.ArrowException) as exc:
         raise ExportError(f"Could not read the study exports: {exc}") from exc

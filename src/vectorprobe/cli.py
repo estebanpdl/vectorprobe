@@ -50,7 +50,8 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     app = commands.add_parser("app", help="Open the local reader for a study's Parquet exports", allow_abbrev=False)
     app.add_argument("study", type=Path, metavar="STUDY_FOLDER")
     export = commands.add_parser("export", help="Write cell and source tables as CSV, XLSX or Parquet", allow_abbrev=False)
-    export.add_argument("campaign", type=Path, metavar="CAMPAIGN")
+    export.add_argument("campaign", type=Path, metavar="CAMPAIGN_OR_STUDY_DIRECTORY",
+                        help="Campaign directory, dispatch study TOML, or study directory for a combined export")
     export.add_argument("output", type=Path, metavar="OUTPUT")
     export.add_argument("--latest-schema", action="store_true", help="Use the current schema for a saved campaign")
     project = commands.add_parser("reproject", help="Refresh JSONL from a read-only journal using the current schema",
@@ -166,7 +167,7 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
             return launch(args.study)
         if args.command == "export":
             count = export_campaign(args.campaign, args.output, latest_schema=args.latest_schema)
-            print(f"Exported {count} admitted cell(s) to {args.output}")
+            print(f"Exported {count} row(s) to {args.output}")
             print(f"Sources: {sources_path(args.output)}")
             return 0
         if args.command == "reproject":

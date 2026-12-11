@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
+import stat
 
 from ..auth import protection
 from ..configuration.schema import StudyError
@@ -132,8 +133,17 @@ def read_manual_campaign(directory: Path, *, study_id=None) -> ManualCampaign:
     return ManualCampaign(directory, manifest, tuple(revisions))
 
 
-def published_campaigns(root: Path, study_id: str):
-    if root.exists():
+def digest_directories(root: Path):
+    """List only real, digest-named directories at this level of a published namespace."""
+    root_info = protection.inspect_path(root)
+    if root_info is not None and stat.S_ISDIR(root_info.st_mode):
         for path in sorted(root.iterdir()):
             if SHA256.fullmatch(path.name):
-                yield read_manual_campaign(path, study_id=study_id)
+                info = path.lstat()
+                if stat.S_ISDIR(info.st_mode) and not (getattr(info, "st_file_attributes", 0) & 0x400):
+                    yield path
+
+
+def published_campaigns(root: Path, study_id: str | None = None):
+    for path in digest_directories(root):
+        yield read_manual_campaign(path, study_id=study_id)
