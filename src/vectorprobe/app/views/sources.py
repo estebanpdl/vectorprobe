@@ -46,7 +46,7 @@ def _axis_filter(
 def _conditions(question: Question, index: int) -> tuple[Condition, ...]:
     language_col, search_col, reasoning_col = st.columns([5, 3, 5])
     with language_col:
-        languages = _axis_filter("Language", question.languages(), language_name, f"sources-language-{index}")
+        languages = _axis_filter("Language", question.axis_values()["language"], language_name, f"sources-language-{index}")
     with search_col:
         search = _axis_filter("Search", tuple(map(search_name, question.search_values())), str,
                               f"sources-search-{index}")
@@ -203,10 +203,15 @@ def _show_rows(
 def show(study: StudyData, open_cell: Callable[[dict[str, str]], None]) -> None:
     st.title("Sources")
     counts_line(study)
+    if study.manual.history:
+        secondary_text("Manual observations list their sources in Read.")
     questions = study_questions(study)
     question = select_question(questions, "sources-question")
     index = questions.index(question)
     question_panel(question)
+    if not question.coordinates:
+        st.info("No source rows in this selection.")
+        return
 
     rows = default_source_rows(study, question)
     conditions = _conditions(question, index)

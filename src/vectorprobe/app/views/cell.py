@@ -208,8 +208,12 @@ def _select_take(study_id, coordinate, takes):
 
 def show_cell(
     study: StudyData, coordinate: Coordinate, heading: str, key: str, show_not_sent: bool,
+    *, repetition_heading: bool = False,
 ) -> tuple[Take | None, tuple[dict, ...]]:
-    st.markdown(f"### {inline_text(heading)}")
+    if repetition_heading:
+        st.markdown(f"#### Repetition {coordinate.repetition:,}")
+    else:
+        st.markdown(f"### {inline_text(heading)}")
     route = ModelRoute.from_coordinate(coordinate)
     takes = study.takes.get(coordinate, ())
     header = st.container(key=f"route-caption-{key}")

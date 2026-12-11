@@ -26,6 +26,7 @@ OUTCOMES = {
     "unsupported": Outcome("–", "Not sent · unsupported", "gray", 1),
 }
 OTHER_OUTCOME = Outcome("○", "Other outcome", "gray", 1)
+OBSERVER_OUTCOMES = {"answer": "Answer", "refusal": "Refusal", "no_answer": "No answer"}
 NOT_SENT = {"unverified", "unsupported"}
 COUNT_LABELS = {
     "answered": "answered",
@@ -65,7 +66,21 @@ def counts_line(study: StudyData | None, hidden: int = 0, *, key: str = "study-c
         if other:
             parts.append(f"{other:,} other outcomes")
     parts.append(f"{extra} other takes")
-    metrics_line(parts, key=key)
+    has_manual = study is not None and bool(study.manual.history)
+    if has_manual:
+        manual = study.manual
+        surfaces = {surface for surface, _, _ in manual.coverage}
+        surfaces.update(take.cell["surface"] for history in manual.history.values() for take in history)
+        current = len(manual.current)
+        earlier = sum(map(len, manual.history.values())) - current
+        manual_parts = ["Manual", f"{current:,} current observations", f"{len(surfaces):,} surfaces"]
+        if earlier:
+            manual_parts.append(f"{earlier:,} earlier revisions")
+        with st.container(gap="xsmall"):
+            metrics_line(("API", *parts), key=key)
+            metrics_line(manual_parts, key=f"{key}-manual")
+    else:
+        metrics_line(parts, key=key)
     if hidden:
         noun = "cell" if hidden == 1 else "cells"
         secondary_text(f"{hidden:,} {noun} hidden by this filter.")
@@ -88,3 +103,18 @@ def question_panel(question: Question) -> None:
 
 def is_visible(default_take: Take, show_not_sent: bool) -> bool:
     return show_not_sent or default_take.cell["status"] not in NOT_SENT
+
+
+def schema_label(study: StudyData) -> str:
+    versions = {
+        take.cell["schema_version"]
+        for index in (study.takes, study.manual.history)
+        for group in index.values()
+        for take in group
+    }
+    if len(versions) == 1:
+        return f"Schema {min(versions)}"
+    first, last = min(versions), max(versions)
+    if len(versions) == last - first + 1:
+        return f"Schemas {first}–{last}"
+    return "Schemas " + ", ".join(map(str, sorted(versions)))

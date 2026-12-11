@@ -83,8 +83,9 @@ class Question:
 
     def axis_values(self) -> dict[str, tuple[str, ...]]:
         """Return the URL values in study order, with axes in default priority order."""
+        api_languages = {key.language for key in self.coordinates}
         return {
-            "language": self.languages(),
+            "language": tuple(language for language in self.languages() if language in api_languages),
             "search": tuple(map(search_name, self.search_values())),
             "reasoning": self.reasoning_arms(),
             "model": tuple(route.id() for route in self.routes()),
@@ -141,19 +142,31 @@ def _study_order(study: StudyData) -> list[Coordinate]:
 def study_questions(study: StudyData) -> list[Question]:
     order = {key: index for index, key in enumerate(_study_order(study))}
     groups = defaultdict(dict)
+    cells = defaultdict(list)
+    known_queries = set()
     for key in order:
         takes = study.takes[key]
         narrative = takes[0].cell.get("narrative") or None
         identity = narrative, key.variant, key.query_id if narrative is None else None
-        groups[identity][key] = next((take.cell["prompt"] for take in takes if take.cell.get("prompt")), None)
+        query = Query(key.language, key.query_id)
+        known_queries.add(query)
+        cells[identity].append(key)
+        if not groups[identity].get(query):
+            groups[identity][query] = next((take.cell["prompt"] for take in takes if take.cell.get("prompt")), None)
+
+    # Keep the API question and its prompt text when both exports declare the coordinate.
+    for take in (*study.manual.current.values(), *study.manual.observations(include_history=True)):
+        row = take.cell
+        query = Query(row["language"], row["query_id"])
+        if query not in known_queries:
+            narrative = row.get("narrative") or None
+            identity = narrative, row.get("variant"), query.query_id if narrative is None else None
+            groups[identity][query] = row["prompt"]
+            known_queries.add(query)
 
     questions = []
-    for (narrative, variant, _), cells in groups.items():
-        prompts = {}
-        for key, prompt in cells.items():
-            query = Query(key.language, key.query_id)
-            if not prompts.get(query):
-                prompts[query] = prompt
+    for identity, prompts in groups.items():
+        narrative, variant, _ = identity
         queries = list(prompts)
         unique_languages = max(Counter(query.language for query in queries).values()) == 1
         # A shared narrative alone cannot resolve multiple questions in the same language.
@@ -162,9 +175,9 @@ def study_questions(study: StudyData) -> list[Question]:
             chosen = set(matching)
             questions.append(Question(
                 narrative, variant, {query: prompts[query] for query in matching},
-                tuple(key for key in cells if Query(key.language, key.query_id) in chosen),
+                tuple(key for key in cells[identity] if Query(key.language, key.query_id) in chosen),
             ))
-    return sorted(questions, key=lambda question: order[question.coordinates[0]])
+    return sorted(questions, key=lambda question: order[question.coordinates[0]] if question.coordinates else len(order))
 
 
 def select_question(questions: list[Question], key: str, *, bind: bool = False) -> Question:
@@ -195,4 +208,11 @@ def cell_link(key: Coordinate, question: Question) -> dict[str, str]:
     axes = comparable_axes(question.axis_values())
     if axes:
         params["axis"] = axes[0]
+    return params
+
+
+def manual_link(query: Query, surface: str, question: Question, *, multiple_questions: bool) -> dict[str, str]:
+    params = {"axis": "manual", "lang": query.language, "surface": surface}
+    if multiple_questions:
+        params["question"] = question.label()
     return params

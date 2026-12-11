@@ -6,7 +6,7 @@ import sys
 import streamlit as st
 
 from vectorprobe.app.data import ExportError, load_study
-from vectorprobe.app.presentation import counts_line, secondary_text
+from vectorprobe.app.presentation import counts_line, schema_label, secondary_text
 from vectorprobe.app.views import coverage, read, sources
 
 
@@ -33,7 +33,7 @@ def show_reader() -> None:
             st.rerun()
         return
 
-    if not study.takes:
+    if not (study.takes or study.manual.history):
         st.title("Vectorprobe")
         counts_line(study)
         if study.campaigns:
@@ -56,8 +56,8 @@ def show_reader() -> None:
     st.sidebar.header("Study")
     st.sidebar.text(study.study_id or study_path.name)
     with st.sidebar:
-        secondary_text(f"Schema 4 · {len(study.campaigns):,} campaign exports")
-    show_not_sent = st.sidebar.toggle("Show cells that were not sent", value=True)
+        secondary_text(f"{schema_label(study)} · {len(study.campaigns):,} campaign exports")
+    show_not_sent = st.sidebar.toggle("Show cells that were not sent", value=True) if study.takes else True
     page.run()
     with st.sidebar:
         secondary_text("Local, read-only view of paired Parquet exports.")
