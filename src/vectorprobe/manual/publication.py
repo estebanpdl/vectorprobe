@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-import re
 import shutil
 import stat
 
@@ -10,11 +9,11 @@ from ..auth.protection import sync_directory
 from ..configuration.schema import StudyError
 from ..configuration.study import load_study, output_locator
 from ..execution.journal import writer_lock
-from .evidence import STAGING_PREFIX, evidence_availability, restricted_directory
+from .evidence import STAGING_PREFIX, evidence_availability
 from .intake import prepare_import
 from .journal import (Revision, campaign_id, content_id, namespace, published_campaigns,
                       read_manual_campaign, revision, write_journal)
-from .records import SHA256, coordinates, require_valid
+from .records import coordinates, require_valid
 
 
 @dataclass(frozen=True)
@@ -91,35 +90,11 @@ def _plain_directory(path):
     return stat.S_ISDIR(info.st_mode) and not (getattr(info, "st_file_attributes", 0) & 0x400)
 
 
-def _legacy_stage(path):
-    # The old intake only created a temporary directory, its evidence subfolder,
-    # digest-named copies and temporary copy files. Preserve unfamiliar material.
-    entries = list(path.iterdir())
-    if not entries:
-        return re.fullmatch(r"[a-z0-9_]{8}", path.name[len(STAGING_PREFIX):]) is not None
-    folder = path / "evidence"
-    if entries != [folder] or not _plain_directory(folder):
-        return False
-    return all((SHA256.fullmatch(item.name) or item.name.startswith(".copy-"))
-               and stat.S_ISREG(item.lstat().st_mode) for item in folder.iterdir())
-
-
-def _clean_staging(root, *, legacy=False):
-    if legacy:
-        try:
-            restricted_directory(root)
-        except (FileNotFoundError, StudyError):
-            return
+def _clean_staging(root):
     parent = root.resolve(strict=True)
     for path in parent.glob(STAGING_PREFIX + "*"):
-        try:
-            if (_plain_directory(path) and path.resolve(strict=True).parent == parent
-                    and (not legacy or _legacy_stage(path))):
-                shutil.rmtree(path)
-        except FileNotFoundError:
-            # Study files can share a source evidence folder and clean the
-            # same abandoned legacy directory under their separate output locks.
-            continue
+        if _plain_directory(path) and path.resolve(strict=True).parent == parent:
+            shutil.rmtree(path)
 
 
 @dataclass(frozen=True)
@@ -138,7 +113,6 @@ def import_observations(study_file: Path, path: Path) -> ImportResult:
         if namespace(study.output, study.id) != root:
             raise StudyError("The study ID or output directory changed while acquiring the import lock. Retry the import.")
         _clean_staging(root)
-        _clean_staging(study.source_path.parent / "ev", legacy=True)
         with prepare_import(study, path, staging_parent=root) as batch:
             if not batch.rows:
                 return ImportResult(None, ())
@@ -153,7 +127,6 @@ def import_observations(study_file: Path, path: Path) -> ImportResult:
             history = History(published_campaigns(root, study.id))
             revisions = history.new_revisions(study.id, batch.rows)
             stage = batch.directory
-            assert stage is not None  # prepare_import received the publication staging parent.
             write_journal(stage, study, run_id, batch, path.suffix.lower()[1:], revisions)
             require_valid(batch.evidence_errors(study))
             if (stage / "evidence").exists():

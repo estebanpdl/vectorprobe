@@ -261,7 +261,7 @@ with patch.object(publication, "write_journal", stop):
         self.assertEqual(len(self.campaigns()), 2)
         self.assertEqual(set(History(self.campaigns()).current), {winner.revisions[0].revision_id})
 
-    def test_staging_cleanup_only_removes_recognized_legacy_data(self):
+    def test_import_preserves_reserved_paths_in_investigator_evidence(self):
         ev = self.root / "ev"
         ev.mkdir()
         old = Path(mkdtemp(prefix=STAGING_PREFIX, dir=ev))
@@ -277,7 +277,7 @@ with patch.object(publication, "write_journal", stop):
             ref = path.relative_to(self.root).as_posix()
             with self.assertRaisesRegex(StudyError, "staging or reserved"):
                 self.submit(dict(self.row, evidence_files=json.dumps([ref])))
-        self.assertFalse(old.exists())
+        self.assertEqual(captured.read_bytes(), b"old")
         self.assertEqual(keeper.read_text("utf-8"), "preserve")
         self.assertEqual(self.campaigns(), [])
 

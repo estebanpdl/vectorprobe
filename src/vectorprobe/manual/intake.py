@@ -1,6 +1,6 @@
 """Prepare one complete import and keep its evidence private until publication."""
 
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -23,7 +23,7 @@ class ObservationRow:
 class PreparedBatch:
     input_sha256: str
     rows: tuple[ObservationRow, ...]
-    directory: Path | None
+    directory: Path
 
     def evidence_errors(self, study):
         errors = []
@@ -54,7 +54,7 @@ def _duplicates(rows, errors):
 
 
 @contextmanager
-def prepare_import(study: Study, path: Path, *, staging_parent: Path | None = None):
+def prepare_import(study: Study, path: Path, *, staging_parent: Path):
     """Yield a validated batch with verified file copies for the caller's transaction."""
     suffix = file_format(path)
     data = path.read_bytes()
@@ -65,18 +65,13 @@ def prepare_import(study: Study, path: Path, *, staging_parent: Path | None = No
         if record is not None:
             rows.append(ObservationRow(number, record))
     _duplicates(rows, errors)
-    with ExitStack() as stack:
-        directory = None
+    with TemporaryDirectory(dir=staging_parent, prefix=STAGING_PREFIX) as temporary:
+        directory = Path(temporary)
         declared = [row for row in rows if row.record["evidence_files"]]
-        if staging_parent is not None:
-            directory = Path(stack.enter_context(TemporaryDirectory(dir=staging_parent, prefix=STAGING_PREFIX)))
         if declared:
             try:
                 root = restricted_directory(study.source_path.parent / "ev")
-                if directory is None:
-                    directory = Path(stack.enter_context(TemporaryDirectory(dir=root, prefix=STAGING_PREFIX)))
-                else:
-                    restricted_directory(directory)
+                restricted_directory(directory)
             except (OSError, StudyError) as exc:
                 for row in declared:
                     errors.append(f"row {row.number}, evidence_files: {exc}")

@@ -16,6 +16,10 @@ from .support import ManualCase
 
 class ManualIntakeTests(ManualCase):
 
+    def prepare(self, path):
+        self.study_config.output.mkdir(parents=True, exist_ok=True)
+        return prepare_import(self.study_config, path, staging_parent=self.study_config.output)
+
     def test_templates_use_study_queries_literal_text_and_conditional_notice(self):
         query = "=Question?\r\n雪 🌱\n_x000D_ x005F_"
         for system in ("", 'system_prompt="Follow the study instructions."'):
@@ -43,7 +47,7 @@ class ManualIntakeTests(ManualCase):
                        repetition=1 if suffix == ".xlsx" else "1")
             path = self.save([row, self.rows[1]], suffix, inline=inline)
             self.assertIn("1 observation(s)", self.cli("import", path))
-            with prepare_import(self.study_config, path) as batch:
+            with self.prepare(path) as batch:
                 self.assertEqual([r.number for r in batch.rows], [2])
                 self.assertEqual(batch.input_sha256, sha256(path.read_bytes()).hexdigest())
                 input_hashes.add(batch.input_sha256)
@@ -104,7 +108,7 @@ class ManualIntakeTests(ManualCase):
     def test_no_answer_or_refusal_can_have_only_a_verbatim_banner(self):
         for result in ("refusal", "no_answer"):
             row = dict(self.row, observer_outcome=result, answer_text="", model_label="")
-            with prepare_import(self.study_config, self.save([row])) as batch:
+            with self.prepare(self.save([row])) as batch:
                 data = batch.rows[0].record
                 self.assertIsNone(data["model_label"])
                 self.assertIsNone(data["answer_text"])
@@ -121,10 +125,9 @@ class ManualIntakeTests(ManualCase):
         self.assertEqual(xlsx.read_bytes(), b"previous file")
         csv_path = self.root / "long.csv"
         self.assertIn("1 starter", self.cli("template", csv_path))
-        study = self.study_config
         self.write(BASE + ROW + SECOND)
         value = "🌱" * 150000
-        with prepare_import(study, self.save([dict(self.row, answer_text=value)])) as batch:
+        with self.prepare(self.save([dict(self.row, answer_text=value)])) as batch:
             self.assertEqual(batch.rows[0].record["answer_text"], value)
 
     def test_long_study_query_file_round_trips_through_the_csv_template(self):
@@ -168,7 +171,7 @@ class ManualIntakeTests(ManualCase):
             row = dict(self.row, evidence_files=json.dumps([declaration]))
             path = self.save([row])
             self.assertIn("verified 1 attachment", self.cli("import", path))
-            with prepare_import(self.study_config, path) as batch:
+            with self.prepare(path) as batch:
                 pointer, = batch.rows[0].record["evidence_files"]
                 copy = batch.directory / pointer["stored_path"]
                 self.assertEqual(copy.read_bytes(), contents)
