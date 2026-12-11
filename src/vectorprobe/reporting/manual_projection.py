@@ -54,8 +54,11 @@ class ManualProjection:
             for revision in campaign.revisions:
                 row = revision.record
                 self.surfaces.add(row["surface"])
-                if revision.revision_id in self.history.current:
-                    self.observed.add((row["surface"], row["query_id"], row["language"]))
+                if revision.revision_id not in self.history.current:
+                    continue
+                coordinate = row["query_id"], row["language"]
+                if selection.declared_prompts is None or selection.declared_prompts.get(coordinate) == row["prompt_sha256"]:
+                    self.observed.add((row["surface"], *coordinate))
         for campaign in self.selected:
             for revision in campaign.revisions:
                 r = revision.record

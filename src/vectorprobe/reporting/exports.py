@@ -267,7 +267,7 @@ def _study_rows(selection):
                 manual.declared.add((row["query_id"], row["language"]))
                 yield row, sources
     yield from manual.observations()
-    declared = manual.declared if selection.declared is None else selection.declared
+    declared = manual.declared if selection.declared_prompts is None else selection.declared_prompts.keys()
     yield from manual.coverage(study_id, declared)
 
 

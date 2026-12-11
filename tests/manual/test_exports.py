@@ -127,6 +127,19 @@ class ManualExportTests(ManualCase):
                                  [(1, "citation", " As shown ", "https://example.test/a"), (2, None, "Another label", None)])
                 self.assertTrue(all(s["run_id"] == corrected.directory.name and s["job_id"] is None for s in joined))
 
+    def test_study_coverage_requires_the_current_declared_prompt(self):
+        original = self.submit(self.row, dict(self.row, **self.rows[1]))
+        self.write(BASE + ROW.replace('emerge?"', 'emerge? "') + SECOND)
+        output = self.root / "coverage.csv"
+        for locator, first_state in ((self.root, "not observed"), (self.study_config.output, "observed"),
+                                     (original.directory, "observed")):
+            with self.subTest(locator=locator):
+                export_campaign(locator, output)
+                states = {(row["surface"], row["query_id"], row["language"]): row["coverage_state"]
+                          for row in csv_rows(output) if row["row_kind"] == "manual_coverage"}
+                self.assertEqual(states, {("example-web", "q1", "en"): first_state,
+                                          ("example-web", "q2", "es"): "observed"})
+
     def test_namespace_discovery_and_evidence_failure_preserve_published_pair(self):
         ev = self.root / "ev"
         ev.mkdir()
