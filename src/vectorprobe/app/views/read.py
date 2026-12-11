@@ -183,7 +183,10 @@ def _show_api_stack(
     selected = []
     for rep in sorted(reps):
         coord = question.coordinate(query, route, values["search"] == "on", values["reasoning"], rep)
-        take, _ = show_cell(study, coord, route.model, f"manual-api-{rep}", show_not_sent, repetition_heading=True)
+        take, _ = show_cell(
+            study, coord, route.model, f"manual-api-{rep}", show_not_sent,
+            panel_prompt=question.prompts[query], repetition_heading=True,
+        )
         if take is not None:
             selected.append(take)
     return selected
@@ -215,7 +218,7 @@ def _show_manual(
     with controls:
         selection = manual.select(study.manual, query, api_prompts)
     with manual_column:
-        manual_takes = manual.show(study.manual, selection, api_prompts)
+        manual_takes = manual.show(study.manual, selection, api_prompts, panel_prompt=question.prompts[query])
     if any(take.cell.get("system_prompt_notice") for take in api_takes or manual_takes):
         notice.markdown(NOTICE)
 
@@ -226,6 +229,8 @@ def show(study: StudyData, show_not_sent: bool) -> None:
     question = select_question(questions, "question", bind=True)
     hidden = sum(not is_visible(takes[0], show_not_sent) for takes in study.takes.values())
     counts_line(study, hidden)
+    if question is None:
+        return
     question_panel(question)
 
     if not question.coordinates:
@@ -247,12 +252,15 @@ def show(study: StudyData, show_not_sent: bool) -> None:
         columns = st.columns(2, gap="large") if apparatus is not None else [st.container()]
         rows = []
         for side, (column, values) in enumerate(zip(columns, sides)):
+            query = queries[values["language"]]
             coordinate = question.coordinate(
-                queries[values["language"]], routes[values["model"]], values["search"] == "on",
-                values["reasoning"], rep,
+                query, routes[values["model"]], values["search"] == "on", values["reasoning"], rep,
             )
             with column:
-                rows.append(show_cell(study, coordinate, _heading(axis, coordinate), f"{rep}-{side}", show_not_sent))
+                rows.append(show_cell(
+                    study, coordinate, _heading(axis, coordinate), f"{rep}-{side}", show_not_sent,
+                    panel_prompt=question.prompts[query],
+                ))
         if apparatus is not None:
             with apparatus:
                 show_comparison(rep, *rows)

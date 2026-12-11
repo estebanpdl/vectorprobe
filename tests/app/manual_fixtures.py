@@ -70,7 +70,8 @@ def _copy_export(source: Path, folder: Path):
 
 
 def build_studies(root: Path) -> dict[str, Path]:
-    paths = {name: root / name for name in ("mixed", "manual-only", "api-only", "archived")}
+    names = ("mixed", "manual-only", "api-only", "archived", "english-api", "english-mixed")
+    paths = {name: root / name for name in names}
     mixed = paths["mixed"]
     inputs = mixed / "study.toml"
     evidence = mixed / "ev"
@@ -124,6 +125,12 @@ def build_studies(root: Path) -> dict[str, Path]:
     _copy_export(mixed_export, paths["manual-only"])
     _write_api(mixed)
     _write_api(paths["api-only"])
+    _copy_export(mixed_export, paths["english-mixed"])
+    rows, _ = _api_rows()
+    order = {"api-only-question": 1, "api-main": 2}
+    english_api = [row | {"planned_order": order[row["job_id"]]} for row in rows if row["job_id"] in order]
+    for name in ("english-api", "english-mixed"):
+        write_pair(paths[name], "api-primary", english_api)
     archive = paths["archived"] / "exports" / "historical.parquet"
     archive.parent.mkdir(parents=True)
     export_campaign(original.directory, archive)

@@ -8,7 +8,7 @@ from ...reporting.manual_projection import prompt_key
 from ..coordinates import Query, Question
 from ..data import Take
 from ..manual_data import ManualData
-from ..presentation import OBSERVER_OUTCOMES, secondary_text
+from ..presentation import OBSERVER_OUTCOMES, recorded_prompt, secondary_text
 from ..text import inline_text, neutralize_markdown
 
 
@@ -180,7 +180,7 @@ def _sources(sources: tuple[dict, ...]) -> None:
         secondary_text("Labels and kinds as shown in the browser. They aren't API citation kinds.")
 
 
-def _card(data: ManualData, take: Take, shown: Take) -> None:
+def _card(data: ManualData, take: Take, shown: Take, shown_prompt: str | None) -> None:
     row = shown.cell
     key = row["observation_revision_id"]
     files = row.get("evidence_files") or []
@@ -200,6 +200,7 @@ def _card(data: ManualData, take: Take, shown: Take) -> None:
         secondary_text(" · ".join(f"{label} {row[field]}" for label, field in CONVERSATION_FIELDS))
         _revision_picker(data, take)
         st.markdown(f"Observer outcome · {outcome}")
+        recorded_prompt(row.get("prompt"), shown_prompt)
         if (answer := row.get("answer_text")) is not None:
             with st.container(border=True, key=f"answer-manual-{key}"):
                 st.markdown(neutralize_markdown(answer))
@@ -217,7 +218,9 @@ def _card(data: ManualData, take: Take, shown: Take) -> None:
         _details(row, files)
 
 
-def show(data: ManualData, selection: ManualSelection, api_prompts: set[tuple]) -> tuple[Take, ...]:
+def show(
+    data: ManualData, selection: ManualSelection, api_prompts: set[tuple], *, panel_prompt: str | None,
+) -> tuple[Take, ...]:
     if selection.surface is not None:
         with st.container(key="read-manual-surface-heading"):
             st.markdown(f"### {inline_text(selection.surface)}")
@@ -236,7 +239,7 @@ def show(data: ManualData, selection: ManualSelection, api_prompts: set[tuple]) 
         if api_prompts and not _matches(revision, api_prompts):
             unpaired.append((take, revision))
         else:
-            _card(data, take, revision)
+            _card(data, take, revision, panel_prompt)
     if unpaired:
         if len(unpaired) == len(shown):
             secondary_text("No paired manual observation for this prompt.")
@@ -245,6 +248,7 @@ def show(data: ManualData, selection: ManualSelection, api_prompts: set[tuple]) 
                          expanded=any(take is not revision for take, revision in unpaired)):
             for take, revision in unpaired:
                 st.markdown("Prompt differs from the API prompt for this query.")
-                st.markdown(neutralize_markdown(revision.cell["prompt"]))
-                _card(data, take, revision)
+                prompt = revision.cell["prompt"]
+                recorded_prompt(prompt)
+                _card(data, take, revision, prompt)
     return tuple(revision for _, revision in shown)

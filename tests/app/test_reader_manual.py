@@ -9,7 +9,7 @@ from tests.network_guard import sitecustomize
 from tests.support.reader import APP
 from vectorprobe.manual.records import NOTICE
 from .manual_fixtures import (
-    MESSAGE, MODEL_LABEL, MOVED_SURFACE, NOTES, OLDER_PROMPT, SECOND_SURFACE, SURFACE, build_studies,
+    MESSAGE, MODEL_LABEL, MOVED_SURFACE, NOTES, OLDER_PROMPT, SECOND_SURFACE, SURFACE, TOPIC, build_studies,
 )
 
 
@@ -244,3 +244,82 @@ class ReaderManualTests(TestCase):
         self.assertIn("Observer outcome · No answer", markdown)
         self.assertIn("**No answer (observer)**", markdown)
         self.assertFalse(any(item.label.startswith("Not paired") for item in app.expander))
+
+    def test_manual_only_shows_changed_prompt_with_its_repetition(self):
+        app = self._read("manual-only", lang="en", surface=SURFACE, mrep=["3"])
+        recorded = f"**Recorded prompt**\n\n{OLDER_PROMPT}"
+        self.assertIn(recorded, self._markdown(app))
+        self.assertIn("Observation from the older prompt.", self._markdown(app))
+
+        app.pills(key="mrep").set_value([1, 3])
+        self._run(app)
+        markdown = [item.value for item in app.markdown]
+        self.assertEqual([item for item in markdown if item.startswith("**Recorded prompt**")], [recorded])
+        self.assertEqual(markdown[markdown.index("Observation from the older prompt.") - 1], recorded)
+        self.assertTrue(any(item.startswith("=Collected answer.") for item in markdown))
+
+    def test_paired_historical_api_and_manual_takes_each_show_their_prompt(self):
+        app = self._read(axis="manual", lang="en", surface=SURFACE, rep=["1", "2"], mrep=["1", "3"])
+        next(pill for pill in app.pills if pill.label == "Take").set_value(1)
+        self._run(app)
+        markdown = [item.value for item in app.markdown]
+        recorded = f"**Recorded prompt**\n\n{OLDER_PROMPT}"
+        self.assertEqual([item for item in markdown if item.startswith("**Recorded prompt**")], [recorded, recorded])
+        for answer in ("API answer to the older prompt.", "Observation from the older prompt."):
+            self.assertEqual(markdown[markdown.index(answer) - 1], recorded)
+        self.assertIn("Second API repetition.", markdown)
+        self.assertFalse(any(item.label.startswith("Not paired") for item in app.expander))
+
+    def test_manual_coverage_only_question_opens_the_requested_surface(self):
+        question = "EN q3"
+        prompt_panel = "**English** · q3\n\nPrompt text was not exported."
+        linked = self._read("manual-only", axis="manual", question=question, lang="en", surface=SURFACE)
+        self.assertEqual(linked.selectbox(key="question").value, question)
+        self.assertIn(prompt_panel, self._markdown(linked))
+        self.assertEqual(linked.selectbox(key="surface").value, SURFACE)
+        self.assertIn("No manual observation for this prompt.", [item.value for item in linked.info])
+
+        coverage = self._page(self._read("manual-only"), "Coverage")
+        coverage.selectbox(key="coverage-question").set_value(question)
+        self._run(coverage)
+        for surface in (SURFACE, SECOND_SURFACE, MOVED_SURFACE):
+            button = coverage.button(key=f"manual-coverage-{surface}-en-q3")
+            self.assertEqual(button.label, ":gray[not observed]")
+        coverage.button(key=f"manual-coverage-{MOVED_SURFACE}-en-q3").click()
+        self._run(coverage)
+        self.assertEqual(coverage.title[0].value, "Read")
+        self.assertEqual(coverage.selectbox(key="question").value, question)
+        self.assertIn(prompt_panel, self._markdown(coverage))
+        self.assertEqual(coverage.selectbox(key="surface").value, MOVED_SURFACE)
+        self.assertIn("No manual observation for this prompt.", [item.value for item in coverage.info])
+
+    def test_saved_api_question_link_survives_a_manual_translation(self):
+        saved = f"{TOPIC} · EN q1"
+        before = self._read("english-api", question=saved)
+        self.assertEqual(before.selectbox(key="question").value, saved)
+        after = self._read("english-mixed", question=saved)
+        self.assertEqual(after.selectbox(key="question").value, f"{saved} / ES q2")
+        self.assertIn("Where do leaves emerge?", self._markdown(after))
+
+    def test_unresolved_saved_question_waits_for_selection(self):
+        app = self._read("english-mixed", question=f"{TOPIC} · EN q1 / FR q5")
+        picker = app.selectbox(key="question-resolve-link")
+        self.assertIsNone(picker.value)
+        self.assertNotIn("**Study question**", self._markdown(app))
+        label = f"{TOPIC} · EN q1 / ES q2"
+        picker.set_value(label)
+        self._run(app)
+        self.assertEqual(app.selectbox(key="question").value, label)
+        self.assertIn("Where do leaves emerge?", self._markdown(app))
+
+    def test_sparse_api_coverage_uses_only_api_queries(self):
+        app = self._page(self._read("english-mixed"), "Coverage")
+        app.selectbox(key="coverage-question").set_value(f"{TOPIC} · EN q1 / ES q2")
+        self._run(app)
+        self.assertEqual(list(app.dataframe[0].value.columns), ["Model / route", "Precision", "EN +/+"])
+        spanish = f"manual-coverage-{SECOND_SURFACE}-es-q2"
+        self.assertEqual(app.button(key=spanish).label, "observed")
+        next(picker for picker in app.sidebar.selectbox if picker.label == "Language").set_value("es")
+        self._run(app)
+        self.assertFalse(app.dataframe)
+        self.assertEqual(app.button(key=spanish).label, "observed")

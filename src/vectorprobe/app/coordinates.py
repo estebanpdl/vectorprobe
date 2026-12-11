@@ -35,6 +35,10 @@ class Query(NamedTuple):
     language: str
     query_id: str
 
+    @classmethod
+    def from_coordinate(cls, coordinate: Coordinate):
+        return cls(coordinate.language, coordinate.query_id)
+
 
 class Condition(NamedTuple):
     query: Query
@@ -61,9 +65,14 @@ class Question:
     def label(self) -> str:
         return self._label(self.prompts)
 
-    def legacy_label(self) -> str:
-        queries = sorted(self.prompts, key=lambda query: (0 if query.language == "en" else 1, query))
-        return self._label(queries)
+    def saved_labels(self) -> set[str]:
+        """Accept API-only labels and the earlier English-first order."""
+        labels = set()
+        for queries in (tuple(self.prompts), self.api_queries()):
+            if queries:
+                labels.add(self._label(queries))
+                labels.add(self._label(sorted(queries, key=lambda query: (query.language != "en", query))))
+        return labels
 
     def _label(self, queries: Iterable[Query]) -> str:
         query_ids = " / ".join(f"{query.language.upper()} {query.query_id}" for query in queries)
@@ -75,6 +84,9 @@ class Question:
     def languages(self) -> tuple[str, ...]:
         return tuple(query.language for query in self.prompts)
 
+    def api_queries(self) -> tuple[Query, ...]:
+        return tuple(dict.fromkeys(map(Query.from_coordinate, self.coordinates)))
+
     def search_values(self) -> tuple[bool, ...]:
         return tuple(dict.fromkeys(key.search_requested for key in self.coordinates))
 
@@ -83,9 +95,8 @@ class Question:
 
     def axis_values(self) -> dict[str, tuple[str, ...]]:
         """Return the URL values in study order, with axes in default priority order."""
-        api_languages = {key.language for key in self.coordinates}
         return {
-            "language": tuple(language for language in self.languages() if language in api_languages),
+            "language": tuple(query.language for query in self.api_queries()),
             "search": tuple(map(search_name, self.search_values())),
             "reasoning": self.reasoning_arms(),
             "model": tuple(route.id() for route in self.routes()),
@@ -148,7 +159,7 @@ def study_questions(study: StudyData) -> list[Question]:
         takes = study.takes[key]
         narrative = takes[0].cell.get("narrative") or None
         identity = narrative, key.variant, key.query_id if narrative is None else None
-        query = Query(key.language, key.query_id)
+        query = Query.from_coordinate(key)
         known_queries.add(query)
         cells[identity].append(key)
         if not groups[identity].get(query):
@@ -164,6 +175,11 @@ def study_questions(study: StudyData) -> list[Question]:
             groups[identity][query] = row["prompt"]
             known_queries.add(query)
 
+    # Coverage exports can declare a coordinate before any prompt text is saved.
+    declared = {Query(language, query_id) for _, query_id, language in study.manual.coverage}
+    for query in sorted(declared - known_queries):
+        groups[None, None, query.query_id][query] = None
+
     questions = []
     for identity, prompts in groups.items():
         narrative, variant, _ = identity
@@ -175,24 +191,27 @@ def study_questions(study: StudyData) -> list[Question]:
             chosen = set(matching)
             questions.append(Question(
                 narrative, variant, {query: prompts[query] for query in matching},
-                tuple(key for key in cells[identity] if Query(key.language, key.query_id) in chosen),
+                tuple(key for key in cells[identity] if Query.from_coordinate(key) in chosen),
             ))
     return sorted(questions, key=lambda question: order[question.coordinates[0]] if question.coordinates else len(order))
 
 
-def select_question(questions: list[Question], key: str, *, bind: bool = False) -> Question:
+def select_question(questions: list[Question], key: str, *, bind: bool = False) -> Question | None:
+    options = {question.label(): question for question in questions}
+    if bind and (linked := st.query_params.get(key)) and linked not in options:
+        matches = [label for label, question in options.items() if linked in question.saved_labels()]
+        if len(matches) == 1:
+            label = matches[0]
+        else:
+            st.info("Choose a question to continue from this saved link.")
+            label = st.selectbox("Question", matches or list(options), index=None, key=f"{key}-resolve-link")
+            if label is None:
+                return None
+        st.query_params[key] = label
+        # Bound widgets read a snapshot of the query string from the start of the run.
+        st.rerun()
     if len(questions) == 1:
         return questions[0]
-    options = {question.label(): question for question in questions}
-    if bind:
-        linked = st.query_params.get(key)
-        if linked and linked not in options:
-            # Earlier cell links encoded a label with English first and other languages sorted.
-            matches = [label for label, question in options.items() if question.legacy_label() == linked]
-            if len(matches) == 1:
-                st.query_params[key] = matches[0]
-                # Bound widgets read a snapshot of the query string from the start of the run.
-                st.rerun()
     label = st.selectbox("Question", options, key=key, bind="query-params" if bind else None)
     return options[label]
 

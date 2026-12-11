@@ -10,7 +10,8 @@ import pandas as pd
 import streamlit as st
 
 from ..coordinates import (
-    Condition, ModelRoute, Question, cell_link, language_name, manual_link, select_question, study_questions, take_picker_key,
+    Condition, ModelRoute, Query, Question, cell_link, language_name, manual_link, select_question, study_questions,
+    take_picker_key,
 )
 from ..data import StudyData
 from ..text import inline_text
@@ -136,7 +137,7 @@ def _show_error_details(take, target, condition, link, open_cell):
         open_cell(link)
 
 
-def _show_api_coverage(study, question, index, language, multiple_questions, open_cell, show_not_sent):
+def _show_api_coverage(study, question, index, queries, multiple_questions, open_cell, show_not_sent):
     routes = sorted(question.routes(), key=ModelRoute.id)
     route_ids = {route.id(): route for route in routes}
     selected = st.sidebar.multiselect("Model routes", tuple(route_ids), placeholder="All routes",
@@ -145,7 +146,7 @@ def _show_api_coverage(study, question, index, language, multiple_questions, ope
     selected_set = {route_ids[value] for value in selected} if selected else set(routes)
     visible_coords = {
         coord for coord in question.coordinates
-        if (language is None or coord.language == language) and ModelRoute.from_coordinate(coord) in selected_set
+        if Query.from_coordinate(coord) in queries and ModelRoute.from_coordinate(coord) in selected_set
     }
     hidden = sum(
         coord not in visible_coords or not is_visible(takes[0], show_not_sent)
@@ -168,7 +169,6 @@ def _show_api_coverage(study, question, index, language, multiple_questions, ope
         + ' · † Provider default · “·” no visible row'
     )
 
-    queries = [query for query in question.prompts if language is None or query.language == language]
     conditions = [Condition(*values) for values in product(queries, question.search_values(), question.reasoning_arms())]
     columns = {condition.heading(): condition for condition in conditions}
     model_column = "Model / route"
@@ -270,8 +270,9 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
                                     format_func=lambda value: language_name(value) if value else "All languages",
                                     key=f"coverage-language-{index}")
     multiple_questions = len(questions) > 1
-    if question.coordinates:
-        _show_api_coverage(study, question, index, language, multiple_questions, open_cell, show_not_sent)
+    api_queries = [query for query in question.api_queries() if language in (None, query.language)]
+    if api_queries:
+        _show_api_coverage(study, question, index, api_queries, multiple_questions, open_cell, show_not_sent)
     else:
         counts_line(study)
         question_panel(question)

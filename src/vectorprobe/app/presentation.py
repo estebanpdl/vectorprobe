@@ -102,6 +102,11 @@ def question_panel(question: Question) -> None:
                     st.markdown(f"{heading}\n\n{text}")
 
 
+def recorded_prompt(prompt: str | None, shown_prompt: str | None = None) -> None:
+    if prompt and prompt != shown_prompt:
+        st.markdown(f"**Recorded prompt**\n\n{neutralize_markdown(prompt)}")
+
+
 def is_visible(default_take: Take, show_not_sent: bool) -> bool:
     return show_not_sent or default_take.cell["status"] not in NOT_SENT
 
