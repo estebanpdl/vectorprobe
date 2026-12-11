@@ -7,12 +7,15 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import time
 
 from ..auth import protection
 from ..configuration.schema import StudyError
 
 
 FORMAT = 4
+MANUAL_APPLICATION_ID = int.from_bytes(b"VPMJ", "big")
+DISPATCH_REQUIRED = "A dispatch campaign is required. This journal contains manual observations."
 ROUTE_LIMITS = """CREATE TABLE IF NOT EXISTS route_limits (
     route TEXT PRIMARY KEY, consecutive INTEGER NOT NULL, retry_at REAL NOT NULL, paused_until REAL NOT NULL)"""
 FINISHED_SDK_FIXTURE = """EXISTS (SELECT 1 FROM attempts a WHERE a.attempt_id=exposures.attempt_id
@@ -64,6 +67,14 @@ def timestamp(seconds):
 def check_directory(directory: Path, *, required=False):
     journal = directory / "journal.sqlite"
     if journal.is_file() and journal.stat().st_size:
+        # SQLite stores application_id at byte 68. Manual journals are sealed
+        # without WAL sidecars, so this check can precede creating a writer lock.
+        protection.inspect_path(journal)
+        with journal.open("rb") as stream:
+            if stream.read(16) == b"SQLite format 3\0":
+                stream.seek(68)
+                if stream.read(4) == MANUAL_APPLICATION_ID.to_bytes(4, "big"):
+                    raise StudyError(DISPATCH_REQUIRED)
         return
     if any((directory / name).exists() for name in (*PROJECTIONS, "results.jsonl.tmp")):
         raise StudyError("Pre-journal fixture preserved. Use a new output directory or run key "
@@ -72,8 +83,13 @@ def check_directory(directory: Path, *, required=False):
         raise StudyError(f"No campaign journal in {directory}")
 
 
+def require_dispatch(db):
+    if db.execute("PRAGMA application_id").fetchone()[0] == MANUAL_APPLICATION_ID:
+        raise StudyError(DISPATCH_REQUIRED)
+
+
 @contextmanager
-def writer_lock(directory: Path, *, existing=False):
+def writer_lock(directory: Path, *, existing=False, wait_seconds=0):
     check_directory(directory, required=existing)
     protection.ensure_home(directory)
     path = directory / ".run.lock"
@@ -82,17 +98,22 @@ def writer_lock(directory: Path, *, existing=False):
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags, 0o600)
     try:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
-                raise
-            raise StudyError("Campaign is busy. Retry after the current writer finishes.") from None
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise StudyError("Campaign is busy. Retry after the current writer finishes.") from None
+                time.sleep(0.05)
         check_directory(directory, required=existing)
         yield
     finally:
@@ -135,6 +156,7 @@ def connect(directory: Path, *, readonly=False, create=False):
     db = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True)
     db.row_factory = sqlite3.Row
     try:
+        require_dispatch(db)
         db.execute("PRAGMA foreign_keys=ON")
         if readonly:
             db.execute("BEGIN")

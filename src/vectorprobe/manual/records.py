@@ -19,6 +19,8 @@ FIELDS = (*QUERY_FIELDS, "verbatim_paste_attested", "surface", "model_label",
           *ACCOUNT_FIELDS, "observer_outcome", "answer_text", "ui_message", "sources", "notes",
           "evidence_files", "supersedes")
 HELP_FIELDS = ("instructions", "system_prompt_notice")
+COORDINATE_FIELDS = ("query_id", "language", "surface", "model_label", "ui_search_shown",
+                     "ui_reasoning_shown", "observer", "repetition")
 NOTICE = "API system prompt not reproduced in GUI"
 INSTRUCTIONS = (
     "Open a fresh chat and paste the exact prompt. Copy the starter row for each repetition. "
@@ -38,6 +40,10 @@ OFFSET_TIME = re.compile(
 def starter(query: Query) -> dict:
     return dict(query_id=query.id, language=query.language, prompt_text=query.text,
                 prompt_sha256=sha256(query.text.encode("utf-8")).hexdigest())
+
+
+def coordinates(record: dict) -> tuple:
+    return tuple(record[field] for field in COORDINATE_FIELDS)
 
 
 def _difference(recorded: str, expected: str) -> str:

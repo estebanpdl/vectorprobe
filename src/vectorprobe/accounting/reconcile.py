@@ -157,8 +157,8 @@ def _reconcile_receipts(db, campaign, locator, supplied):
 
 def reconcile(locator, *, billing_evidence=None):
     directory, expected_run = locate(locator)
-    supplied = read_billing_evidence(billing_evidence) if billing_evidence is not None else {}
     with writer_lock(directory, existing=True), connect(directory) as db:
+        supplied = read_billing_evidence(billing_evidence) if billing_evidence is not None else {}
         campaign = read_campaign(db, expected_run)
         if not campaign.revision:
             raise StudyError("No admitted campaign to reconcile")

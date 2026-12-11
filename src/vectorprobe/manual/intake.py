@@ -8,8 +8,8 @@ from tempfile import TemporaryDirectory
 
 from ..configuration.schema import StudyError
 from ..configuration.study import Study
-from .evidence import copy_evidence, evidence_availability, restricted_directory, verify_original
-from .records import require_valid, starter, validate_record
+from .evidence import STAGING_PREFIX, copy_evidence, evidence_availability, restricted_directory, verify_original
+from .records import coordinates, require_valid, starter, validate_record
 from .tabular import file_format, read_table
 
 
@@ -25,17 +25,25 @@ class PreparedBatch:
     rows: tuple[ObservationRow, ...]
     directory: Path | None
 
+    def evidence_errors(self, study):
+        errors = []
+        pointers = {ref["path"]: (row.number, ref) for row in self.rows for ref in row.record["evidence_files"]}
+        for number, pointer in pointers.values():
+            try:
+                verify_original(study.source_path.parent / "ev", pointer)
+                if evidence_availability(self.directory, pointer) != "available":
+                    raise StudyError("staged evidence disappeared during import")
+            except (OSError, StudyError) as exc:
+                errors.append(f"row {number}, evidence_files: {exc}")
+        return errors
+
 
 def _duplicates(rows, errors):
-    coordinates = {}
+    seen = {}
     corrections = {}
     for row in rows:
         record = row.record
-        coordinate = tuple(record[key] for key in (
-            "query_id", "language", "surface", "model_label", "ui_search_shown",
-            "ui_reasoning_shown", "observer", "repetition",
-        ))
-        previous = coordinates.setdefault(coordinate, row.number)
+        previous = seen.setdefault(coordinates(record), row.number)
         if previous != row.number:
             errors.append(f"row {row.number}, repetition: duplicate observation coordinates from row {previous}")
         revision = record["supersedes"]
@@ -60,11 +68,15 @@ def prepare_import(study: Study, path: Path, *, staging_parent: Path | None = No
     with ExitStack() as stack:
         directory = None
         declared = [row for row in rows if row.record["evidence_files"]]
+        if staging_parent is not None:
+            directory = Path(stack.enter_context(TemporaryDirectory(dir=staging_parent, prefix=STAGING_PREFIX)))
         if declared:
             try:
                 root = restricted_directory(study.source_path.parent / "ev")
-                parent = restricted_directory(staging_parent) if staging_parent is not None else root
-                directory = Path(stack.enter_context(TemporaryDirectory(dir=parent, prefix=".manual-intake-")))
+                if directory is None:
+                    directory = Path(stack.enter_context(TemporaryDirectory(dir=root, prefix=STAGING_PREFIX)))
+                else:
+                    restricted_directory(directory)
             except (OSError, StudyError) as exc:
                 for row in declared:
                     errors.append(f"row {row.number}, evidence_files: {exc}")
@@ -80,19 +92,14 @@ def prepare_import(study: Study, path: Path, *, staging_parent: Path | None = No
                         if name in seen:
                             raise StudyError(f"duplicate attachment {name}")
                         seen.add(name)
-                        if name in originals and originals[name][1] != pointer:
+                        if name in originals and originals[name] != pointer:
                             raise StudyError(f"{name}: evidence changed during import")
-                        originals[name] = (row.number, pointer)
+                        originals[name] = pointer
                         copied.append(pointer)
                     except (OSError, StudyError) as exc:
                         errors.append(f"row {row.number}, evidence_files: {exc}")
                 row.record["evidence_files"] = copied
-            for number, pointer in originals.values():
-                try:
-                    verify_original(root, pointer)
-                    if evidence_availability(directory, pointer) != "available":
-                        raise StudyError("staged evidence disappeared during import")
-                except (OSError, StudyError) as exc:
-                    errors.append(f"row {number}, evidence_files: {exc}")
+        batch = PreparedBatch(sha256(data).hexdigest(), tuple(rows), directory)
+        errors.extend(batch.evidence_errors(study))
         require_valid(errors)
-        yield PreparedBatch(sha256(data).hexdigest(), tuple(rows), directory)
+        yield batch

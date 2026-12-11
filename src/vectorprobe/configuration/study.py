@@ -84,6 +84,19 @@ def read_toml(path: Path, *, parse_float=float) -> tuple[dict, str]:
         raise StudyError(f"{path}: {exc}") from exc
 
 
+def output_locator(path: Path) -> tuple[Path, str, str]:
+    """Read the storage coordinates without expanding queries or planning jobs."""
+    path = path.absolute()
+    raw, _ = read_toml(path)
+    try:
+        study_id = text(raw["study"]["id"], "study.id")
+        key = text(raw.get("run", {}).get("key", "default"), "run.key")
+        output = text(raw["output"]["directory"], "output.directory")
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise StudyError("Campaign locator requires study.id, output.directory and an optional run.key") from exc
+    return path.parent / output, study_id, key
+
+
 def load_study(path: Path, *, runs: int | None = None, query: str | None = None,
                language: str | None = None) -> Study:
     path = Path(path).absolute()

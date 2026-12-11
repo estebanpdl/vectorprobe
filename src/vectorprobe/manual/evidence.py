@@ -11,6 +11,9 @@ from ..configuration.schema import StudyError
 from .records import SHA256
 
 
+STAGING_PREFIX = ".manual-intake-"
+
+
 def _direct_path(path: Path):
     # Check each component before descending through it, including a Windows
     # junction at the evidence root. resolve() alone would follow that junction.
@@ -39,9 +42,10 @@ def _reserved(part):
 def evidence_path(root: Path, reference: str) -> tuple[Path, str]:
     parts = reference.replace("\\", "/").split("/")
     if (len(parts) < 2 or parts[0] != "ev" or
-            any(p in {"", ".", ".."} or p.endswith((".", " ")) or _reserved(p)
+            any(p in {"", ".", ".."} or p.lower().startswith(STAGING_PREFIX)
+                or p.endswith((".", " ")) or _reserved(p)
                 or any(c in '<>:"|?*' or ord(c) < 32 for c in p) for p in parts)):
-        raise StudyError("use a study-relative path under ev/ without traversal, drives or reserved names")
+        raise StudyError("use a declared file under ev/ without traversal, drives, staging or reserved names")
     return root.joinpath(*parts[1:]), "/".join(parts)
 
 

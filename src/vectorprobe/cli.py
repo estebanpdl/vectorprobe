@@ -43,7 +43,7 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     manual = commands.add_parser("manual", help="Record observations collected in a browser", allow_abbrev=False)
     actions = manual.add_subparsers(dest="action", required=True)
     for name, description in (("template", "Write starter rows for the study queries"),
-                              ("import", "Validate manual observations and their declared evidence")):
+                              ("import", "Validate and journal manual observations and their declared evidence")):
         command = actions.add_parser(name, help=description, allow_abbrev=False)
         command.add_argument("study", type=Path, metavar="STUDY")
         command.add_argument("file", type=Path, metavar="FILE")
@@ -139,22 +139,27 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
         print(f"{mode} campaign | {format_balance(current)}")
     try:
         if args.command == "manual":
-            from .manual.intake import prepare_import
+            from .manual.publication import import_observations
             from .manual.tabular import write_template
 
-            study = load_study(args.study)
             if args.action == "template":
+                study = load_study(args.study)
                 write_template(study, args.file)
                 print(f"Wrote {len(study.queries)} starter row(s) to {args.file}")
             else:
-                with prepare_import(study, args.file) as batch:
-                    corrections = [row for row in batch.rows if row.record["supersedes"]]
-                    if corrections:
-                        raise StudyError("\n".join(f"row {row.number}, supersedes: no prior manual revision found"
-                                                   for row in corrections))
-                    attachments = sum(len(row.record["evidence_files"]) for row in batch.rows)
-                    print(f"Validated {len(batch.rows)} observation(s) and verified {attachments} attachment(s). "
-                          "Validation only. No campaign saved.")
+                result = import_observations(args.study, args.file)
+                if result.directory is None:
+                    print("0 observation(s) to import.")
+                    return 0
+                action = "Already imported" if result.replay else "Published"
+                attachments = sum(len(r.record["evidence_files"]) for r in result.revisions)
+                print(f"{action} {len(result.revisions)} observation(s) and verified {attachments} attachment(s).")
+                print(f"Manual campaign {result.directory.name}")
+                print(result.directory)
+                for r in result.revisions:
+                    print(f"Original row {r.source_row} | observation {r.observation_id} | revision {r.revision_id}")
+                if result.unavailable:
+                    print(f"Retained evidence unavailable: {result.unavailable} reference(s)")
             return 0
         if args.command == "app":
             from .app import launch
@@ -186,6 +191,9 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
             path, counts = resume(args.campaign, transport, _resume_preflight, resend=args.resend_unknown,
                                   dispatch=dispatch, on_stop=cap_stop, on_cost=resume_costs, on_balance=report_balance)
         else:
+            if args.study.is_dir():
+                from .execution.journal import check_directory
+                check_directory(args.study)
             study = load_study(args.study, runs=args.runs, query=args.query, language=args.language)
             plan = compile_plan(study)
             if args.command in ("validate", "estimate"):
