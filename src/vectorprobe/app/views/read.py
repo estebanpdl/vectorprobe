@@ -157,8 +157,9 @@ def _heading(axis: str | None, coordinate: Coordinate) -> str:
 def _coverage_linked(study: StudyData, question: Question) -> bool:
     if st.query_params.get("axis") != "manual":
         return False
-    surface = st.query_params.get("surface")
-    lang = st.query_params.get("lang")
+    # Bound pickers remove their default values from the URL after resolving a link.
+    surface = st.query_params.get("surface") or st.session_state.get("surface")
+    lang = st.query_params.get("lang") or st.session_state.get("lang") or question.languages()[0]
     return any(
         query.language == lang and (surface, query.query_id, lang) in study.manual.coverage
         for query in question.prompts

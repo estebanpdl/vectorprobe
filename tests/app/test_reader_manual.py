@@ -219,6 +219,10 @@ class ReaderManualTests(TestCase):
         app = self._read(axis="manual", question="EN q3", lang="en", surface=SURFACE)
         self.assertIn("No manual observation for this prompt.", [message.value for message in app.info])
         self.assertFalse(any(picker.label == "Compare" for picker in app.segmented_control))
+        app.sidebar.toggle[0].set_value(False)
+        self._run(app)
+        self.assertEqual(app.selectbox(key="surface").value, SURFACE)
+        self.assertIn("No manual observation for this prompt.", [message.value for message in app.info])
         app = self._coverage("manual-only")
         self.assertEqual([heading.value for heading in app.header if heading.value.startswith("Manual")],
                          ["Manual coverage"])
