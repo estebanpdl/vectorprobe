@@ -40,6 +40,13 @@ def _parser(auth=False) -> argparse.ArgumentParser:
         cmd.add_argument("--runs", type=int, metavar="N", help="Override the repetition count")
         cmd.add_argument("--query", metavar="TEXT", help="Replace query inputs with one exact prompt")
         cmd.add_argument("--language", metavar="TAG", help="Select a language for a multilingual ad-hoc query")
+    manual = commands.add_parser("manual", help="Record observations collected in a browser", allow_abbrev=False)
+    actions = manual.add_subparsers(dest="action", required=True)
+    for name, description in (("template", "Write starter rows for the study queries"),
+                              ("import", "Validate manual observations and their declared evidence")):
+        command = actions.add_parser(name, help=description, allow_abbrev=False)
+        command.add_argument("study", type=Path, metavar="STUDY")
+        command.add_argument("file", type=Path, metavar="FILE")
     app = commands.add_parser("app", help="Open the local reader for a study's Parquet exports", allow_abbrev=False)
     app.add_argument("study", type=Path, metavar="STUDY_FOLDER")
     export = commands.add_parser("export", help="Write cell and source tables as CSV, XLSX or Parquet", allow_abbrev=False)
@@ -131,6 +138,24 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
     def report_balance(mode, current):
         print(f"{mode} campaign | {format_balance(current)}")
     try:
+        if args.command == "manual":
+            from .manual.intake import prepare_import
+            from .manual.tabular import write_template
+
+            study = load_study(args.study)
+            if args.action == "template":
+                write_template(study, args.file)
+                print(f"Wrote {len(study.queries)} starter row(s) to {args.file}")
+            else:
+                with prepare_import(study, args.file) as batch:
+                    corrections = [row for row in batch.rows if row.record["supersedes"]]
+                    if corrections:
+                        raise StudyError("\n".join(f"row {row.number}, supersedes: no prior manual revision found"
+                                                   for row in corrections))
+                    attachments = sum(len(row.record["evidence_files"]) for row in batch.rows)
+                    print(f"Validated {len(batch.rows)} observation(s) and verified {attachments} attachment(s). "
+                          "Validation only. No campaign saved.")
+            return 0
         if args.command == "app":
             from .app import launch
             return launch(args.study)

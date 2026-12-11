@@ -125,6 +125,9 @@ print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for na
 
         example = copy2(EXAMPLE, self.root / "example.toml")
         self.assertIn("16 cells", both(["validate", str(example)]))
+        template = str(self.root / "manual.csv")
+        self.assertIn("starter row(s)", both(["manual", "template", str(example), template]))
+        self.assertIn("0 observation(s)", both(["manual", "import", str(example), template]))
         self.assertIn("24 cells", both(["validate", str(example), "--runs", "3"]))
         both(["validate", str(example), "--unknown-option"], code=2)
         study, directory = unpack_campaign("interrupted", self.root / "saved")

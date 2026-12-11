@@ -4,8 +4,10 @@ import csv
 import hashlib
 import io
 import json
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 
 from .schema import StudyError, strings, table, text
 
@@ -22,6 +24,19 @@ class Query:
 
 FIELDS = {"id", "text", "language", "narrative", "variant", "tags"}
 REQUIRED = {"id", "text", "language"}
+_CSV_LOCK = RLock()
+
+
+@contextmanager
+def csv_field_capacity(byte_count):
+    """Let a quoted field occupy the whole input without changing later readers' limit."""
+    with _CSV_LOCK:
+        previous = csv.field_size_limit()
+        csv.field_size_limit(max(previous, byte_count))
+        try:
+            yield
+        finally:
+            csv.field_size_limit(previous)
 
 
 def query_row(raw: dict, langs: tuple[str, ...], where: str) -> Query:
@@ -85,7 +100,8 @@ def _file_rows(path: Path, file_id: str, language: str | None, hashes: dict):
         # Keep invalid bytes on their source row so validation can identify the field.
         with io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", errors="surrogateescape", newline="") as stream:
             if path.suffix.lower() == ".csv":
-                yield from _csv_rows(stream, path)
+                with csv_field_capacity(len(data)):
+                    yield from _csv_rows(stream, path)
                 return
             for line_number, line in enumerate(stream, 1):
                 where = f"{path}:{line_number}"
