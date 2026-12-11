@@ -9,8 +9,12 @@ import tomllib
 import pandas as pd
 import streamlit as st
 
-from ..coordinates import Condition, ModelRoute, cell_link, language_name, select_question, study_questions, take_picker_key
+from ..coordinates import (
+    Condition, ModelRoute, Query, Question, cell_link, language_name, manual_link, select_question, study_questions,
+    take_picker_key,
+)
 from ..data import StudyData
+from ..text import inline_text
 from ..presentation import (
     MATRIX_CONDITION_WIDTH, MATRIX_ROUTE_WIDTH, MATRIX_ROW_HEIGHT, OTHER_OUTCOME, OUTCOMES,
     counts_line, is_visible, question_panel, secondary_text,
@@ -133,15 +137,7 @@ def _show_error_details(take, target, condition, link, open_cell):
         open_cell(link)
 
 
-def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not_sent: bool) -> None:
-    st.title("Coverage")
-    questions = study_questions(study)
-    question = select_question(questions, "coverage-question")
-    index = questions.index(question)
-    languages = question.languages()
-    language = st.sidebar.selectbox("Language", (None, *languages),
-                                    format_func=lambda value: language_name(value) if value else "All languages",
-                                    key=f"coverage-language-{index}")
+def _show_api_coverage(study, question, index, queries, multiple_questions, open_cell, show_not_sent):
     routes = sorted(question.routes(), key=ModelRoute.id)
     route_ids = {route.id(): route for route in routes}
     selected = st.sidebar.multiselect("Model routes", tuple(route_ids), placeholder="All routes",
@@ -150,7 +146,7 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
     selected_set = {route_ids[value] for value in selected} if selected else set(routes)
     visible_coords = {
         coord for coord in question.coordinates
-        if (language is None or coord.language == language) and ModelRoute.from_coordinate(coord) in selected_set
+        if Query.from_coordinate(coord) in queries and ModelRoute.from_coordinate(coord) in selected_set
     }
     hidden = sum(
         coord not in visible_coords or not is_visible(takes[0], show_not_sent)
@@ -173,7 +169,6 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
         + ' · † Provider default · “·” no visible row'
     )
 
-    queries = [query for query in question.prompts if language is None or query.language == language]
     conditions = [Condition(*values) for values in product(queries, question.search_values(), question.reasoning_arms())]
     columns = {condition.heading(): condition for condition in conditions}
     model_column = "Model / route"
@@ -220,7 +215,7 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
         takes = study.takes.get(target, ())
         if takes and is_visible(takes[0], show_not_sent):
             link = cell_link(target, question)
-            if len(questions) > 1:
+            if multiple_questions:
                 link["question"] = question.label()
             if takes[0].cell["status"] == "received_error":
                 _show_error_details(takes[0], target, condition, link, open_cell)
@@ -229,3 +224,56 @@ def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not
                 open_cell(link)
         else:
             st.info(f"No visible export row for repetition {rep:,} at this selection.")
+
+
+def _show_manual_coverage(
+    study: StudyData, question: Question, language: str | None, multiple_questions: bool,
+    open_cell: Callable[[dict[str, str]], None],
+) -> None:
+    coverage = study.manual.coverage
+    queries = [query for query in question.prompts if language in (None, query.language)]
+    targets = {(query.query_id, query.language) for query in queries}
+    surfaces = sorted({surface for surface, query_id, lang in coverage if (query_id, lang) in targets})
+    if not surfaces:
+        return
+    with st.container(key="manual-coverage", gap="xsmall"):
+        st.header("Manual coverage", anchor=False)
+        secondary_text("A coordinate is observed when it has at least one current manual observation, "
+                       "whatever its repetitions or outcome. Manual collection has no schedule. "
+                       "Select a cell to open it in Read.")
+        widths = [2, *[1 for _ in queries]]
+        headers = st.columns(widths, gap="small")
+        headers[0].markdown("**Surface**")
+        for col, query in zip(headers[1:], queries):
+            col.markdown(f"**{inline_text(query.language.upper())} {inline_text(query.query_id)}**")
+        for surface in surfaces:
+            columns = st.columns(widths, gap="small", vertical_alignment="center")
+            columns[0].text(surface)
+            for col, query in zip(columns[1:], queries):
+                state = coverage.get((surface, query.query_id, query.language))
+                if state is None:
+                    col.text("—")
+                    continue
+                label = ":gray[not observed]" if state == "not observed" else state
+                key = f"manual-coverage-{surface}-{query.language}-{query.query_id}"
+                hint = f"{surface} · {query.language.upper()} {query.query_id}"
+                if col.button(label, key=key, help=inline_text(hint), type="tertiary"):
+                    open_cell(manual_link(query, surface, question, multiple_questions=multiple_questions))
+
+
+def show(study: StudyData, open_cell: Callable[[dict[str, str]], None], show_not_sent: bool) -> None:
+    st.title("Coverage")
+    questions = study_questions(study)
+    question = select_question(questions, "coverage-question")
+    index = questions.index(question)
+    language = st.sidebar.selectbox("Language", (None, *question.languages()),
+                                    format_func=lambda value: language_name(value) if value else "All languages",
+                                    key=f"coverage-language-{index}")
+    multiple_questions = len(questions) > 1
+    api_queries = [query for query in question.api_queries() if language in (None, query.language)]
+    if api_queries:
+        _show_api_coverage(study, question, index, api_queries, multiple_questions, open_cell, show_not_sent)
+    else:
+        counts_line(study)
+        question_panel(question)
+    _show_manual_coverage(study, question, language, multiple_questions, open_cell)

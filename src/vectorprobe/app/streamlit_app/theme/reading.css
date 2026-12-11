@@ -69,3 +69,22 @@
 .st-key-coverage-theme-observer {
   display: none;
 }
+
+[class*="st-key-manual-card-"] [data-testid="stText"] :is(pre, span) {
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+
+[class*="st-key-manual-note-"] :is(pre, code, code span) {
+  font-family: inherit;
+}
+
+:is(.st-key-read-manual-api-heading, .st-key-read-manual-surface-heading) h3 {
+  padding-block: 0;
+  overflow-wrap: anywhere;
+}
+
+[class*="st-key-manual-card-"] p,
+.st-key-manual-coverage :is(p, [data-testid="stText"]) {
+  overflow-wrap: anywhere;
+}
