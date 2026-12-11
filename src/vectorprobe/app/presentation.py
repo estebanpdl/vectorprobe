@@ -77,7 +77,8 @@ def counts_line(study: StudyData | None, hidden: int = 0, *, key: str = "study-c
         if earlier:
             manual_parts.append(f"{earlier:,} earlier revisions")
         with st.container(gap="xsmall"):
-            metrics_line(("API", *parts), key=key)
+            if study.takes:
+                metrics_line(("API", *parts), key=key)
             metrics_line(manual_parts, key=f"{key}-manual")
     else:
         metrics_line(parts, key=key)

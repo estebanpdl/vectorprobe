@@ -239,7 +239,8 @@ def _show_manual_coverage(
     with st.container(key="manual-coverage", gap="xsmall"):
         st.header("Manual coverage", anchor=False)
         secondary_text("A coordinate is observed when it has at least one current manual observation, "
-                       "whatever its repetitions or outcome. Manual collection has no schedule.")
+                       "whatever its repetitions or outcome. Manual collection has no schedule. "
+                       "Select a cell to open it in Read.")
         widths = [2, *[1 for _ in queries]]
         headers = st.columns(widths, gap="small")
         headers[0].markdown("**Surface**")

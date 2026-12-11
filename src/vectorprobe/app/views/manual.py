@@ -191,8 +191,7 @@ def _card(data: ManualData, take: Take, shown: Take) -> None:
                         "The current revision isn't in these exports.")
         elif not row["is_current_revision"]:
             st.markdown(f"Superseded by revision {row['current_revision_number']:,}. Shown for audit.")
-        with st.container(key=f"manual-repetition-{key}"):
-            st.markdown(f"#### Repetition {row['repetition']:,}")
+        st.markdown(f"#### Repetition {row['repetition']:,}")
         badge, identity = st.columns([1, 6], gap="xsmall", vertical_alignment="center")
         badge.badge("Manual", color="blue")
         with identity:

@@ -84,10 +84,6 @@
   overflow-wrap: anywhere;
 }
 
-[class*="st-key-manual-repetition-"] h4 {
-  padding-block: 0;
-}
-
 [class*="st-key-manual-card-"] p,
 .st-key-manual-coverage :is(p, [data-testid="stText"]) {
   overflow-wrap: anywhere;

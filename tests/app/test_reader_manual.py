@@ -37,12 +37,11 @@ class ReaderManualTests(TestCase):
         app.query_params.update(params)
         return self._run(app)
 
-    def _coverage(self, study="mixed"):
-        app = self._read(study)
+    def _page(self, app, title):
         # Callable navigation pages require the registered hash in AppTest.
-        app._page_hash = next(key for key, page in app._registered_pages.items() if page.get("url_pathname") == "coverage")
+        app._page_hash = next(key for key, page in app._registered_pages.items() if page.get("url_pathname") == title.lower())
         self._run(app)
-        self.assertEqual(app.title[0].value, "Coverage")
+        self.assertEqual(app.title[0].value, title)
         return app
 
     def _markdown(self, app):
@@ -187,6 +186,14 @@ class ReaderManualTests(TestCase):
         self.assertNotIn("contain no cells", markdown)
         self.assertFalse(any(picker.label == "Compare" for picker in app.segmented_control))
         self.assertFalse(any(picker.key == "rep" for picker in app.pills))
+        for title in ("Read", "Coverage", "Sources"):
+            with self.subTest(page=title):
+                if title != "Read":
+                    self._page(app, title)
+                markdown = self._markdown(app)
+                self.assertIn("Manual · 4 current observations", markdown)
+                self.assertNotIn("API ·", markdown)
+                self.assertNotIn("0 cells ·", markdown)
 
         archived = self._read("archived", lang="en")
         markdown = self._markdown(archived)
@@ -196,7 +203,8 @@ class ReaderManualTests(TestCase):
     def test_coverage_matches_export_and_opens_a_not_observed_coordinate(self):
         from vectorprobe.app.data import load_study
 
-        app = self._coverage()
+        app = self._page(self._read(), "Coverage")
+        self.assertIn("Select a cell to open it in Read.", self._markdown(app))
         coverage = load_study(self.studies["mixed"]).manual.coverage
         for (surface, query, lang), status in coverage.items():
             if query not in ("q1", "q2"):
@@ -223,7 +231,7 @@ class ReaderManualTests(TestCase):
         self._run(app)
         self.assertEqual(app.selectbox(key="surface").value, SURFACE)
         self.assertIn("No manual observation for this prompt.", [message.value for message in app.info])
-        app = self._coverage("manual-only")
+        app = self._page(self._read("manual-only"), "Coverage")
         self.assertEqual([heading.value for heading in app.header if heading.value.startswith("Manual")],
                          ["Manual coverage"])
         self.assertFalse(app.dataframe)
