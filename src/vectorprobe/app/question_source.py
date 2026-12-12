@@ -72,7 +72,7 @@ def show_drafting_model(
         return
     values = f"requested model {_flag_word(requested)} · returned model {_flag_word(returned)}"
     if requested is True or returned is True:
-        st.markdown(f"**Same model as the question's drafter** · {values}")
+        st.markdown(f"**Same model as the question's drafter**  \n{values.capitalize()}")
     else:
         secondary_text(f"Drafting model · {values}")
 

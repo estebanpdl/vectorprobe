@@ -64,9 +64,9 @@ class ReaderProvenanceTests(TestCase):
         for model, reported in ((OTHER, "differs"), (UNKNOWN, "unknown")):
             with self.subTest(model=model):
                 app = self._drafted(axis="model", model=f"openai:{DRAFTER}", vs=f"openai:{model}")
-                lines = [item.value for item in app.markdown if "requested model " in item.value]
+                lines = [item.value for item in app.markdown if "requested model " in item.value.lower()]
                 self.assertEqual(lines, [
-                    f"{LEAD} · requested model matches · returned model matches",
+                    f"{LEAD}  \nRequested model matches · returned model matches",
                     f":small[:gray[Drafting model · requested model differs · returned model {reported}]]",
                 ])
                 self.assertEqual(_markdown(app).count(CUE), 1)
@@ -89,7 +89,7 @@ class ReaderProvenanceTests(TestCase):
     def test_gap_uses_the_known_requested_model(self):
         app = self._read("pending", question=f"neutral · EN {self.edited}")
         markdown = _markdown(app)
-        line = f"{LEAD} · requested model matches · returned model unknown"
+        line = f"{LEAD}  \nRequested model matches · returned model unknown"
         self.assertLess(markdown.index(line), markdown.index("**○ Other outcome · pending**"))
         self.assertEqual(len(_source_cards(app)), 1)
 
@@ -142,7 +142,7 @@ class ReaderProvenanceTests(TestCase):
         markdown = _markdown(app)
         self.assertIn(f"{DRAFTER} · UI search off", markdown)
         self.assertIn("An observation from the browser.", markdown)
-        self.assertEqual(markdown.count("requested model "), 1)
+        self.assertEqual(markdown.lower().count("requested model "), 1)
         self.assertNotIn(NOT_COMPARED, _markdown(api))
         self.assertIn(NOT_COMPARED, _markdown(manual))
         self.assertEqual(manual.text[0].value, SOURCE_URL)
@@ -150,7 +150,7 @@ class ReaderProvenanceTests(TestCase):
 
         manual_only = self._read("manual-only", question=f"neutral · EN {self.edited}")
         self.assertIn(CUE, _markdown(manual_only))
-        self.assertNotIn("requested model ", _markdown(manual_only))
+        self.assertNotIn("requested model ", _markdown(manual_only).lower())
         source, = _source_cards(manual_only)
         self.assertIn(NOT_COMPARED, _markdown(source))
 
@@ -161,7 +161,7 @@ class ReaderProvenanceTests(TestCase):
                 markdown = _markdown(app)
                 self.assertIn("Who watered the plants?", markdown)
                 self.assertNotIn("drafted from", markdown)
-                self.assertNotIn("requested model ", markdown)
+                self.assertNotIn("requested model ", markdown.lower())
                 self.assertEqual(_source_cards(app), [])
 
     def test_counts_coverage_and_sources_keep_their_existing_copy(self):
@@ -180,7 +180,7 @@ class ReaderProvenanceTests(TestCase):
                 self.assertIn("Manual · 1 current observations · 1 surfaces", markdown)
                 self.assertIn(f"**English** · {self.edited}", markdown)
                 self.assertNotIn("drafted from", markdown)
-                self.assertNotIn("requested model ", markdown)
+                self.assertNotIn("requested model ", markdown.lower())
                 self.assertEqual(_source_cards(app), [])
                 if page == "coverage":
                     self.assertIn(f"**EN {self.edited}**", markdown)
