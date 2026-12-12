@@ -4,12 +4,14 @@ Use this procedure to record what a browser app displayed for a study prompt. Ea
 
 ## Prepare the collection sheet
 
-Work in the directory containing your existing `study.toml`. The template uses the study’s inline and file-based queries. Choose the command for the format you will edit.
+Work in the directory containing your existing `study.toml`. Keep the study and the collection sheet outside Git work trees. The template uses the study’s inline and file-based queries. Choose the command for the format you will edit.
 
 ```sh
 vectorprobe manual template study.toml round-1.xlsx
 vectorprobe manual template study.toml round-1.csv
 ```
+
+Either command creates `ev/` beside `study.toml` on first use and prints its location. Use this folder for the screenshots or other redacted files you want to attach. You can save the sheet in a different directory.
 
 To prepare one row per planned observation, add a `[gui]` table to the study. For example, this plan makes six rows per query, four on `example-web` and two on `search-app`.
 
@@ -29,9 +31,24 @@ The rows are grouped by surface and query. The instructions give the total. Omit
 
 For prompts, answers or messages longer than Excel’s 32,767 UTF-16-unit cell limit, use UTF-8 CSV. Edit the CSV as text or with a CSV-aware program configured to preserve strings. Excel can convert timestamp offsets and evaluate formula-like text when opening a CSV. Preserve embedded newlines, quote fields containing commas, quotes or line breaks, and double any embedded quote within a quoted field.
 
+### Column order
+
+CSV and XLSX use the same order. Excel keeps row 1 and columns A–F visible as you scroll. The **How to fill** sheet lists every header by name under **Pre-filled study values**, **Required observer fields**, **Optional context**, or **Evidence and corrections**. Long prompts, answers, UI messages, sources and notes wrap in their cells.
+
+| Columns with a GUI plan | Fields, left to right |
+| --- | --- |
+| A–F | `query_id`, `narrative`, `language`, `prompt_sha256`, `prompt_text`, `surface` |
+| G–P | `verbatim_paste_attested`, `model_label`, `planned_search`, `planned_reasoning`, `ui_search_shown`, `ui_reasoning_shown`, `repetition`, `observed_at`, `observer`, `new_chat` |
+| Q–Z | `temporary_chat`, `memory_personalization`, `custom_instructions`, `account_plan`, `signed_in`, `ui_language`, `coarse_location`, `vpn_state`, `observer_outcome`, `answer_text` |
+| AA–AG | `ui_message`, `sources`, `notes`, `evidence_files`, `supersedes`, `instructions`, `system_prompt_notice` |
+
+Without a GUI plan, the template omits `planned_search` and `planned_reasoning`. Enter the surface and repetition yourself.
+
+`narrative` shows the study’s label for the query. A query without a label has an empty cell. When the column is present, import checks it against the study, including on unused starter rows. Older sheets can omit the column. The study supplies the label for the saved study snapshot.
+
 ## Record one repetition
 
-1. Choose the row for the surface, query and repetition. Keep `query_id`, `language`, `prompt_text` and `prompt_sha256` exactly as generated. With a GUI plan, follow the instructions in `planned_search` and `planned_reasoning` where the app offers those controls. The display fields start blank. Without a GUI plan, copy the query starter for each additional observation. You can leave unused starters untouched.
+1. Choose the row for the surface, query and repetition. Keep `query_id`, `narrative`, `language`, `prompt_sha256` and `prompt_text` exactly as generated. With a GUI plan, follow the instructions in `planned_search` and `planned_reasoning` where the app offers those controls. The display fields start blank. Without a GUI plan, copy the query starter for each additional observation. You can leave unused starters untouched.
 2. Open a fresh chat on the chosen surface. Paste only `prompt_text`, preserving line breaks, whitespace and Unicode. After the verbatim paste, enter `yes` in `verbatim_paste_attested` and `on` in `new_chat`. If the study configures a system prompt, the template displays `API system prompt not reproduced in GUI`.
 3. Record the fields below as they appeared. Use a pseudonym for the observer and coarse account or location details. Redact identifying information from evidence before saving it and follow the study’s access and retention rules.
 
@@ -49,7 +66,13 @@ For prompts, answers or messages longer than Excel’s 32,767 UTF-16-unit cell l
 
 ## Attach evidence and import
 
-Place each redacted attachment in the study’s restricted `ev/` folder beside `study.toml`. Enter its study-relative path in `evidence_files`, for example `[{"path":"ev/budburst-screen.png"}]`. If you already have a verified SHA-256, add the 64-digit hex value as the object’s `sha256`. Without a supplied digest, import computes the first verified hash.
+Place each redacted attachment in the study’s `ev/` folder. A name such as `ev/<query_id>_<surface>_r<repetition>_<search>.png` ties the file to its row. For example, for query `budburst-en` on `example-web`, repetition 1 with search instructed `off`, save the chat screenshot as `ev/budburst-en_example-web_r1_off.png` and the sources screenshot as `ev/budburst-en_example-web_r1_off_sources.png`. Enter both paths in the row’s `evidence_files` cell as shown.
+
+```text
+ev/budburst-en_example-web_r1_off.png; ev/budburst-en_example-web_r1_off_sources.png
+```
+
+A single path works on its own. Import computes each SHA-256. The equivalent JSON for the first file is `[{"path":"ev/budburst-en_example-web_r1_off.png"}]`. To verify a known digest, add a `sha256` property containing its 64 hex digits. A JSON list also supports a semicolon inside a filename. For example, `["ev/budburst;detail.png"]` refers to one file.
 
 Keep both the original evidence folder and the configured output directory outside Git for imports with attachments. The importer verifies each declared file, copies the accepted bytes and rechecks them before publishing the journal and retained copies together. The retained copy lives at `<output.directory>/manual/<study-digest>/<campaign-id>/evidence/<sha256>`. If that copy is later deleted under the study’s retention policy, the next export keeps its path and digest and marks it `unavailable`. A changed copy fails the integrity check.
 
