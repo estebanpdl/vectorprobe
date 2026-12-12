@@ -118,6 +118,8 @@ Each rate is optional. The supplied token rates are flat USD per million for the
 
 ## Supply prompts
 
+To retain public source pages for a study, preview a private capture recipe with `vectorprobe blueprint sources.toml`. The capture command saves the original HTML, extracted text and a receipt for each named URL. [Source capture and replay](docs/blueprint-capture.md)
+
 List query tables in `queries.inline`, then optionally add `[[queries.files]]` entries with unique `id` and `path` values. Paths are relative to the study file. Inline, CSV and JSONL rows require `id`, `text` and a declared `language`. Optional fields are `narrative`, `variant` and a string array of `tags`. CSV stores tags as JSON in a single field. TXT files require a file-level language. Each nonblank line becomes one prompt with an ID of the form `file-id:physical-line-number`. Append new TXT prompts at the end when reusing a run key. Inserting or deleting lines changes subsequent IDs. All inputs use UTF-8 and accept an initial BOM.
 
 ```sh
