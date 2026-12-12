@@ -253,7 +253,7 @@ def _qualify(request, study, assignment, catalogs, gateway, scoped):
     return request, research_digest(request), status
 
 
-def compile_plan(study: Study) -> Plan:
+def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) -> Plan:
     run_id = campaign_id(study.id, study.key)
     saved = _saved_cells(study, run_id)
     gateways = _gateway_targets(study, saved)
@@ -274,6 +274,8 @@ def compile_plan(study: Study) -> Plan:
             for search, assignment, profile in conditions[offset:] + conditions[:offset]:
                 coord = coordinate(query.id, target.provider, target.model, search, repetition, assignment, profile)
                 request = _request(study, query, target, search, gateway, profile, assignment)
+                if system_prompts is not None:
+                    request["system_prompt"] = system_prompts[query.id]
                 prior = saved.get(coord)
                 if (prior and not target.allow_fallbacks and prior.request["adapter"] != "unimplemented/1"
                         and same_intent(prior.request, request)):

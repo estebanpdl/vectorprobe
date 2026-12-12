@@ -214,7 +214,7 @@ def _check_location_growth(retained, additions):
                              "Use a new run.key to admit the new search location wire.")
 
 
-def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
+def compare(plan: Plan, campaign: Campaign, db=None, *, budget=None) -> Preview:
     mode = campaign.manifest.get("transport_mode", plan.study.transport or "fake")
     if mode not in ("fake", "direct") or (plan.study.transport is not None and plan.study.transport != mode):
         raise StudyError("A change of transport requires a new run key or output directory")
@@ -265,7 +265,7 @@ def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
     _check_location_growth(active.values(), additions)
     previous = campaign.manifest.get("policy", {}).get("budget", {})
     return Preview(comparison, additions, upgrades, [*active.values(), *additions], mode,
-                   previous.get("max_usd"), proposed_budget(plan, previous), balance(db))
+                   previous.get("max_usd"), proposed_budget(plan, previous) if budget is None else budget, balance(db))
 
 
 def preview(plan: Plan) -> Preview:
@@ -301,8 +301,8 @@ def _manifest(plan, campaign, view):
             "input_hashes": plan.study.input_hashes, "cells": [asdict(c) for c in view.cells]}
 
 
-def admit(db, plan, campaign, view, now, fault):
-    require_dispatch(db)
+def admit(db, plan, campaign, view, now, fault, *, drafting=False):
+    require_dispatch(db, drafting=drafting)
     if view.transport == "direct" and view.budget.get("max_usd") is not None:
         for cell in view.upgrades:
             if snapshot(view.budget["catalog"], cell.request)["entry"] is None:

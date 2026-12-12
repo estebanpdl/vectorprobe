@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from hashlib import sha256
 import errno
 import json
 import os
@@ -15,6 +16,9 @@ from ..configuration.schema import StudyError
 
 FORMAT = 4
 MANUAL_APPLICATION_ID = int.from_bytes(b"VPMJ", "big")
+DRAFT_APPLICATION_ID = int.from_bytes(b"VPDJ", "big")
+DRAFT_JOURNAL = "draft.sqlite"
+DRAFT_REQUIRED = "Use blueprint with the saved settings and job approval to recover a drafting journal."
 DISPATCH_REQUIRED = "A dispatch campaign is required. This journal contains manual observations."
 ROUTE_LIMITS = """CREATE TABLE IF NOT EXISTS route_limits (
     route TEXT PRIMARY KEY, consecutive INTEGER NOT NULL, retry_at REAL NOT NULL, paused_until REAL NOT NULL)"""
@@ -54,6 +58,11 @@ def encode(value) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def encode_receipt(value) -> str:
+    """Keep malformed provider text as JSON escapes in UTF-8 SQLite records."""
+    return encode(value).encode("utf-8", errors="backslashreplace").decode("utf-8")
+
+
 def timestamp(seconds):
     if seconds is None:
         return None
@@ -67,14 +76,17 @@ def timestamp(seconds):
 def check_directory(directory: Path, *, required=False):
     journal = directory / "journal.sqlite"
     if journal.is_file() and journal.stat().st_size:
-        # SQLite stores application_id at byte 68. Manual journals are sealed
-        # without WAL sidecars, so this check can precede creating a writer lock.
+        # SQLite stores application_id at byte 68. Check before creating a
+        # writer lock. The connection also checks the ID with any WAL applied.
         protection.inspect_path(journal)
         with journal.open("rb") as stream:
             if stream.read(16) == b"SQLite format 3\0":
                 stream.seek(68)
-                if stream.read(4) == MANUAL_APPLICATION_ID.to_bytes(4, "big"):
+                identity = int.from_bytes(stream.read(4), "big")
+                if identity == MANUAL_APPLICATION_ID:
                     raise StudyError(DISPATCH_REQUIRED)
+                if identity == DRAFT_APPLICATION_ID:
+                    raise StudyError(DRAFT_REQUIRED)
         return
     if any((directory / name).exists() for name in (*PROJECTIONS, "results.jsonl.tmp")):
         raise StudyError("Pre-journal fixture preserved. Use a new output directory or run key "
@@ -83,9 +95,12 @@ def check_directory(directory: Path, *, required=False):
         raise StudyError(f"No campaign journal in {directory}")
 
 
-def require_dispatch(db):
-    if db.execute("PRAGMA application_id").fetchone()[0] == MANUAL_APPLICATION_ID:
+def require_dispatch(db, *, drafting=False):
+    identity = db.execute("PRAGMA application_id").fetchone()[0]
+    if identity == MANUAL_APPLICATION_ID:
         raise StudyError(DISPATCH_REQUIRED)
+    if identity == DRAFT_APPLICATION_ID and not drafting:
+        raise StudyError(DRAFT_REQUIRED)
 
 
 @contextmanager
@@ -150,13 +165,17 @@ def upgrade(db, mode):
 
 
 @contextmanager
-def connect(directory: Path, *, readonly=False, create=False):
-    path = (directory / "journal.sqlite").absolute()
+def connect(directory: Path, *, readonly=False, create=False, filename="journal.sqlite"):
+    path = (directory / filename).absolute()
     mode = "ro" if readonly else "rwc" if create else "rw"
     db = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True)
     db.row_factory = sqlite3.Row
     try:
-        require_dispatch(db)
+        drafting = filename == DRAFT_JOURNAL
+        require_dispatch(db, drafting=drafting)
+        if drafting:
+            db.create_function("sha256_utf8", 1, lambda value: sha256(value.encode("utf-8")).hexdigest(),
+                               deterministic=True)
         db.execute("PRAGMA foreign_keys=ON")
         if readonly:
             db.execute("BEGIN")
@@ -167,7 +186,10 @@ def connect(directory: Path, *, readonly=False, create=False):
             if any((directory / name).exists() for name in PROJECTIONS):
                 raise StudyError("Existing projections have no usable journal. Use a new output directory or run key.")
             enable_wal(db)
-            db.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA}\nPRAGMA user_version={FORMAT};\nCOMMIT;")
+            application = f"PRAGMA application_id={DRAFT_APPLICATION_ID};" if drafting else ""
+            db.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA}\n{application}\nPRAGMA user_version={FORMAT};\nCOMMIT;")
+        elif drafting and db.execute("PRAGMA application_id").fetchone()[0] != DRAFT_APPLICATION_ID:
+            raise StudyError("The selected journal does not contain a drafting job")
         elif version not in (1, 2, 3, FORMAT):
             raise StudyError("Unsupported campaign journal format")
         yield db

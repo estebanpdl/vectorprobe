@@ -116,7 +116,7 @@ def read_snapshot(root, identity, url):
     return record, contents["text.txt"].decode("utf-8")
 
 
-def _verified_job(recipe, *, keep_text=False):
+def verified_job(recipe, *, keep_text=False):
     root = recipe.directory
     restricted_directory(root)
     if not (root / "job.sha256").is_file():
@@ -161,7 +161,7 @@ def _verified_job(recipe, *, keep_text=False):
 
 
 def replay_job(recipe):
-    manifest, _ = _verified_job(recipe)
+    manifest, _ = verified_job(recipe)
     return manifest
 
 
@@ -181,7 +181,7 @@ def run(path, *, capture=False, saved=False, template_path=None):
             manifest = replay_job(recipe)
         else:
             template = load_template(template_path)
-            manifest, sources = _verified_job(recipe, keep_text=True)
+            manifest, sources = verified_job(recipe, keep_text=True)
             extra = dict(draft_template=template.identity(), draft_inputs=[
                 template.render(identity, narrative, recipe.languages).preview()
                 for identity, narrative in sources.items()])

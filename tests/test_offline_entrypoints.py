@@ -13,6 +13,7 @@ from tests.network_guard import sitecustomize
 from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.execution.runner import resume
 from tests.support import EXAMPLE, ROOT, StudyCase
+from tests.support.blueprint_models import DRAFT_MODEL, write_draft_prices
 from tests.support.campaigns import silent, unpack_campaign
 from tests.support.packaging import build_wheel, copy_project_source
 
@@ -148,6 +149,20 @@ print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for na
         self.assertEqual(trial["template_sha256"], sha256(edited.read_bytes()).hexdigest())
         self.assertNotEqual(trial["template_sha256"], preview["draft_template"]["template_sha256"])
         self.assertFalse((self.root / "blueprint").exists())
+        recipe.write_text(recipe.read_text("utf-8").replace("https://source.test/notes", "file:///unavailable"), "utf-8")
+        self.child([str(console), "blueprint", str(recipe), "--capture-only"], env, code=1)
+        drafting = self.root / "draft.toml"
+        write_draft_prices(self.root)
+        drafting.write_text(f'version=1\nprovider="openai"\nmodel="{DRAFT_MODEL}"\nmax_calls=1\nmax_usd="5"\n'
+                            'price_catalog="prices.json"\n'
+                            '[generation]\nmax_output_tokens=128\n', "utf-8")
+        preview = json.loads(both(["blueprint", str(recipe), "--draft", str(drafting)]))
+        self.assertEqual(preview["planned_calls"], 0)
+        approval = self.root / "approval.toml"
+        approval.write_text(f'version=1\napproved_by="Fixture"\napproved_job_sha256="{preview["job_sha256"]}"\n', "utf-8")
+        outcome = json.loads(both(["blueprint", str(recipe), "--draft", str(drafting), "--approval", str(approval)], code=1))
+        self.assertEqual(outcome["candidates"], 0)
+        self.assertTrue(Path(outcome["manifest"]).is_file())
         template = str(self.root / "manual.csv")
         self.assertIn("starter row(s)", both(["manual", "template", str(example), template]))
         self.assertIn("0 observation(s)", both(["manual", "import", str(example), template]))

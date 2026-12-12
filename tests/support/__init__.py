@@ -32,13 +32,14 @@ def forbid_provider_key_reads():
         raise AssertionError(f"Provider environment lookups: {reads}")
 
 
-BASE = """schema_version = 1
+STUDY_HEADER = """schema_version = 1
 [study]
 id = "canopy"
 languages = ["en", "es"]
 [output]
 directory = "observations"
-[providers.openai]
+"""
+BASE = STUDY_HEADER + """[providers.openai]
 models = ["gpt-6-luna"]
 """
 ROW = """
