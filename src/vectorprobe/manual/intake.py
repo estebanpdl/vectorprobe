@@ -61,7 +61,7 @@ def prepare_import(study: Study, path: Path, *, staging_parent: Path):
     queries = {query.id: starter(query) for query in study.queries}
     rows, errors = [], []
     for number, fields in read_table(suffix, data, errors):
-        record = validate_record(fields, queries, number, errors)
+        record = validate_record(fields, queries, number, errors, planned=study.gui is not None)
         if record is not None:
             rows.append(ObservationRow(number, record))
     _duplicates(rows, errors)

@@ -11,13 +11,27 @@ vectorprobe manual template study.toml round-1.xlsx
 vectorprobe manual template study.toml round-1.csv
 ```
 
+To prepare one row per planned observation, add a `[gui]` table to the study. For example, this plan makes six rows per query, four on `example-web` and two on `search-app`.
+
+```toml
+[gui]
+surfaces = ["example-web", "search-app"]
+repetitions = 2
+web_search = [false, true]
+
+[gui.surface_settings."search-app"]
+web_search = [true]
+```
+
+The rows are grouped by surface and query. The instructions give the total. Omit `gui.repetitions` to use `run.repetitions` or its default of one. Add `reasoning = [false, true]` to assign both reasoning settings. An empty list leaves the instruction blank, including when it overrides a global list. [GUI configuration reference](study-reference.md#gui)
+
 **Use XLSX in Excel.** The generated `Observations` sheet uses text cells to preserve prompt text and timestamps with offsets. Keep URLs as literal text and remove automatic hyperlinks. Formulas and external links anywhere in a workbook cause import to fail. The project’s core dependencies include the XLSX reader, `openpyxl==3.1.5`.
 
 For prompts, answers or messages longer than Excel’s 32,767 UTF-16-unit cell limit, use UTF-8 CSV. Edit the CSV as text or with a CSV-aware program configured to preserve strings. Excel can convert timestamp offsets and evaluate formula-like text when opening a CSV. Preserve embedded newlines, quote fields containing commas, quotes or line breaks, and double any embedded quote within a quoted field.
 
 ## Record one repetition
 
-1. Choose the starter row for the query and language. Keep its `query_id`, `language`, `prompt_text` and `prompt_sha256` exactly as generated. Copy the row for each additional repetition. You can leave unused starters untouched.
+1. Choose the row for the surface, query and repetition. Keep `query_id`, `language`, `prompt_text` and `prompt_sha256` exactly as generated. With a GUI plan, follow the instructions in `planned_search` and `planned_reasoning` where the app offers those controls. The display fields start blank. Without a GUI plan, copy the query starter for each additional observation. You can leave unused starters untouched.
 2. Open a fresh chat on the chosen surface. Paste only `prompt_text`, preserving line breaks, whitespace and Unicode. After the verbatim paste, enter `yes` in `verbatim_paste_attested` and `on` in `new_chat`. If the study configures a system prompt, the template displays `API system prompt not reproduced in GUI`.
 3. Record the fields below as they appeared. Use a pseudonym for the observer and coarse account or location details. Redact identifying information from evidence before saving it and follow the study’s access and retention rules.
 
@@ -25,6 +39,7 @@ For prompts, answers or messages longer than Excel’s 32,767 UTF-16-unit cell l
 | --- | --- |
 | `surface`, `model_label` | Use a stable surface name such as `example-web`. Copy the exact displayed model label, or leave it blank when hidden. |
 | `repetition`, `observed_at`, `observer` | A positive repetition number, the time of observation with an explicit offset such as `2025-04-05T10:20:30-05:00`, and the observer pseudonym. |
+| `planned_search`, `planned_reasoning` | The instructed setting for this chat, `on` or `off`. A blank means no instruction was recorded. Keep the instruction even if the app hides the control or behaves differently. |
 | `ui_search_shown`, `ui_reasoning_shown` | Record the state of each displayed control or indicator as `on`, `off` or `unknown`. |
 | `temporary_chat`, `memory_personalization`, `custom_instructions` | Record `on`, `off` or `unknown` for each. A fresh chat is required even when the temporary-chat setting is off. |
 | `account_plan`, `signed_in`, `ui_language`, `coarse_location`, `vpn_state` | Use `yes`, `no` or `unknown` for sign-in and `on`, `off` or `unknown` for VPN. Enter known values for the other fields. Blank account fields and optional controls become `unknown`. |
@@ -48,6 +63,10 @@ The CLI prints the campaign directory, original input row number, observation ID
 
 Reimporting the same validated batch returns the original campaign, including when its rows were reordered or it was saved in the other supported format. A different batch should contain only new observations and corrections. An unchanged observation carried into that batch is rejected. An untouched, valid template imports zero observations.
 
+With `[gui]`, a row containing only query and planning fields is skipped. Once you enter observer data, import checks the full row. A warning containing `not in [gui]` identifies a surface, repetition or instruction outside the collection plan. The observation is retained.
+
+For example, if search was instructed `off` and the app shows search `on`, keep `planned_search=off` and enter `ui_search_shown=on`. A chat instructed `on` can use the same repetition number, even if both chats show the same state or both controls are hidden.
+
 ## Correct a published observation
 
 Use a correction for an error in an existing record. A newly observed chat gets its own observation. To correct a record, generate a new template and fill in the complete corrected row. Put the observation’s **current revision ID** in `supersedes`. Preserve the original observation time when correcting a transcription. Import the correction as its own file.
@@ -58,7 +77,7 @@ vectorprobe manual template study.toml correction.xlsx
 
 After completing the row, run `vectorprobe manual import study.toml correction.xlsx`. The correction keeps the observation ID and receives a new revision ID. The earlier revision and its original source row remain available for audit. A later correction must name the new current revision.
 
-The unique observation coordinate comprises query ID, language, surface, displayed model label, both displayed controls, observer and repetition. If a correction frees a coordinate for a new observation, **import the correction first**, then import the new observation in a separate batch. For example, correct a mistakenly recorded repetition 2 to an unoccupied repetition 1 before importing the actual repetition 2.
+The unique observation coordinate comprises query ID, language, surface, displayed model label, both instructed settings, both displayed controls, observer and repetition. If a correction frees a coordinate for a new observation, **import the correction first**, then import the new observation in a separate batch. For example, correct a mistakenly recorded repetition 2 to an unoccupied repetition 1 before importing the actual repetition 2.
 
 ## Export the study
 
@@ -69,4 +88,6 @@ mkdir exports
 vectorprobe export . exports/study-summary.parquet
 ```
 
-Select `row_kind=manual_observation` and `is_current_revision=true` for current GUI observations. Join sources by `observation_revision_id` and order them by `rank`. For coverage, use the `manual_coverage` rows. The choice of input directory determines whether coverage uses the prompt in the current study TOML or the saved journal coordinates. [Export inputs](export-data-dictionary.md#export-inputs) · [Schema 8 fields and coverage](export-data-dictionary.md#manual-observations-and-coverage)
+Select `row_kind=manual_observation` and `is_current_revision=true` for current GUI observations. Compare `planned_search` with `ui_search_shown` and `planned_reasoning` with `ui_reasoning_shown`. Join sources by `observation_revision_id` and order them by `rank`. For coverage, use the `manual_coverage` rows. The choice of input directory determines whether coverage uses the prompt in the current study TOML or the saved journal coordinates. [Export inputs](export-data-dictionary.md#export-inputs) · [Manual fields and coverage](export-data-dictionary.md#manual-observations-and-coverage)
+
+When the study declares `[gui]`, its directory export includes each planned surface before its first observation. Coverage counts a query once per surface across all repetitions and control settings. The template gives the total number of planned observations.

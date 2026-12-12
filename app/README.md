@@ -28,7 +28,7 @@ The installed application is the `vectorprobe.app` package under `src/vectorprob
 | `campaigns` | An ordered tuple of discovered campaign keys, including combined selections. |
 | `takes` | API takes keyed by `Coordinate`. Each value is a tuple of `Take(campaign, cell)`. The cell dictionary contains the typed Parquet fields, including nullable values, nested attempt records and UTC timestamps. |
 | `sources` | API sources keyed by `(campaign, job_id)`. Each value is a tuple of source dictionaries in rank order. A cell with zero sources maps to an empty tuple. Sources must match the cell's run, job and selected attempt. |
-| `manual` | GUI observations, revision history, sources and per-surface coverage from schema 8 pairs. |
+| `manual` | GUI observations, revision history, sources and per-surface coverage from schema 8 and 9 pairs. |
 
 `coordinate(cell)` uses query ID, language, provider, requested model, requested route, search setting, reasoning arm, repetition, variant, location profile and normalized fields. Provider-default reasoning has its own `default` arm. Search-off, current neutral, historical OpenAI defaults and named profiles remain distinguishable. Use `study.for_location("name")` to select a profile. Pass `qualified_only=True` to select observed comparable searches and exclude execution gaps, reported conflicts and gateway downgrades.
 
@@ -44,11 +44,11 @@ for coordinate, takes in study.takes.items():
     sources = study.sources[selected.campaign, selected.cell["job_id"]]
 ```
 
-The loader accepts schemas 4 through 8 in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 adds serving evidence. Schema 6 adds requested and reported search location. The API source join follows the selected attempt. Unknown schemas, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
+The loader accepts schemas 4 through 9 in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 adds serving evidence. Schema 6 adds requested and reported search location. The API source join follows the selected attempt. Unknown schemas, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
 
 Schema 7 supplies `provider_error_code`, `provider_error_type`, `upstream_error_code`, `upstream_provider`, `provider_error_message` and `sdk_error_type` on `Take.cell` and each entry in `Take.cell["attempts"]`. The loader decodes `provider_error_evidence` to a dictionary of `{"path", "value"}` records and restores the original integer or string codes. Fields without evidence are nullable. Older schemas expose `None` for the new fields. If two tables contain the same selected receipt, the loader prefers the copy with the newer schema. [Column sources](../docs/export-data-dictionary.md#reported-errors-schema-7)
 
-In schema 8, `study.manual.current[observation_id]` selects the current GUI take when its revision is present. `study.manual.history[observation_id]` holds available revisions newest first. Each take exposes its surface, model label, observed controls, conversation state, outcome, UI message and evidence pointers. `study.manual.sources[observation_revision_id]` holds its source entries in rank order. Older API takes expose `None` for manual-specific fields.
+For manual observations, `study.manual.current[observation_id]` selects the current GUI take when its revision is present. `study.manual.history[observation_id]` holds available revisions newest first. Each take exposes its surface, model label, observed controls, conversation state, outcome, UI message and evidence pointers. Schema 9 adds `planned_search` and `planned_reasoning`. Read displays each recorded instruction alongside the visible settings. Schema 8 takes expose `None` for both instructions. `study.manual.sources[observation_revision_id]` holds its source entries in rank order. Older API takes expose `None` for manual-specific fields.
 
 ```python
 for take in study.manual.observations(surface="example-web", ui_search_shown="on"):

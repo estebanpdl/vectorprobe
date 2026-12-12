@@ -46,7 +46,7 @@ class ManualProjection:
         self.selected = [c for c in self.campaigns
                          if selection.selected_manual in (None, c.manifest["run_id"])]
         self.declared = set()
-        self.surfaces = set()
+        self.surfaces = set(selection.planned_surfaces)
         self.observed = set()
         for campaign in self.campaigns:
             for query in campaign.manifest["study_snapshot"]["queries"]:

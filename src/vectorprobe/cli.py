@@ -145,10 +145,12 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
 
             if args.action == "template":
                 study = load_study(args.study)
-                write_template(study, args.file)
-                print(f"Wrote {len(study.queries)} starter row(s) to {args.file}")
+                count = write_template(study, args.file)
+                print(f"Wrote {count} starter row(s) to {args.file}")
             else:
                 result = import_observations(args.study, args.file)
+                for message in result.plan_warnings:
+                    print(f"Warning: {message}", file=sys.stderr)
                 if result.directory is None:
                     print("0 observation(s) to import.")
                     return 0

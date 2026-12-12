@@ -47,6 +47,7 @@ Schema 8 adds three row kinds. Use `api_cell` for scheduled API cells, `manual_o
 | `paired`, `system_prompt_notice` | In a combined export, the flag identifies an API and GUI match on study ID, query ID, language and prompt hash. A matching API cell with a saved system prompt carries `API system prompt not reproduced in GUI`. Its GUI counterpart carries the notice if any matching API cell had a system prompt. Use the selected API cell’s notice when inspecting one pair. The flag is null on coverage rows and on a standalone API campaign export. |
 | `surface`, `model_label`, `verbatim_paste_attested` | Stable GUI identifier, exact visible model label (null when hidden) and the Boolean attestation that the investigator pasted the exact prompt. |
 | `ui_search_shown`, `ui_reasoning_shown` | Displayed browser controls or indicators, each `on`, `off` or `unknown`. Use the API assignment and receipt columns for API arms. |
+| `planned_search`, `planned_reasoning` | Schema 9. GUI instructions for the observation, each `on`, `off` or null when unrecorded. Compare each instruction to its corresponding `ui_*_shown` field. Coverage and API rows use null. Earlier manual journals retain unrecorded instructions as null on export. |
 | `repetition`, `observed_at`, `observed_at_offset`, `observer` | Positive GUI repetition, UTC observation instant, offset originally entered (such as `-05:00` or `Z`), and the observer pseudonym. Use `repetition_index` for API arms. |
 | `new_chat`, `temporary_chat`, `memory_personalization`, `custom_instructions` | An accepted repetition has `new_chat=on`. The other three fields describe the conversation settings as `on`, `off` or `unknown`. |
 | `account_context` | JSON with `plan`, `signed_in`, `ui_language`, `coarse_location` and `vpn_state`. The intake column `account_plan` becomes `plan`. Unknown values are recorded as `unknown`. |
@@ -62,6 +63,8 @@ Manual observation fields are null on API rows, including when the reader projec
 
 **Coverage.** Count each declared `(query_id, language)` once per surface. With declarations from the study TOML, at least one current observation on that surface must also match the declared prompt SHA-256. Editing the prompt under the same ID and language yields `not observed` until the new text has a current observation. Repetitions and all three observer outcomes count equally toward that single coordinate. For a journal-only export, including a single manual campaign, the saved declarations supply query and language coordinates. Any current observation at the coordinate counts regardless of prompt hash. Exact hash matching still applies to API–GUI pairing.
 
+A study-directory export also includes surfaces declared in `[gui]`, even before the first manual import. In that case each declared query is `not observed` and `manual_campaign_count` is zero. A surface used outside the plan appears alongside planned surfaces. Coverage measures query presence per surface. The template gives the planned row count across repetitions and control combinations.
+
 Use scheduled API cells for API coverage and the distinct manual coverage rows for each GUI surface. The GUI procedure has no scheduled cells or API budget.
 
 ## Researcher view
@@ -70,7 +73,7 @@ The following sections describe API receipts. Export schema version 4 adds the O
 
 Later schema 4 writers append `listed_route_precision` after `attempts`. It records a recognized precision suffix on the preferred OpenRouter endpoint in the dated snapshot. Earlier schema 4 tables omit this column.
 
-Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. New campaigns, manual exports and combined study exports use schema 8. Single dispatch campaigns retain their saved schema by default, including historical schemas 4 through 7. Pass `--latest-schema` to project those journals into the current columns. A compatible addition with search location advances older admissions to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
+Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. Schema 8 adds manual observations and coverage. Schema 9 adds instructed GUI settings to the cell table. New campaigns, manual exports and combined study exports use schema 9. Single dispatch campaigns retain their saved schema by default, including historical schemas 4 through 8. Pass `--latest-schema` to project those journals into the current columns. A compatible addition with search location advances older admissions to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
 
 | Schema 6 column | Interpretation |
 | --- | --- |

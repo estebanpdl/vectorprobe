@@ -6,7 +6,7 @@ import re
 from unittest.mock import Mock, patch
 
 from vectorprobe.accounting import model_prices
-from vectorprobe.configuration import queries, schema, search_locations, settings, study
+from vectorprobe.configuration import gui, queries, schema, search_locations, settings, study
 from vectorprobe.planning.planner import compile_plan
 from tests.support import BASE, EXAMPLE, ROW, StudyCase
 from tests.support.openrouter import deepseek_listing
@@ -37,11 +37,15 @@ def documented_tables(markdown):
     return tables
 
 
-def loader_table(context, keys, models):
+def loader_table(context, keys, models, surfaces):
     if context == "study file":
         return context, keys
     if context.startswith("search_locations."):
         return "[search_locations.<name>]", keys
+    if context == "gui.surface_settings":
+        return "[gui.surface_settings]", {'"<surface>"' if key in surfaces else key for key in keys}
+    if context.startswith("gui.surface_settings."):
+        return '[gui.surface_settings."<surface>"]', keys
     if row := re.fullmatch(r"(queries\.\w+)\[\d+\]", context):
         return f"[[{row[1]}]]", keys
     if ".model_settings" in context:
@@ -65,6 +69,10 @@ id = "reference"
 languages = ["en"]
 [search_locations.sample]
 country = "CO"
+[gui]
+surfaces = ["browser"]
+[gui.surface_settings.browser]
+web_search = [true]
 [output]
 directory = "results"
 [[queries.inline]]
@@ -87,7 +95,7 @@ language = "en"
 
         validate_table = Mock(wraps=schema.table)
         with ExitStack() as patches:
-            for module in (study, queries, settings, model_prices, search_locations):
+            for module in (study, gui, queries, settings, model_prices, search_locations):
                 patches.enter_context(patch.object(module, "table", validate_table))
             loaded = self.study("\n".join(spec))
 
@@ -95,7 +103,7 @@ language = "en"
         allowed = defaultdict(set)
         for call in validate_table.call_args_list:
             _, context, keys = call.args
-            heading, fields = loader_table(context, keys, models)
+            heading, fields = loader_table(context, keys, models, loaded.gui.surfaces)
             allowed[heading].update(fields)
 
         documented = documented_tables(REFERENCE.read_text(encoding="utf-8"))

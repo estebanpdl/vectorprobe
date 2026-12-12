@@ -66,7 +66,7 @@ def counts_line(study: StudyData | None, hidden: int = 0, *, key: str = "study-c
         if other:
             parts.append(f"{other:,} other outcomes")
     parts.append(f"{extra} other takes")
-    has_manual = study is not None and bool(study.manual.history)
+    has_manual = study is not None and bool(study.manual.history or study.manual.coverage)
     if has_manual:
         manual = study.manual
         surfaces = {surface for surface, _, _ in manual.coverage}
@@ -118,6 +118,8 @@ def schema_label(study: StudyData) -> str:
         for group in index.values()
         for take in group
     }
+    if not versions:
+        return "Manual coverage"
     if len(versions) == 1:
         return f"Schema {min(versions)}"
     first, last = min(versions), max(versions)

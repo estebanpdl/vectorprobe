@@ -107,6 +107,7 @@ def build_studies(root: Path) -> dict[str, Path]:
     corrected = _submit(
         inputs,
         dict(english, supersedes=original.revisions[0].revision_id, model_label=MODEL_LABEL,
+             planned_search="off", planned_reasoning="on",
              observer_outcome="answer", answer_text=ANSWER, ui_message=MESSAGE, notes=NOTES,
              temporary_chat="off", custom_instructions="off", account_plan="Research", signed_in="yes",
              ui_language="en", coarse_location="Region example", vpn_state="off",

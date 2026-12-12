@@ -7,7 +7,9 @@ from unittest.mock import patch
 
 from tests.network_guard import sitecustomize
 from tests.support.reader import APP
+from tests.support import BASE, ROW
 from vectorprobe.manual.records import NOTICE
+from vectorprobe.reporting.exports import export_campaign
 from .manual_fixtures import (
     MESSAGE, MODEL_LABEL, MOVED_SURFACE, NOTES, OLDER_PROMPT, SECOND_SURFACE, SURFACE, TOPIC, build_studies,
 )
@@ -65,6 +67,18 @@ class ReaderManualTests(TestCase):
                 self._run(mixed)
                 self.assertFalse(any(control.label == "Compare" for control in mixed.segmented_control))
 
+    def test_planned_surface_opens_in_coverage_before_the_first_import(self):
+        with TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "study.toml").write_text(BASE + ROW + '\n[gui]\nsurfaces=["browser"]\n', encoding="utf-8")
+            (folder / "exports").mkdir()
+            export_campaign(folder, folder / "exports" / "plan.parquet")
+            with patch.dict(self.studies, planned=folder):
+                app = self._read("planned")
+                self.assertIn("0 current observations", self._markdown(app))
+                self._page(app, "Coverage")
+                self.assertIn("not observed", app.button(key="manual-coverage-browser-en-q1").label)
+
     def test_api_and_manual_controls_and_repetitions_are_independent(self):
         app = self._read(axis="manual")
         self.assertEqual(app.selectbox(key="surface").value, SURFACE)
@@ -103,7 +117,8 @@ class ReaderManualTests(TestCase):
         self.assertFalse(any("Cited domains" in item.label for item in app.expander))
         self.assertIn("API · 6 cells", markdown)
         self.assertIn("Manual · 4 current observations · 3 surfaces · 2 earlier revisions", markdown)
-        self.assertIn("Schemas 7–8", markdown)
+        self.assertIn("Schemas 7, 9", markdown)
+        self.assertIn("Planned search off · Planned reasoning on", markdown)
         self.assertEqual(markdown.count(NOTICE), 1)
         self.assertIn(MODEL_LABEL.replace("<", r"\<").replace(">", r"\>"), markdown)
         self.assertIn("UI search on · UI reasoning unknown", markdown)
@@ -178,7 +193,7 @@ class ReaderManualTests(TestCase):
         self.assertIn("Superseded by revision 2. Shown for audit.", self._markdown(unpaired))
 
     def test_manual_only_and_archived_revision(self):
-        app = self._read("manual-only")
+        app = self._read("manual-only", lang="en")
         self.assertEqual(app.title[0].value, "Read")
         markdown = self._markdown(app)
         self.assertIn("No API exports in this study folder.", markdown)

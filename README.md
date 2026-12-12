@@ -128,7 +128,7 @@ An ad-hoc query replaces the inputs for this invocation. Its ID uses the SHA-256
 
 ## Record browser observations
 
-From the study directory, run `vectorprobe manual template study.toml observations.xlsx` to generate one starter row per query. Record each repetition in a fresh browser chat, then import the completed sheet with `vectorprobe manual import study.toml observations.xlsx`. The same commands accept UTF-8 CSV. [Collection, evidence and correction procedure](docs/manual-observations.md)
+From the study directory, run `vectorprobe manual template study.toml observations.xlsx` to generate one starter row per query. Add a `[gui]` table to pre-fill rows for each planned surface, repetition and control setting. Record each repetition in a fresh browser chat, then import the completed sheet with `vectorprobe manual import study.toml observations.xlsx`. The same commands accept UTF-8 CSV. [Collection, evidence and correction procedure](docs/manual-observations.md)
 
 ## Read the output
 
@@ -143,7 +143,7 @@ vectorprobe export examples/study.toml exports/study-summary.parquet
 
 The API export keeps one row per admitted cell, including unfinished work and unsupported conditions. Schema 7 and later place the reported error code, type, upstream, message and SDK exception beside the outcome, with source paths for each value. The ordered attempt history carries the same fields for earlier sends. `cited_count` shows how many distinct URLs the answer cited and `media_count` counts media URLs. Each line of `source_kinds` classifies the corresponding line of `source_urls`. Open the companion sources table to filter URLs by domain and evidence kind. Join on `run_id`, `job_id` and `attempt_id` to inspect the receipt. A workbook names its overflow file on the Overflow sheet when a value exceeds Excel's limits. [Export data dictionary](docs/export-data-dictionary.md)
 
-In a schema 8 study export, each manual observation revision has its own row. Join its sources by `observation_revision_id` and read them in `rank` order. Use the separate `manual_coverage` rows to count observed queries per surface. [Manual fields and coverage](docs/export-data-dictionary.md#manual-observations-and-coverage)
+In a study export, each manual observation revision has its own row. Schema 9 records the instructed search and reasoning settings alongside the displayed controls. Join sources by `observation_revision_id` and read them in `rank` order. Use the `manual_coverage` rows to count observed queries per surface. [Manual fields and coverage](docs/export-data-dictionary.md#manual-observations-and-coverage)
 
 For a saved dispatch campaign, `vectorprobe export CAMPAIGN_DIRECTORY summary.parquet --latest-schema` reads the original journal and emits the current columns. Omit the flag to reproduce the campaign's saved export version. To refresh `attempts.jsonl` and `results.jsonl` from the same receipts, run `vectorprobe reproject CAMPAIGN_DIRECTORY`. Both commands open the journal read-only.
 
