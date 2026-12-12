@@ -9,6 +9,7 @@ from tests.network_guard import sitecustomize
 from tests.support.reader import APP
 from tests.support import BASE, ROW
 from vectorprobe.manual.records import NOTICE
+from vectorprobe.reporting.export_schema import EXPORT_SCHEMA_VERSION
 from vectorprobe.reporting.exports import export_campaign
 from .manual_fixtures import (
     MESSAGE, MODEL_LABEL, MOVED_SURFACE, NOTES, OLDER_PROMPT, SECOND_SURFACE, SURFACE, TOPIC, build_studies,
@@ -117,7 +118,7 @@ class ReaderManualTests(TestCase):
         self.assertFalse(any("Cited domains" in item.label for item in app.expander))
         self.assertIn("API · 6 cells", markdown)
         self.assertIn("Manual · 4 current observations · 3 surfaces · 2 earlier revisions", markdown)
-        self.assertIn("Schemas 7, 9", markdown)
+        self.assertIn(f"Schemas 7, {EXPORT_SCHEMA_VERSION}", markdown)
         self.assertIn("Planned search off · Planned reasoning on", markdown)
         self.assertEqual(markdown.count(NOTICE), 1)
         self.assertIn(MODEL_LABEL.replace("<", r"\<").replace(">", r"\>"), markdown)
