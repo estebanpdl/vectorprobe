@@ -240,10 +240,33 @@ class ManualIntakeTests(ManualCase):
                              [(e["path"], e["sha256"]) for e in entries])
         equivalent = self.save([dict(self.row, evidence_files=json.dumps(entries))], ".xlsx")
         self.assertIn("Already imported", self.cli("import", equivalent))
-        for raw in ("ev/a.png; ../study.toml", "ev/a.png; ev/a.png", "ev/a.png; ; ev/second view.png"):
+        for raw in ("ev/a.png; ../study.toml", "ev/a.png; ev/a.png", '["ev/a.png", ""]'):
             with self.subTest(raw=raw):
                 path = self.save([dict(self.row, evidence_files=raw)])
                 self.assertIn("row 2, evidence_files", self.cli("import", path, code=2))
+
+    def test_plain_evidence_list_skips_empty_segments(self):
+        folder = self.root / "ev"
+        folder.mkdir()
+        for name in ("a.png", "b.png"):
+            (folder / name).write_bytes(name.encode())
+        cases = (("ev/a.png;", ["ev/a.png"]),
+                 ("ev/a.png;;ev/b.png", ["ev/a.png", "ev/b.png"]),
+                 ("ev/a.png;  ; ev/b.png; ", ["ev/a.png", "ev/b.png"]))
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                path = self.save([dict(self.row, evidence_files=raw)], ".xlsx")
+                with self.prepare(path) as batch:
+                    files = batch.rows[0].record["evidence_files"]
+                    self.assertEqual([entry["path"] for entry in files], expected)
+
+    def test_invalid_evidence_format_names_both_supported_forms(self):
+        invalid = ("a.png", "./ev/a.png", "[invalid]", '{"path":"ev/a.png"}')
+        rows = [dict(self.row, evidence_files=raw, repetition=str(i)) for i, raw in enumerate(invalid, 1)]
+        message = self.cli("import", self.save(rows), code=2)
+        for number in range(2, len(rows) + 2):
+            self.assertIn(f"row {number}, evidence_files: expected ev/ paths separated by semicolons, or a JSON list",
+                          message)
 
     def test_batch_rejects_missing_changed_and_escaping_attachments(self):
         folder = self.root / "ev"

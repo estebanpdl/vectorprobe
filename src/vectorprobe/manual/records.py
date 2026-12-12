@@ -37,6 +37,7 @@ COLLECTION_INSTRUCTIONS = (
 )
 INSTRUCTIONS = ("Open a fresh chat and paste the exact prompt. Copy the starter row for each repetition. "
                 + COLLECTION_INSTRUCTIONS)
+EVIDENCE_LIST_ERROR = "expected ev/ paths separated by semicolons, or a JSON list"
 SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 OFFSET_TIME = re.compile(
     r"(\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?) ?(Z|[+-]\d\d:\d\d)"
@@ -108,11 +109,17 @@ def _unique_keys(pairs):
 
 def _items(raw: str, field: str) -> list[dict]:
     if field == "evidence_files" and raw.lstrip().startswith(("ev/", "ev\\")):
-        items = [path.strip() for path in raw.split(";")]
+        paths = (part.strip() for part in raw.split(";"))
+        items = [path for path in paths if path]
     else:
-        items = json.loads(raw, object_pairs_hook=_unique_keys) if raw else []
-    if not isinstance(items, list):
-        raise ValueError("expected a JSON list")
+        try:
+            items = json.loads(raw, object_pairs_hook=_unique_keys) if raw else []
+        except json.JSONDecodeError as exc:
+            if field == "evidence_files":
+                raise ValueError(EVIDENCE_LIST_ERROR) from exc
+            raise
+        if not isinstance(items, list):
+            raise ValueError(EVIDENCE_LIST_ERROR if field == "evidence_files" else "expected a JSON list")
     result = []
     for number, item in enumerate(items, 1):
         if field == "sources":
