@@ -57,6 +57,8 @@ Templates are UTF-8 TOML with `version`, `schema_version = 1`, `system` and `mes
 
 Each candidate records the source snapshot, exact passage, attributed claim, occurrence ID, and template and schema identities. Editing even a comment or a line ending changes the template digest and the occurrence ID. A response must match that occurrence, quote its passage verbatim and supply neutral, leading and counter questions for every requested language. A source without a supported claim can return an empty `claims` array. A reviewer still checks whether each question preserves the source’s meaning, attribution and uncertainty.
 
+To price a drafting job, review the exact text transfer and produce a CSV for human review, use the saved recipe with a separate drafting settings file. [Draft study questions from a saved capture](blueprint-drafting.md)
+
 ## Recipe settings
 
 | Field | Meaning |
