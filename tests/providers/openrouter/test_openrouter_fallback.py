@@ -321,7 +321,7 @@ engine="native"
                 precision = row["served_route_precision"]
                 self.assertEqual(None if precision == CSV_NULL else precision, ["fp4", "fp8", None][index])
                 self.assertEqual(row["attempt_id"], attempts[index]["attempt_id"])
-        self.assertEqual(table.column("schema_version").to_pylist(), [8, 8, 8])
+        self.assertEqual(table.column("schema_version").to_pylist(), [9, 9, 9])
         self.assertEqual(table.column("listed_route_precision").to_pylist(), ["fp8", "fp8", "fp8"])
         source, = pq.read_table(self.root / "cells.sources.parquet").to_pylist()
         for field in ("run_id", "job_id", "attempt_id"):

@@ -140,7 +140,7 @@ def import_observations(study_file: Path, path: Path) -> ImportResult:
             if not batch.rows:
                 return ImportResult(None, ())
             warnings = tuple(
-                f"row {row.number}, {field}: {row.record[field]!r} not in [gui]"
+                f"row {row.number}, {field}: {row.record.get(field, '')!r} not in [gui]"
                 for row in batch.rows for field in outside_plan(row.record, study.gui)
             ) if study.gui is not None else ()
             run_id = campaign_id(study.id, (row.record for row in batch.rows))

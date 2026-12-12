@@ -1,4 +1,5 @@
 from contextlib import redirect_stderr, redirect_stdout
+import csv
 from io import StringIO
 
 from tests.support import BASE, ROW, SECOND
@@ -49,11 +50,12 @@ class GuiPlanTests(ManualCase):
         for suffix in (".csv", ".xlsx"):
             with self.subTest(suffix=suffix):
                 path, rows = self.template(suffix, 28)
-                fields = ("surface", "query_id", "repetition", "ui_search_shown", "ui_reasoning_shown")
+                fields = ("surface", "query_id", "repetition", "planned_search", "planned_reasoning")
                 self.assertEqual([tuple(row[k] for k in fields) for row in rows], expected)
-                self.assertTrue(all(not row["model_label"] for row in rows))
+                self.assertTrue(all((row["model_label"], row["ui_search_shown"], row["ui_reasoning_shown"])
+                                    == ("", "", "") for row in rows))
                 self.assertEqual(rows[0]["instructions"].splitlines()[0], "28 planned rows.")
-                self.assertIn("correct ui_search_shown and ui_reasoning_shown", rows[0]["instructions"])
+                self.assertIn("Record the display in ui_search_shown and ui_reasoning_shown", rows[0]["instructions"])
                 self.assertIn("0 observation(s)", self.cli("import", path))
                 self.assertFalse(list(self.root.rglob("journal.sqlite")))
 
@@ -62,10 +64,10 @@ class GuiPlanTests(ManualCase):
         for suffix in (".csv", ".xlsx"):
             with self.subTest(suffix=suffix):
                 _, rows = self.template(suffix, 28)
-                rows[3].update(model_label="Visible model")
+                rows[3].update(ui_search_shown="off")
                 self.assertIn("row 5, verbatim_paste_attested", self.cli("import", self.save(rows, suffix), code=2))
-                rows[3].update(new_chat="on", verbatim_paste_attested="yes", observed_at=self.row["observed_at"],
-                               observer="obs-A", observer_outcome="refusal")
+                rows[3].update(model_label="Visible model", new_chat="on", verbatim_paste_attested="yes",
+                               observed_at=self.row["observed_at"], observer="obs-A", observer_outcome="refusal")
                 result = import_observations(self.path, self.save(rows, suffix))
                 revision, = result.revisions
                 self.assertEqual((revision.source_row, revision.record["model_label"]), (5, "Visible model"))
@@ -116,24 +118,50 @@ class GuiPlanTests(ManualCase):
                 self.study(BASE + ROW + "\n[gui]\n" + options)
             self.assertIn(message, str(failure.exception))
 
+    def test_hidden_controls_keep_all_instructed_arms_at_one_repetition(self):
+        self.write(BASE + ROW + '\n[gui]\nsurfaces=["example-web"]\nweb_search=[false,true]\nreasoning=[true,false]\n')
+        _, rows = self.template(".csv", 4)
+        observations = [row | self.row | {"ui_search_shown": "unknown", "ui_reasoning_shown": ""} for row in rows]
+        result = import_observations(self.path, self.save(observations))
+        self.assertEqual(result.plan_warnings, ())
+        self.assertEqual(len({rev.observation_id for rev in result.revisions}), 4)
+        arms = {(r.record["planned_search"], r.record["planned_reasoning"]) for r in result.revisions}
+        self.assertEqual(arms, {("off", "on"), ("off", "off"), ("on", "on"), ("on", "off")})
+        self.assertTrue(all((r.record["repetition"], r.record["ui_search_shown"], r.record["ui_reasoning_shown"])
+                            == (1, "unknown", "unknown") for r in result.revisions))
+        self.assertTrue(import_observations(self.path, self.save(observations[::-1])).replay)
+
+    def test_automatic_search_keeps_both_instructions_across_imports(self):
+        self.write(BASE + ROW + '\n[gui]\nsurfaces=["example-web"]\nweb_search=[false,true]\n')
+        _, rows = self.template(".xlsx", 2)
+        results = [import_observations(self.path, self.save([row | self.row], ".xlsx")) for row in rows]
+        self.assertNotEqual(results[0].directory, results[1].directory)
+        for result, planned in zip(results, ("off", "on"), strict=True):
+            self.assertFalse(result.replay)
+            self.assertEqual(result.plan_warnings, ())
+            record = result.revisions[0].record
+            self.assertEqual((record["ui_search_shown"], record["repetition"]), ("on", 1))
+            self.assertEqual(record.get("planned_search"), planned)
+
     def test_plan_deviations_warn_and_replay_against_current_input_rows(self):
         self.write(BASE + ROW + SECOND + PLAN)
-        changed = dict(self.row, surface="always.search", repetition="3", ui_search_shown="off",
-                       ui_reasoning_shown="unknown")
-        absent_control = dict(self.row, surface="reader", ui_search_shown="on")
+        changed = dict(self.row, surface="always.search", repetition="3", planned_search="off",
+                       ui_search_shown="unknown", ui_reasoning_shown="on")
+        absent_control = dict(self.row, surface="reader", planned_search="on", ui_search_shown="off")
         extra = dict(self.row, surface="other")
         path = self.save([changed, absent_control, extra])
         err = StringIO()
         with redirect_stderr(err), redirect_stdout(StringIO()):
             self.assertEqual(main(["manual", "import", str(self.path), str(path)]), 0)
-        for number, field in ((2, "repetition"), (2, "ui_search_shown"), (2, "ui_reasoning_shown"),
-                              (3, "ui_search_shown"), (4, "surface")):
+        for number, field in ((2, "repetition"), (2, "planned_search"), (2, "planned_reasoning"),
+                              (3, "planned_search"), (4, "surface")):
             self.assertIn(f"row {number}, {field}:", err.getvalue())
         self.assertEqual(err.getvalue().count("not in [gui]"), 5)
         result = import_observations(self.path, self.save([extra, changed, absent_control]))
         self.assertTrue(result.replay)
         self.assertIn("row 2, surface: 'other' not in [gui]", result.plan_warnings)
-        self.assertEqual(result.revisions[0].record["ui_search_shown"], "off")
+        self.assertEqual(result.revisions[0].record["planned_search"], "off")
+        self.assertEqual(result.revisions[0].record["ui_search_shown"], "unknown")
         self.assertEqual(result.revisions[0].record["repetition"], 3)
 
     def test_omitted_control_accepts_the_display_and_explicit_absence_accepts_unknown(self):
@@ -141,6 +169,40 @@ class GuiPlanTests(ManualCase):
         result = import_observations(self.path, self.save([self.row]))
         self.assertEqual(result.plan_warnings, ())
         self.assertEqual(result.revisions[0].record["ui_reasoning_shown"], "unknown")
+
+    def test_invalid_instructions_are_diagnosed_independently_of_display(self):
+        self.write(BASE + ROW + PLAN)
+        row = dict(self.row, planned_search="unknown", planned_reasoning="true", ui_search_shown="unknown")
+        error = self.cli("import", self.save([row]), code=2)
+        for field in ("planned_search", "planned_reasoning"):
+            self.assertIn(f"row 2, {field}: expected on, off or a blank instruction", error)
+
+    def test_legacy_sheet_replays_without_inferring_instructions(self):
+        self.write(BASE + ROW)
+        path, [starter] = self.template(".csv", 1)
+        self.assertNotIn("planned_search", starter)
+        self.assertNotIn("planned_reasoning", starter)
+        self.write(BASE + ROW + '\n[gui]\nsurfaces=["example-web"]\nweb_search=[false,true]\n')
+        old_starter = dict(starter, surface="example-web", repetition="1", ui_search_shown="off")
+        with path.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=starter)
+            writer.writeheader()
+            writer.writerows([old_starter, self.row])
+        result = import_observations(self.path, path)
+        self.assertEqual(result.plan_warnings, ("row 3, planned_search: '' not in [gui]",))
+        revision, = result.revisions
+        self.assertEqual(revision.source_row, 3)
+        self.assertEqual(revision.record["ui_search_shown"], "on")
+        self.assertIsNone(revision.record.get("planned_search"))
+        replay = import_observations(self.path, self.save([dict(self.row, planned_search="", planned_reasoning="")]))
+        self.assertTrue(replay.replay)
+        self.assertEqual(replay.revisions[0].revision_id, revision.revision_id)
+        amended = dict(self.row, planned_search="off", supersedes=revision.revision_id)
+        correction = import_observations(self.path, self.save([amended]))
+        self.assertEqual(correction.plan_warnings, ())
+        current, = correction.revisions
+        self.assertEqual(current.observation_id, revision.observation_id)
+        self.assertEqual((current.record["planned_search"], current.record["ui_search_shown"]), ("off", "on"))
 
     def test_stale_prompt_still_fails_and_large_plan_preserves_the_workbook(self):
         self.write(BASE + ROW + PLAN)

@@ -43,7 +43,7 @@ ATTEMPT_FIELDS = (
 
 PROVIDER_ERROR_COLUMNS = tuple(Column(name) for name in ERROR_VALUES) + (Column("provider_error_evidence", "json"),)
 ATTEMPT_FIELDS_V7 = ATTEMPT_FIELDS + (Column("error_class", source="outcome.error_class"), *PROVIDER_ERROR_COLUMNS)
-EXPORT_SCHEMA_VERSION = 8
+EXPORT_SCHEMA_VERSION = 9
 
 COLUMNS_V4 = (
     # Researcher view
@@ -157,7 +157,7 @@ COLUMNS_V6 = COLUMNS_V5 + (Column("search_location_profile"), Column("search_loc
 _AFTER_OUTCOME = COLUMNS_V6.index(Column("error_class")) + 1
 COLUMNS_V7 = COLUMNS_V6[:_AFTER_OUTCOME] + PROVIDER_ERROR_COLUMNS + tuple(
     Column("attempts", "attempts_v7") if column.name == "attempts" else column for column in COLUMNS_V6[_AFTER_OUTCOME:])
-MANUAL_COLUMNS = (
+MANUAL_COLUMNS_V8 = (
     Column("surface"), Column("model_label"), Column("verbatim_paste_attested", "bool"),
     Column("ui_search_shown"), Column("ui_reasoning_shown"), Column("repetition", "int"),
     Column("observed_at", "utc"), Column("observed_at_offset"), Column("observer"), Column("new_chat"),
@@ -169,9 +169,12 @@ MANUAL_COLUMNS = (
     Column("current_revision_id"), Column("current_revision_number", "int"), Column("is_current_revision", "bool"),
     Column("coverage_state"), Column("manual_campaign_count", "int"),
 )
-COLUMNS = COLUMNS_V7 + (Column("row_kind"), Column("prompt_sha256"), Column("paired", "bool"),
-                         Column("system_prompt_notice"), *MANUAL_COLUMNS)
-COLUMNS_BY_VERSION = {4: COLUMNS_V4, 5: COLUMNS_V5, 6: COLUMNS_V6, 7: COLUMNS_V7, 8: COLUMNS}
+COLUMNS_V8 = COLUMNS_V7 + (Column("row_kind"), Column("prompt_sha256"), Column("paired", "bool"),
+                           Column("system_prompt_notice"), *MANUAL_COLUMNS_V8)
+PLANNED_COLUMNS = (Column("planned_search"), Column("planned_reasoning"))
+MANUAL_COLUMNS = MANUAL_COLUMNS_V8 + PLANNED_COLUMNS
+COLUMNS = COLUMNS_V8 + PLANNED_COLUMNS
+COLUMNS_BY_VERSION = {4: COLUMNS_V4, 5: COLUMNS_V5, 6: COLUMNS_V6, 7: COLUMNS_V7, 8: COLUMNS_V8, 9: COLUMNS}
 
 STRUCTS = {"blocks": BLOCK_FIELDS, "occurrences": OCCURRENCE_FIELDS, "attempts": ATTEMPT_FIELDS,
            "attempts_v7": ATTEMPT_FIELDS_V7,

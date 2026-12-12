@@ -19,7 +19,7 @@ from vectorprobe.execution.runner import publish
 from vectorprobe.manual.publication import import_observations
 from vectorprobe.manual.records import NOTICE
 from vectorprobe.planning.planner import compile_plan
-from vectorprobe.reporting.export_schema import COLUMNS_V7, MANUAL_COLUMNS, SOURCE_COLUMNS_V7
+from vectorprobe.reporting.export_schema import COLUMNS_V7, COLUMNS_V8, MANUAL_COLUMNS, SOURCE_COLUMNS_V7
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign, sources_path
 from .support import ManualCase
 
@@ -59,7 +59,8 @@ class ManualExportTests(ManualCase):
         folder = self.root / "ev"
         folder.mkdir()
         (folder / "screen").write_bytes(b"synthetic image")
-        record = dict(self.row, evidence_files='["ev/screen"]', model_label="Model as shown")
+        record = dict(self.row, evidence_files='["ev/screen"]', model_label="Model as shown",
+                      planned_search="off", planned_reasoning="on")
         refusal = dict(self.row, repetition="2", observer_outcome="refusal", answer_text="", ui_message=" Declined. ")
         other = dict(self.row, **self.rows[1], surface="second-web", observer_outcome="no_answer", answer_text="")
         original = self.submit(record, refusal, other)
@@ -84,7 +85,7 @@ class ManualExportTests(ManualCase):
                 self.assertEqual(main(["export", str(self.root), str(output)]), 0)
                 rows = read_rows(read, output)
                 sources = read_rows(read, sources_path(output))
-                self.assertEqual({int(row["schema_version"]) for row in rows}, {8})
+                self.assertEqual({int(row["schema_version"]) for row in rows}, {9})
                 api = [r for r in rows if r["row_kind"] == "api_cell"]
                 gui = {r["observation_revision_id"]: r for r in rows if r["row_kind"] == "manual_observation"}
                 coverage = [r for r in rows if r["row_kind"] == "manual_coverage"]
@@ -92,6 +93,7 @@ class ManualExportTests(ManualCase):
                 self.assertEqual({(r["surface"], r["query_id"], r["language"]): r["coverage_state"]
                                   for r in coverage}, expected_coverage)
                 self.assertTrue(all(r["scheduled_at"] is None and r["observation_id"] is None for r in coverage))
+                self.assertTrue(all(r["planned_search"] is None and r["planned_reasoning"] is None for r in coverage))
                 for row in gui.values():
                     self.assertEqual({k for k in api_only if row[k] is not None}, set())
                     self.assertEqual(row["transport_mode"], "manual")
@@ -115,6 +117,9 @@ class ManualExportTests(ManualCase):
                 self.assertEqual(new["model_label"], "Model as shown")
                 self.assertEqual(new["observed_at_offset"], "-05:00")
                 self.assertEqual(new["ui_search_shown"], "on")
+                for revision in (old, new):
+                    self.assertEqual((revision["planned_search"], revision["planned_reasoning"]), ("off", "on"))
+                    self.assertEqual(revision["ui_reasoning_shown"], "unknown")
                 self.assertEqual(new["observer_outcome"], "answer")
                 self.assertEqual(structured(new["account_context"])["signed_in"], "unknown")
                 self.assertEqual(structured(old["evidence_files"])[0]["availability"], "unavailable")
@@ -139,6 +144,26 @@ class ManualExportTests(ManualCase):
                           for row in csv_rows(output) if row["row_kind"] == "manual_coverage"}
                 self.assertEqual(states, {("example-web", "q1", "en"): first_state,
                                           ("example-web", "q2", "es"): "observed"})
+
+    @skipUnless(find_spec("streamlit"), "requires the app extra")
+    def test_reader_accepts_schema_eight_without_inventing_gui_instructions(self):
+        from vectorprobe.app.data import ExportError, load_study
+
+        revision, = self.submit(self.row).revisions
+        folder = self.root / "exports"
+        folder.mkdir()
+        path = folder / "manual.parquet"
+        export_campaign(self.root, path)
+        cells = pq.read_table(path).select([column.name for column in COLUMNS_V8])
+        pq.write_table(cells, path)
+        with self.assertRaisesRegex(ExportError, "Missing schema 9 cell columns"):
+            load_study(self.root)
+        version = cells.schema.get_field_index("schema_version")
+        cells = cells.set_column(version, cells.schema.field(version), pa.array([8] * len(cells), type=pa.int64()))
+        pq.write_table(cells, path)
+        row = load_study(self.root).manual.current[revision.observation_id].cell
+        self.assertEqual((row["planned_search"], row["planned_reasoning"]), (None, None))
+        self.assertEqual((row["ui_search_shown"], row["ui_reasoning_shown"]), ("on", "unknown"))
 
     def test_study_export_includes_unvisited_planned_surfaces(self):
         self.write(BASE + ROW + SECOND + '\n[gui]\nsurfaces=["example-web","unused"]\nrepetitions=2\n')

@@ -69,8 +69,8 @@ The manual template groups rows by surface, then query. Within a query, it lists
 | `surfaces` | Nonempty array of distinct, nonblank browser identifiers, such as `["example-web", "search page"]`. Interior spaces are allowed. Use the exact identifier in the sheet. | Required when using `[gui]` unless `models` supplies the list. |
 | `models` | Alias for `surfaces`. Using the alias emits a warning. Specify only one of the two keys. The observer records the model displayed by the app in `model_label`. | Use `surfaces`. |
 | `repetitions` | Positive integer per query, surface and control combination. | Inherit `run.repetitions`, which defaults to `1`. |
-| `web_search` | Array of distinct booleans. Each value adds a condition and fills `ui_search_shown` with `off` or `on`. Use `[]` for an absent control. | One blank search field per other combination. Every valid display state is in plan. |
-| `reasoning` | Array of distinct booleans for `ui_reasoning_shown`, with the same rules as `web_search`. | One blank reasoning field per other combination. Every valid display state is in plan. |
+| `web_search` | Array of distinct booleans. Each value assigns `off` or `on` in `planned_search`. Use `[]` for an absent control. | One blank search instruction per other combination. |
+| `reasoning` | Array of distinct booleans for `planned_reasoning`, with the same rules as `web_search`. | One blank reasoning instruction per other combination. |
 | `surface_settings` | Table of per-surface control overrides. | All surfaces use the GUI table's control lists. |
 
 ### `[gui.surface_settings]`
@@ -86,7 +86,7 @@ The manual template groups rows by surface, then query. Within a query, it lists
 | `web_search` | Replaces the GUI search list for this surface. For example, `[true]` instructs search on for every row. | Inherit `gui.web_search`. |
 | `reasoning` | Replaces the GUI reasoning list for this surface. An empty list removes any inherited expansion and leaves the field blank. | Inherit `gui.reasoning`. |
 
-An absent control contributes one blank field to a row. Record `unknown` when the control cannot be seen. Valid observations outside the plan are imported with a row and field warning. [Manual collection example](manual-observations.md#prepare-the-collection-sheet)
+The template leaves `ui_search_shown` and `ui_reasoning_shown` blank for the observer. Record the visible state, or `unknown` for a hidden control. A difference between the instruction and the display is a valid observation. Import warns about a surface, repetition or instruction outside the plan and keeps the row. [Manual collection example](manual-observations.md#prepare-the-collection-sheet)
 
 ### `[search_locations.<name>]`
 

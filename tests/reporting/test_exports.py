@@ -58,7 +58,7 @@ row_kind prompt_sha256 paired system_prompt_notice surface model_label verbatim_
 ui_reasoning_shown repetition observed_at observed_at_offset observer new_chat temporary_chat memory_personalization
 custom_instructions account_context observer_outcome answer_text ui_message notes evidence_files input_sha256 input_format
 imported_at source_row observation_id observation_revision_id supersedes revision_number current_revision_id
-current_revision_number is_current_revision coverage_state manual_campaign_count
+current_revision_number is_current_revision coverage_state manual_campaign_count planned_search planned_reasoning
 """.split()
 
 
@@ -110,7 +110,7 @@ class ExportTests(StudyCase):
             self.assertNotIn(marker, str(rows))
             for row, raw in zip(rows, expected):
                 attempt_id = row["attempt_id"] if row["attempt_id"] != CSV_NULL else None
-                self.assertEqual(int(row["schema_version"]), 8)
+                self.assertEqual(int(row["schema_version"]), 9)
                 self.assertEqual(raw["schema_version"], 1)
                 self.assertEqual(row["run_id"], raw["run_id"])
                 self.assertEqual((attempt_id, row["status"]), (raw["attempt_id"], raw["status"]))

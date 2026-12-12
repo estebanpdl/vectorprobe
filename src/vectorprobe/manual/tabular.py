@@ -10,7 +10,7 @@ from zipfile import BadZipFile, ZipFile
 from ..configuration.queries import csv_field_capacity
 from ..configuration.schema import StudyError
 from ..reporting.export_xlsx import MAX_ROWS, MAX_TEXT_UNITS
-from .records import FIELDS, HELP_FIELDS, NOTICE, starter, template_instructions
+from .records import FIELDS, HELP_FIELDS, NOTICE, REQUIRED_FIELDS, starter, template_instructions
 
 
 HEADERS = (*FIELDS, *HELP_FIELDS)
@@ -24,21 +24,21 @@ def file_format(path):
     return suffix
 
 
-def _xlsx_template(stream, rows):
+def _xlsx_template(stream, headers, rows):
     import xlsxwriter
 
     with xlsxwriter.Workbook(stream, {"in_memory": True, "strings_to_urls": False,
                                       "strings_to_formulas": False}) as book:
         sheet = book.add_worksheet(SHEET)
         style = book.add_format({"num_format": "@"})
-        sheet.set_column(0, len(HEADERS) - 1, 22, style)
+        sheet.set_column(0, len(headers) - 1, 22, style)
         sheet.freeze_panes(1, 2)
         for number, values in enumerate(rows):
             for column, value in enumerate(values):
                 if not value:
                     continue
                 if len(value.encode("utf-16-le")) > 2 * MAX_TEXT_UNITS:
-                    raise StudyError(f"row {number + 1}, {HEADERS[column]}: exceeds Excel's cell limit; use CSV")
+                    raise StudyError(f"row {number + 1}, {headers[column]}: exceeds Excel's cell limit; use CSV")
                 sheet.write_string(number, column, value)
 
 
@@ -53,7 +53,7 @@ def _starter_rows(study):
             for repetition in range(1, study.gui.repetitions + 1):
                 for search, reasoning in conditions:
                     yield dict(query, surface=surface, repetition=str(repetition),
-                               ui_search_shown=search, ui_reasoning_shown=reasoning)
+                               planned_search=search, planned_reasoning=reasoning)
 
 
 def write_template(study, path: Path) -> int:
@@ -62,13 +62,14 @@ def write_template(study, path: Path) -> int:
     if suffix == ".xlsx" and count >= MAX_ROWS:
         raise StudyError("the study exceeds the Excel row limit; use CSV")
     instructions = template_instructions(count if study.gui is not None else None)
+    headers = HEADERS if study.gui is not None else (*REQUIRED_FIELDS, *HELP_FIELDS)
 
     def rows():
-        yield HEADERS
+        yield headers
         for row in _starter_rows(study):
             row["instructions"] = instructions
             row["system_prompt_notice"] = NOTICE if study.system_prompt is not None else ""
-            yield [row.get(name, "") for name in HEADERS]
+            yield [row.get(name, "") for name in headers]
 
     with NamedTemporaryFile(dir=path.parent, prefix=".manual-template-", delete=False) as stream:
         temporary = Path(stream.name)
@@ -78,7 +79,7 @@ def write_template(study, path: Path) -> int:
                 csv.writer(stream).writerows(rows())
         else:
             with temporary.open("wb") as stream:
-                _xlsx_template(stream, rows())
+                _xlsx_template(stream, headers, rows())
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -201,7 +202,7 @@ def read_table(suffix, data, errors):
         if suffix == ".xlsx":
             while header and not header[-1]:
                 header.pop()
-        if len(header) != len(set(header)) or not (set(FIELDS) <= set(header) <= set(HEADERS)):
+        if len(header) != len(set(header)) or not (set(REQUIRED_FIELDS) <= set(header) <= set(HEADERS)):
             raise StudyError("row 1: expected all observation fields and unique, known column names")
         for number, values in rows:
             if not any(values):

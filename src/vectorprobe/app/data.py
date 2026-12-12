@@ -13,7 +13,9 @@ import streamlit as st
 
 from ..auth.schema import AuthError
 from ..evidence.provider_errors import ERROR_FIELDS, ERROR_VALUES
-from ..reporting.export_schema import COLUMNS_BY_VERSION, COLUMNS_V4, EXPORT_SCHEMA_VERSION, MANUAL_COLUMNS
+from ..reporting.export_schema import (
+    COLUMNS_BY_VERSION, COLUMNS_V4, EXPORT_SCHEMA_VERSION, MANUAL_COLUMNS, PLANNED_COLUMNS,
+)
 from ..reporting.manual_projection import prompt_hash
 from .export_files import ExportError, ExportPair, Take, discover_exports
 from .manual_data import ManualData, ManualIndex
@@ -88,8 +90,8 @@ def _read_pair(pair):
             raise ExportError(f"Missing search location columns in {pair.campaign}.")
         if versions and versions[0] >= 7 and not set(ERROR_FIELDS) <= names:
             raise ExportError(f"Missing provider error columns in {pair.campaign}.")
-        if versions == [8] and not {c.name for c in COLUMNS_BY_VERSION[8]} <= names:
-            raise ExportError(f"Missing schema 8 cell columns in {pair.campaign}.")
+        if versions and versions[0] >= 8 and not {c.name for c in COLUMNS_BY_VERSION[versions[0]]} <= names:
+            raise ExportError(f"Missing schema {versions[0]} cell columns in {pair.campaign}.")
         if not versions:
             legacy = {column.name for column in COLUMNS_V4}
             schemas = [{column.name for column in cols} for cols in COLUMNS_BY_VERSION.values()]
@@ -165,6 +167,8 @@ def _load(fingerprint):
             if cell["schema_version"] < 8:
                 cell.update(dict.fromkeys(c.name for c in MANUAL_COLUMNS))
                 cell.update(row_kind="api_cell", prompt_sha256=prompt_hash(cell.get("prompt")))
+            elif cell["schema_version"] == 8:
+                cell.update(dict.fromkeys(c.name for c in PLANNED_COLUMNS))
             kind = cell["row_kind"]
             if (cell["schema_version"] >= 8 and kind != "manual_coverage"
                     and cell["prompt_sha256"] != prompt_hash(cell.get("prompt"))):

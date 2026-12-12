@@ -197,6 +197,11 @@ def _card(data: ManualData, take: Take, shown: Take, shown_prompt: str | None) -
         with identity:
             model = inline_text(row["model_label"]) if row.get("model_label") is not None else "Model label not shown"
             secondary_text(f"{model} · UI search {row['ui_search_shown']} · UI reasoning {row['ui_reasoning_shown']}")
+            instructions = [f"Planned {label} {inline_text(row[field])}"
+                            for label, field in (("search", "planned_search"), ("reasoning", "planned_reasoning"))
+                            if row.get(field) is not None]
+            if instructions:
+                secondary_text(" · ".join(instructions))
         secondary_text(" · ".join(f"{label} {row[field]}" for label, field in CONVERSATION_FIELDS))
         _revision_picker(data, take)
         st.markdown(f"Observer outcome · {outcome}")
