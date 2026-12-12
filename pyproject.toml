@@ -22,6 +22,16 @@ dependencies = [
     "pyarrow==26.0.1",
     "XlsxWriter==3.3.4",
     "openpyxl==3.1.5",
+    "trafilatura==2.4.0",
+    "playwright==1.66.0",
+    "courlan==1.5.0",
+    "dateparser==1.5.1",
+    "greenlet==3.5.6",
+    "htmldate==1.11.0",
+    "lxml==6.2.1",
+    "pytz==2026.6",
+    "regex==2026.12.10",
+    "tzlocal==5.4.5",
     "tzdata; sys_platform == 'win32'",
 ]
 

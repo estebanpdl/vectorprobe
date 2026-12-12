@@ -32,6 +32,12 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     parser_class = _AuthParser if auth else argparse.ArgumentParser
     parser = parser_class(prog="vectorprobe", description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
+    blueprint = commands.add_parser("blueprint", help="Preview, capture or verify named public sources",
+                                    allow_abbrev=False)
+    blueprint.add_argument("input", type=Path, metavar="INPUT")
+    modes = blueprint.add_mutually_exclusive_group()
+    modes.add_argument("--capture-only", action="store_true", help="Fetch the recipe's named pages in a fresh job")
+    modes.add_argument("--saved-snapshots", action="store_true", help="Verify the existing job offline")
     for name, desc in (("validate", "Check study inputs and compare campaign cells"),
                        ("estimate", "Estimate newly eligible work locally"),
                        ("run", "Admit new work and run the study's configured transport")):
@@ -139,6 +145,9 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
     def report_balance(mode, current):
         print(f"{mode} campaign | {format_balance(current)}")
     try:
+        if args.command == "blueprint":
+            from .blueprint.jobs import run
+            return run(args.input, capture=args.capture_only, saved=args.saved_snapshots)
         if args.command == "manual":
             from .manual.publication import import_observations
             from .manual.tabular import write_template

@@ -125,6 +125,11 @@ print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for na
 
         example = copy2(EXAMPLE, self.root / "example.toml")
         self.assertIn("16 cells", both(["validate", str(example)]))
+        recipe = self.root / "sources.toml"
+        recipe.write_text('version=1\njob="spring"\nurls=["https://source.test/notes"]\n'
+                          'languages=["en"]\nstudy_models=["example/study"]\n', encoding="utf-8")
+        self.assertEqual(json.loads(both(["blueprint", str(recipe)]))["job"], "spring")
+        self.assertFalse((self.root / "blueprint").exists())
         template = str(self.root / "manual.csv")
         self.assertIn("starter row(s)", both(["manual", "template", str(example), template]))
         self.assertIn("0 observation(s)", both(["manual", "import", str(example), template]))
