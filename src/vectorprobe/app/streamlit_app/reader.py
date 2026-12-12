@@ -33,7 +33,7 @@ def show_reader() -> None:
             st.rerun()
         return
 
-    if not (study.takes or study.manual.history):
+    if not (study.takes or study.manual.history or study.manual.coverage):
         st.title("Vectorprobe")
         counts_line(study)
         if study.campaigns:

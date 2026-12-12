@@ -17,6 +17,7 @@ class StudyInput:
     study_id: str | None
     declared_prompts: dict[tuple[str, str], str] | None = None
     selected_manual: str | None = None
+    planned_surfaces: tuple[str, ...] = ()
 
 
 def study_config(directory):
@@ -27,7 +28,7 @@ def study_config(directory):
     return files[0] if len(files) == 1 and files[0].name != "pyproject.toml" else None
 
 
-def _study_input(output, study_id=None, declared_prompts=None):
+def _study_input(output, study_id=None, declared_prompts=None, planned_surfaces=()):
     api = tuple(path for path in digest_directories(output) if (path / "journal.sqlite").is_file())
     roots = (namespace(output, study_id),) if study_id is not None else digest_directories(output / "manual")
     manual = []
@@ -39,7 +40,7 @@ def _study_input(output, study_id=None, declared_prompts=None):
             manual.append(campaign)
     if len({campaign.manifest["study_id"] for campaign in manual}) > 1:
         raise StudyError("Multiple study IDs in this output directory. Select the directory containing the study TOML.")
-    return StudyInput(api, tuple(manual), study_id, declared_prompts)
+    return StudyInput(api, tuple(manual), study_id, declared_prompts, planned_surfaces=planned_surfaces)
 
 
 def export_input(locator):
@@ -63,7 +64,8 @@ def export_input(locator):
     if config := study_config(directory):
         study = load_study(config)
         declared_prompts = {(q.id, q.language): starter(q)["prompt_sha256"] for q in study.queries}
-        return _study_input(study.output, study.id, declared_prompts)
+        surfaces = tuple(study.gui.surfaces) if study.gui is not None else ()
+        return _study_input(study.output, study.id, declared_prompts, surfaces)
     if (directory / "manual").is_dir() or any(digest_directories(directory)):
         return _study_input(directory)
     return directory, expected_run

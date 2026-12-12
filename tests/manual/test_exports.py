@@ -140,6 +140,24 @@ class ManualExportTests(ManualCase):
                 self.assertEqual(states, {("example-web", "q1", "en"): first_state,
                                           ("example-web", "q2", "es"): "observed"})
 
+    def test_study_export_includes_unvisited_planned_surfaces(self):
+        self.write(BASE + ROW + SECOND + '\n[gui]\nsurfaces=["example-web","unused"]\nrepetitions=2\n')
+        output = self.root / "coverage.parquet"
+        self.assertEqual(export_campaign(self.root, output), 4)
+        rows = parquet_rows(output)
+        self.assertEqual({(r["surface"], r["query_id"]) for r in rows},
+                         {(s, q) for s in ("example-web", "unused") for q in ("q1", "q2")})
+        self.assertTrue(all((r["row_kind"], r["coverage_state"], r["manual_campaign_count"])
+                            == ("manual_coverage", "not observed", 0) for r in rows))
+        published = self.submit(self.row, dict(self.row, surface="unplanned"))
+        self.assertEqual(export_campaign(self.root, output), 8)
+        coverage = [r for r in parquet_rows(output) if r["row_kind"] == "manual_coverage"]
+        self.assertEqual({(r["surface"], r["query_id"]) for r in coverage if r["coverage_state"] == "observed"},
+                         {("example-web", "q1"), ("unplanned", "q1")})
+        self.assertTrue(all(r["manual_campaign_count"] == 1 for r in coverage))
+        export_campaign(published.directory, output)
+        self.assertNotIn("unused", {r["surface"] for r in parquet_rows(output)})
+
     def test_namespace_discovery_and_evidence_failure_preserve_published_pair(self):
         ev = self.root / "ev"
         ev.mkdir()

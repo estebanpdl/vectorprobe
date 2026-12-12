@@ -88,3 +88,5 @@ vectorprobe export . exports/study-summary.parquet
 ```
 
 Select `row_kind=manual_observation` and `is_current_revision=true` for current GUI observations. Join sources by `observation_revision_id` and order them by `rank`. For coverage, use the `manual_coverage` rows. The choice of input directory determines whether coverage uses the prompt in the current study TOML or the saved journal coordinates. [Export inputs](export-data-dictionary.md#export-inputs) · [Schema 8 fields and coverage](export-data-dictionary.md#manual-observations-and-coverage)
+
+When the study declares `[gui]`, its directory export includes each planned surface before its first observation. Coverage counts a query once per surface across all repetitions and control settings. The template gives the total number of planned observations.

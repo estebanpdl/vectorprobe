@@ -42,7 +42,8 @@ class ManualIndex:
                 key = row["surface"], row["query_id"], row["language"]
                 count = row["manual_campaign_count"]
                 if (key in coverage or row["coverage_state"] not in {"observed", "not observed"}
-                        or type(count) is not int or count < 1 or generation not in (None, count)):
+                        or type(count) is not int or count < 0 or generation not in (None, count)
+                        or (count == 0 and row["coverage_state"] == "observed")):
                     raise ExportError(f"Inconsistent manual coverage in {campaign}.")
                 coverage[key], generation = row["coverage_state"], count
                 continue

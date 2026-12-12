@@ -62,6 +62,8 @@ Manual observation fields are null on API rows, including when the reader projec
 
 **Coverage.** Count each declared `(query_id, language)` once per surface. With declarations from the study TOML, at least one current observation on that surface must also match the declared prompt SHA-256. Editing the prompt under the same ID and language yields `not observed` until the new text has a current observation. Repetitions and all three observer outcomes count equally toward that single coordinate. For a journal-only export, including a single manual campaign, the saved declarations supply query and language coordinates. Any current observation at the coordinate counts regardless of prompt hash. Exact hash matching still applies to API–GUI pairing.
 
+A study-directory export also includes surfaces declared in `[gui]`, even before the first manual import. In that case each declared query is `not observed` and `manual_campaign_count` is zero. A surface used outside the plan appears alongside planned surfaces. Coverage measures query presence per surface. The template gives the planned row count across repetitions and control combinations.
+
 Use scheduled API cells for API coverage and the distinct manual coverage rows for each GUI surface. The GUI procedure has no scheduled cells or API budget.
 
 ## Researcher view

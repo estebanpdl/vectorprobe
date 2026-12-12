@@ -7,7 +7,9 @@ from unittest.mock import patch
 
 from tests.network_guard import sitecustomize
 from tests.support.reader import APP
+from tests.support import BASE, ROW
 from vectorprobe.manual.records import NOTICE
+from vectorprobe.reporting.exports import export_campaign
 from .manual_fixtures import (
     MESSAGE, MODEL_LABEL, MOVED_SURFACE, NOTES, OLDER_PROMPT, SECOND_SURFACE, SURFACE, TOPIC, build_studies,
 )
@@ -64,6 +66,18 @@ class ReaderManualTests(TestCase):
                 question.set_value(query)
                 self._run(mixed)
                 self.assertFalse(any(control.label == "Compare" for control in mixed.segmented_control))
+
+    def test_planned_surface_opens_in_coverage_before_the_first_import(self):
+        with TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "study.toml").write_text(BASE + ROW + '\n[gui]\nsurfaces=["browser"]\n', encoding="utf-8")
+            (folder / "exports").mkdir()
+            export_campaign(folder, folder / "exports" / "plan.parquet")
+            with patch.dict(self.studies, planned=folder):
+                app = self._read("planned")
+                self.assertIn("0 current observations", self._markdown(app))
+                self._page(app, "Coverage")
+                self.assertIn("not observed", app.button(key="manual-coverage-browser-en-q1").label)
 
     def test_api_and_manual_controls_and_repetitions_are_independent(self):
         app = self._read(axis="manual")
