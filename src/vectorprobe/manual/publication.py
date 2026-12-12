@@ -13,7 +13,7 @@ from .evidence import STAGING_PREFIX, evidence_availability
 from .intake import prepare_import
 from .journal import (Revision, campaign_id, content_id, namespace, published_campaigns,
                       read_manual_campaign, revision, write_journal)
-from .records import coordinates, require_valid
+from .records import coordinates, outside_plan, require_valid
 
 
 @dataclass(frozen=True)
@@ -125,6 +125,7 @@ class ImportResult:
     revisions: tuple[Revision, ...]
     replay: bool = False
     unavailable: int = 0
+    plan_warnings: tuple[str, ...] = ()
 
 
 def import_observations(study_file: Path, path: Path) -> ImportResult:
@@ -138,13 +139,17 @@ def import_observations(study_file: Path, path: Path) -> ImportResult:
         with prepare_import(study, path, staging_parent=root) as batch:
             if not batch.rows:
                 return ImportResult(None, ())
+            warnings = tuple(
+                f"row {row.number}, {field}: {row.record[field]!r} not in [gui]"
+                for row in batch.rows for field in outside_plan(row.record, study.gui)
+            ) if study.gui is not None else ()
             run_id = campaign_id(study.id, (row.record for row in batch.rows))
             destination = root / run_id
             if destination.exists():
                 saved = read_manual_campaign(destination, study_id=study.id)
                 missing = sum(evidence_availability(destination, ref) == "unavailable"
                               for r in saved.revisions for ref in r.record["evidence_files"])
-                return ImportResult(destination, saved.revisions, replay=True, unavailable=missing)
+                return ImportResult(destination, saved.revisions, replay=True, unavailable=missing, plan_warnings=warnings)
 
             history = History(published_campaigns(root, study.id))
             revisions = history.new_revisions(study.id, batch.rows)
@@ -156,4 +161,4 @@ def import_observations(study_file: Path, path: Path) -> ImportResult:
             sync_directory(stage)
             stage.rename(destination)
             sync_directory(root)
-            return ImportResult(destination, revisions)
+            return ImportResult(destination, revisions, plan_warnings=warnings)

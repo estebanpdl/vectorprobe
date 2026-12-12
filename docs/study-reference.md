@@ -30,6 +30,7 @@ The file uses UTF-8 TOML. Paths supplied in the file resolve relative to the TOM
 | `schema_version` | Integer, exactly `1`, before the first table header. | Required. |
 | `study` | Table identifying the study and its languages. | Required. |
 | `run` | Table selecting transport, repetitions and experimental conditions. | One fixture repetition, search off and provider-default reasoning for a new campaign. |
+| `gui` | Manual collection plan for browser surfaces, repetitions and visible controls. | The manual template has one starter per study query. |
 | `output` | Table locating the campaign on disk. | Required. |
 | `queries` | Table of prompt sources. | A prompt from `--query` is required. |
 | `providers` | Table of provider configurations. | Required. Select at least one provider and model. |
@@ -58,6 +59,34 @@ The file uses UTF-8 TOML. Paths supplied in the file resolve relative to the TOM
 | `transport` | `"fake"` for local fixtures or `"direct"` for provider requests. | `"fake"` for a new campaign. An existing campaign keeps its saved transport. |
 
 Each search-on condition expands across its selected locations. Search-off always has one location-inapplicable cell. One prompt and model with search off/on, reasoning off/on, three locations and three repetitions produces 24 cells. Mandatory reasoning can make an off cell unsupported. `validate` shows support by profile. Unsupported and unverified cells remain in the results with zero attempts.
+
+### `[gui]`
+
+The manual template groups rows by surface, then query. Within a query, it lists each repetition and the selected search and reasoning settings in declaration order. GUI settings apply only to manual collection.
+
+| Key | Type and meaning | When omitted |
+| --- | --- | --- |
+| `surfaces` | Nonempty array of distinct, nonblank browser identifiers, such as `["example-web", "search page"]`. Interior spaces are allowed. Use the exact identifier in the sheet. | Required when using `[gui]` unless `models` supplies the list. |
+| `models` | Alias for `surfaces`. Using the alias emits a warning. Specify only one of the two keys. The observer records the model displayed by the app in `model_label`. | Use `surfaces`. |
+| `repetitions` | Positive integer per query, surface and control combination. | Inherit `run.repetitions`, which defaults to `1`. |
+| `web_search` | Array of distinct booleans. Each value adds a condition and fills `ui_search_shown` with `off` or `on`. Use `[]` for an absent control. | One blank search field per other combination. Every valid display state is in plan. |
+| `reasoning` | Array of distinct booleans for `ui_reasoning_shown`, with the same rules as `web_search`. | One blank reasoning field per other combination. Every valid display state is in plan. |
+| `surface_settings` | Table of per-surface control overrides. | All surfaces use the GUI table's control lists. |
+
+### `[gui.surface_settings]`
+
+| Key | Type and meaning | When omitted |
+| --- | --- | --- |
+| `"<surface>"` | Table for an exact identifier in the GUI surface list. Quote identifiers containing spaces or dots. | The surface inherits both controls. |
+
+### `[gui.surface_settings."<surface>"]`
+
+| Key | Type and meaning | When omitted |
+| --- | --- | --- |
+| `web_search` | Replaces the GUI search list for this surface. For example, `[true]` instructs search on for every row. | Inherit `gui.web_search`. |
+| `reasoning` | Replaces the GUI reasoning list for this surface. An empty list removes any inherited expansion and leaves the field blank. | Inherit `gui.reasoning`. |
+
+An absent control contributes one blank field to a row. Record `unknown` when the control cannot be seen. Valid observations outside the plan are imported with a row and field warning. [Manual collection example](manual-observations.md#prepare-the-collection-sheet)
 
 ### `[search_locations.<name>]`
 

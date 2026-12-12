@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from .gui import GuiPlan, gui_plan
 from .queries import Query, expand_queries
 from .schema import StudyError, integer, languages, table, text
 from .search_locations import profiles
@@ -45,6 +46,7 @@ class Study:
     reasoning: tuple[bool | None, ...] = (None,)
     search_location: tuple[str, ...] | None = None
     search_locations: dict = field(default_factory=dict)
+    gui: GuiPlan | None = None
 
 
 def _conditions(run: dict, name: str) -> tuple:
@@ -104,7 +106,7 @@ def load_study(path: Path, *, runs: int | None = None, query: str | None = None,
     if type(raw.get("schema_version")) is not int or raw["schema_version"] != 1:
         raise StudyError("schema_version: expected the integer 1")
     table(raw, "study file", {"schema_version", "study", "run", "output", "defaults",
-                              "providers", "operations", "budget", "queries", "search_locations"})
+                              "providers", "operations", "budget", "queries", "search_locations", "gui"})
     cfg = table(raw.get("study"), "study", {"id", "languages", "system_prompt"})
     study_id = text(cfg.get("id"), "study.id")
     langs = languages(cfg.get("languages"))
@@ -118,6 +120,7 @@ def load_study(path: Path, *, runs: int | None = None, query: str | None = None,
         raise StudyError("run.transport: expected fake or direct")
     key = text(run.get("key", "default"), "run.key")
     repetitions = integer(run.get("repetitions", 1), "run.repetitions")
+    gui = gui_plan(raw["gui"], repetitions) if "gui" in raw else None
     if runs is not None:
         repetitions = integer(runs, "--runs")
     conditions = _conditions(run, "web_search")
@@ -132,4 +135,4 @@ def load_study(path: Path, *, runs: int | None = None, query: str | None = None,
     queries = expand_queries(raw.get("queries", {}), path.parent, langs, query, language, hashes)
     return Study(study_id, key, langs, system, queries, targets, conditions, repetitions,
                  output_dir, ops, budget, {"toml": study_hash, "query_files": hashes}, transport, path, reasoning,
-                 selected, locations)
+                 selected, locations, gui)

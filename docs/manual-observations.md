@@ -11,13 +11,27 @@ vectorprobe manual template study.toml round-1.xlsx
 vectorprobe manual template study.toml round-1.csv
 ```
 
+To prepare one row per planned observation, add a `[gui]` table to the study. For example, this plan makes six rows per query, four on `example-web` and two on `search-app`.
+
+```toml
+[gui]
+surfaces = ["example-web", "search-app"]
+repetitions = 2
+web_search = [false, true]
+
+[gui.surface_settings."search-app"]
+web_search = [true]
+```
+
+The rows are grouped by surface and query. The instructions give the total. Omit `gui.repetitions` to use `run.repetitions` or its default of one. Add `reasoning = [false, true]` to plan both displayed reasoning settings. An empty list leaves that control blank, including when it overrides a global list. [GUI configuration reference](study-reference.md#gui)
+
 **Use XLSX in Excel.** The generated `Observations` sheet uses text cells to preserve prompt text and timestamps with offsets. Keep URLs as literal text and remove automatic hyperlinks. Formulas and external links anywhere in a workbook cause import to fail. The project’s core dependencies include the XLSX reader, `openpyxl==3.1.5`.
 
 For prompts, answers or messages longer than Excel’s 32,767 UTF-16-unit cell limit, use UTF-8 CSV. Edit the CSV as text or with a CSV-aware program configured to preserve strings. Excel can convert timestamp offsets and evaluate formula-like text when opening a CSV. Preserve embedded newlines, quote fields containing commas, quotes or line breaks, and double any embedded quote within a quoted field.
 
 ## Record one repetition
 
-1. Choose the starter row for the query and language. Keep its `query_id`, `language`, `prompt_text` and `prompt_sha256` exactly as generated. Copy the row for each additional repetition. You can leave unused starters untouched.
+1. Choose the row for the surface, query and repetition. Keep `query_id`, `language`, `prompt_text` and `prompt_sha256` exactly as generated. With a GUI plan, use the pre-filled rows and set the instructed controls. Correct `ui_search_shown` and `ui_reasoning_shown` to match the display, using `unknown` for a hidden control. Without a GUI plan, copy the query starter for each additional observation. You can leave unused starters untouched.
 2. Open a fresh chat on the chosen surface. Paste only `prompt_text`, preserving line breaks, whitespace and Unicode. After the verbatim paste, enter `yes` in `verbatim_paste_attested` and `on` in `new_chat`. If the study configures a system prompt, the template displays `API system prompt not reproduced in GUI`.
 3. Record the fields below as they appeared. Use a pseudonym for the observer and coarse account or location details. Redact identifying information from evidence before saving it and follow the study’s access and retention rules.
 
@@ -47,6 +61,10 @@ vectorprobe manual import study.toml round-1.xlsx
 The CLI prints the campaign directory, original input row number, observation ID and revision ID. Keep the revision ID with the collection notes. Import validates the whole batch against the current study before publication. Diagnostics identify the row and field, including newline-only, other whitespace-only and substantive prompt differences. If the study prompt changed, generate a fresh starter and collect the revised prompt in a new chat. Use `manual import` to add observations. The `run` command creates or extends a dispatch campaign, and `resume` and `reconcile` operate on those campaigns.
 
 Reimporting the same validated batch returns the original campaign, including when its rows were reordered or it was saved in the other supported format. A different batch should contain only new observations and corrections. An unchanged observation carried into that batch is rejected. An untouched, valid template imports zero observations.
+
+With `[gui]`, a row containing only query and planning fields is skipped. Once you enter observer data, import checks the full row. A warning containing `not in [gui]` identifies a valid observed value outside the plan. Import keeps the observed value.
+
+If two fresh chats end up with identical displayed settings and the same observation coordinates, give the additional chat its own repetition number for those settings. Record the originally instructed setting in `notes` when you need to compare it with the display later.
 
 ## Correct a published observation
 

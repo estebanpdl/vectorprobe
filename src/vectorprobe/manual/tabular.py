@@ -10,7 +10,7 @@ from zipfile import BadZipFile, ZipFile
 from ..configuration.queries import csv_field_capacity
 from ..configuration.schema import StudyError
 from ..reporting.export_xlsx import MAX_ROWS, MAX_TEXT_UNITS
-from .records import FIELDS, HELP_FIELDS, INSTRUCTIONS, NOTICE, starter
+from .records import FIELDS, HELP_FIELDS, NOTICE, starter, template_instructions
 
 
 HEADERS = (*FIELDS, *HELP_FIELDS)
@@ -34,8 +34,6 @@ def _xlsx_template(stream, rows):
         sheet.set_column(0, len(HEADERS) - 1, 22, style)
         sheet.freeze_panes(1, 2)
         for number, values in enumerate(rows):
-            if number == MAX_ROWS:
-                raise StudyError("the study exceeds the Excel row limit; use CSV")
             for column, value in enumerate(values):
                 if not value:
                     continue
@@ -44,13 +42,31 @@ def _xlsx_template(stream, rows):
                 sheet.write_string(number, column, value)
 
 
-def write_template(study, path: Path) -> None:
+def _starter_rows(study):
+    if study.gui is None:
+        yield from (starter(query) for query in study.queries)
+        return
+    queries = [starter(query) for query in study.queries]
+    for surface, settings in study.gui.surfaces.items():
+        conditions = tuple(settings.combinations())
+        for query in queries:
+            for repetition in range(1, study.gui.repetitions + 1):
+                for search, reasoning in conditions:
+                    yield dict(query, surface=surface, repetition=str(repetition),
+                               ui_search_shown=search, ui_reasoning_shown=reasoning)
+
+
+def write_template(study, path: Path) -> int:
     suffix = file_format(path)
+    count = len(study.queries) if study.gui is None else study.gui.row_count(len(study.queries))
+    if suffix == ".xlsx" and count >= MAX_ROWS:
+        raise StudyError("the study exceeds the Excel row limit; use CSV")
+    instructions = template_instructions(count if study.gui is not None else None)
+
     def rows():
         yield HEADERS
-        for query in study.queries:
-            row = starter(query)
-            row["instructions"] = INSTRUCTIONS
+        for row in _starter_rows(study):
+            row["instructions"] = instructions
             row["system_prompt_notice"] = NOTICE if study.system_prompt is not None else ""
             yield [row.get(name, "") for name in HEADERS]
 
@@ -66,6 +82,7 @@ def write_template(study, path: Path) -> None:
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+    return count
 
 
 def _csv_rows(data):

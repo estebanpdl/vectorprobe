@@ -10,6 +10,7 @@ from ..configuration.schema import StudyError
 
 
 QUERY_FIELDS = ("query_id", "language", "prompt_text", "prompt_sha256")
+GUI_STARTER_FIELDS = (*QUERY_FIELDS, "surface", "repetition", "ui_search_shown", "ui_reasoning_shown")
 CONTROL_FIELDS = ("ui_search_shown", "ui_reasoning_shown", "temporary_chat",
                   "memory_personalization", "custom_instructions")
 ACCOUNT_FIELDS = ("account_plan", "signed_in", "ui_language", "coarse_location", "vpn_state")
@@ -22,8 +23,7 @@ HELP_FIELDS = ("instructions", "system_prompt_notice")
 COORDINATE_FIELDS = ("query_id", "language", "surface", "model_label", "ui_search_shown",
                      "ui_reasoning_shown", "observer", "repetition")
 NOTICE = "API system prompt not reproduced in GUI"
-INSTRUCTIONS = (
-    "Open a fresh chat and paste the exact prompt. Copy the starter row for each repetition. "
+COLLECTION_INSTRUCTIONS = (
     "Enter yes for verbatim_paste_attested and on for new_chat. Include a UTC offset in observed_at. "
     "Record UI controls as on, off or unknown. Use a pseudonym and coarse context. "
     "Redact identifiers before saving evidence in the study's restricted ev/ folder outside Git. "
@@ -31,6 +31,8 @@ INSTRUCTIONS = (
     'e.g. [{"label":"Visible title","url":"https://example.org","kind":"citation"}]. '
     'Enter evidence_files as a JSON list, e.g. [{"path":"ev/file.png"}], with optional sha256 per file.'
 )
+INSTRUCTIONS = ("Open a fresh chat and paste the exact prompt. Copy the starter row for each repetition. "
+                + COLLECTION_INSTRUCTIONS)
 SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 OFFSET_TIME = re.compile(
     r"(\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?) ?(Z|[+-]\d\d:\d\d)"
@@ -44,6 +46,27 @@ def starter(query: Query) -> dict:
 
 def coordinates(record: dict) -> tuple:
     return tuple(record[field] for field in COORDINATE_FIELDS)
+
+
+def template_instructions(planned_rows: int | None) -> str:
+    if planned_rows is None:
+        return INSTRUCTIONS
+    return (f"{planned_rows} planned rows.\n"
+            "Open a fresh chat, set the instructed controls and paste the exact prompt. "
+            "Check the display and correct ui_search_shown and ui_reasoning_shown if needed. "
+            "Enter unknown for a hidden control. " + COLLECTION_INSTRUCTIONS)
+
+
+def outside_plan(record, plan):
+    if record["repetition"] > plan.repetitions:
+        yield "repetition"
+    settings = plan.surfaces.get(record["surface"])
+    if settings is None:
+        yield "surface"
+        return
+    for name, choices in (("ui_search_shown", settings.web_search), ("ui_reasoning_shown", settings.reasoning)):
+        if choices is not None and record[name] not in (choices or ("unknown",)):
+            yield name
 
 
 def _difference(recorded: str, expected: str) -> str:
@@ -109,7 +132,7 @@ def _items(raw: str, field: str) -> list[dict]:
 
 
 def validate_record(values: dict[str, str], queries: dict[str, dict], number: int,
-                    errors: list[str]) -> dict | None:
+                    errors: list[str], *, planned: bool = False) -> dict | None:
     def error(field, message):
         errors.append(f"row {number}, {field}: {message}")
 
@@ -129,7 +152,8 @@ def validate_record(values: dict[str, str], queries: dict[str, dict], number: in
             error("prompt_text", _difference(values["prompt_text"], query["prompt_text"]))
         if values["prompt_sha256"].lower() != query["prompt_sha256"]:
             error("prompt_sha256", "does not match the SHA-256 of the current study prompt")
-    if not any(values[name] for name in FIELDS if name not in QUERY_FIELDS):
+    starter_fields = GUI_STARTER_FIELDS if planned else QUERY_FIELDS
+    if not any(values[name] for name in FIELDS if name not in starter_fields):
         return None
 
     row = {name: values[name] or None for name in FIELDS}

@@ -128,7 +128,7 @@ An ad-hoc query replaces the inputs for this invocation. Its ID uses the SHA-256
 
 ## Record browser observations
 
-From the study directory, run `vectorprobe manual template study.toml observations.xlsx` to generate one starter row per query. Record each repetition in a fresh browser chat, then import the completed sheet with `vectorprobe manual import study.toml observations.xlsx`. The same commands accept UTF-8 CSV. [Collection, evidence and correction procedure](docs/manual-observations.md)
+From the study directory, run `vectorprobe manual template study.toml observations.xlsx` to generate one starter row per query. Add a `[gui]` table to pre-fill rows for each planned surface, repetition and control setting. Record each repetition in a fresh browser chat, then import the completed sheet with `vectorprobe manual import study.toml observations.xlsx`. The same commands accept UTF-8 CSV. [Collection, evidence and correction procedure](docs/manual-observations.md)
 
 ## Read the output
 
