@@ -9,6 +9,7 @@ from ..coordinates import Query, Question
 from ..data import Take
 from ..manual_data import ManualData
 from ..presentation import OBSERVER_OUTCOMES, recorded_prompt, secondary_text
+from ..question_source import show_drafting_model, show_question_source, utc_time
 from ..text import inline_text, neutralize_markdown
 
 
@@ -133,10 +134,6 @@ def _revision_picker(data: ManualData, take: Take) -> None:
                  label_visibility="collapsed")
 
 
-def _utc(when) -> str:
-    return when.isoformat(sep=" ").replace("+00:00", " UTC")
-
-
 def _evidence(files: list[dict]) -> None:
     if not files:
         secondary_text("No evidence files.")
@@ -148,7 +145,7 @@ def _evidence(files: list[dict]) -> None:
 
 def _details(row: dict, files: list[dict]) -> None:
     with st.expander("Observation details"):
-        st.text(f"Observed · {_utc(row['observed_at'])} · entered with offset {row['observed_at_offset']}")
+        st.text(f"Observed · {utc_time(row['observed_at'])} · entered with offset {row['observed_at_offset']}")
         st.text(f"Observer · {row['observer']}")
         context = row.get("account_context") or {}
         st.text(" · ".join(f"{label} {context.get(field) or 'unknown'}" for label, field in ACCOUNT_FIELDS))
@@ -159,7 +156,7 @@ def _details(row: dict, files: list[dict]) -> None:
         st.text(f"Revision {row['revision_number']:,} of {row['current_revision_number']:,}")
         st.text(f"Observation ID · {row['observation_id']}")
         st.text(f"Revision ID · {row['observation_revision_id']}")
-        st.text(f"Imported · {_utc(row['imported_at'])} · {row['input_format']}")
+        st.text(f"Imported · {utc_time(row['imported_at'])} · {row['input_format']}")
         st.text(f"Source row · {row['source_row']:,}")
         for file in files:
             st.text(f"{file['path']} · SHA-256 {file['sha256']}\nStored path · {file['stored_path']}")
@@ -203,6 +200,7 @@ def _card(data: ManualData, take: Take, shown: Take, shown_prompt: str | None) -
             if instructions:
                 secondary_text(" · ".join(instructions))
         secondary_text(" · ".join(f"{label} {row[field]}" for label, field in CONVERSATION_FIELDS))
+        show_drafting_model(row, secondary_text, manual=True)
         _revision_picker(data, take)
         st.markdown(f"Observer outcome · {outcome}")
         recorded_prompt(row.get("prompt"), shown_prompt)
@@ -220,6 +218,7 @@ def _card(data: ManualData, take: Take, shown: Take, shown_prompt: str | None) -
             secondary_text("No UI message recorded.")
         _sources(data.sources.get(key, ()))
         _evidence(files)
+        show_question_source(row, secondary_text, key=f"manual-{key}", manual=True)
         _details(row, files)
 
 

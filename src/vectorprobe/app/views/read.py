@@ -231,7 +231,7 @@ def show(study: StudyData, show_not_sent: bool) -> None:
     counts_line(study, hidden)
     if question is None:
         return
-    question_panel(question)
+    question_panel(question, study=study)
 
     if not question.coordinates:
         _show_manual(study, question, {}, [], show_not_sent)

@@ -154,7 +154,15 @@ def neutralize_markdown(text: str) -> str:
     return _neutralize_bare_links(_neutralize(text, references))
 
 
-def inline_text(value) -> str:
+def inline_text(value, *, verbatim: bool = False) -> str:
     """Display a metadata value verbatim inside a trusted Markdown sentence."""
-    value = " ".join(str(value).splitlines())
+    value = str(value)
+    if verbatim:
+        # A literal span stops Streamlit from autolinking the decoded text.
+        if not value:
+            return "&#32;"
+        fence = "`" * (1 + max(map(len, re.findall(r"\x60+", value)), default=0))
+        body = f" {value} " if value.strip(" ") else value
+        return fence + body + fence
+    value = " ".join(value.splitlines())
     return neutralize_markdown(re.sub(r"([\\*\x60_~\[\]<>|$])", r"\\\1", value))
