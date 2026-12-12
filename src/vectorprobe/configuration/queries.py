@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
@@ -26,6 +27,13 @@ class Query:
 class SourcedQuery(Query):
     provenance_id: str
     provenance: dict
+
+
+def provenance_fields(query: Query) -> dict:
+    """Copy verified draft evidence into a journal record, preserving ordinary record identities."""
+    if isinstance(query, SourcedQuery):
+        return {"provenance_id": query.provenance_id, "provenance": deepcopy(query.provenance)}
+    return {}
 
 
 FIELDS = {"id", "text", "language", "narrative", "variant", "tags"}

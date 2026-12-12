@@ -1,6 +1,7 @@
 """Publish immutable pairs of review files and verify references in approved CSVs."""
 
 import csv
+from datetime import datetime, timedelta
 from hashlib import sha256
 from io import StringIO
 import json
@@ -99,6 +100,8 @@ def load_provenance(csv_path):
         for key, record in facts.items():
             if not _valid_record(key, record, data.get("draft_job")):
                 raise StudyError("invalid provenance record or original text digest")
+            if datetime.fromisoformat(record["draft_time"]).utcoffset() != timedelta(0):
+                raise StudyError("expected a UTC timestamp for draft_time")
         return facts
     except (OSError, ValueError, KeyError, RecursionError) as exc:
         raise StudyError(f"{path}: {exc}") from exc

@@ -9,6 +9,7 @@ from typing import Iterable
 from ..execution.adapter import wire_request
 from ..providers.openrouter import catalog as gateway_catalog, pool as gateway_pool
 from ..configuration import search_locations
+from ..configuration.queries import provenance_fields
 from ..providers import capabilities
 from ..providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess
 from ..providers.requests import OPERATIONS, fixture_wire
@@ -92,6 +93,12 @@ class Admission:
         fields = asdict(self)
         fields.update(fields.pop("coordinate"))
         return fields
+
+
+@dataclass(frozen=True)
+class SourcedAdmission(Admission):
+    provenance_id: str
+    provenance: dict
 
 
 @dataclass(frozen=True)
@@ -268,6 +275,8 @@ def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) 
     cells = []
     for group, (query, target) in enumerate(product(study.queries, study.targets)):
         mappings = {}
+        source = provenance_fields(query)
+        admission_type = SourcedAdmission if source else Admission
         gateway = gateways.get(target.model) if target.provider == "openrouter" else None
         for repetition in range(1, study.repetitions + 1):
             offset = (group + repetition - 1) % len(conditions) if study.reasoning != (None,) else 0
@@ -278,6 +287,7 @@ def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) 
                     request["system_prompt"] = system_prompts[query.id]
                 prior = saved.get(coord)
                 if (prior and not target.allow_fallbacks and prior.request["adapter"] != "unimplemented/1"
+                        and getattr(prior.admission, "provenance_id", None) == source.get("provenance_id")
                         and same_intent(prior.request, request)):
                     a = prior.admission
                     if (a.language, a.narrative, a.variant, a.tags) == (query.language, query.narrative, query.variant, query.tags):
@@ -294,8 +304,8 @@ def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) 
                                                    target.reasoning_settings.get(assignment))
                 request, fingerprint, capability = mappings[condition]
                 job_id = job_identity(run_id, coord, fingerprint)
-                admission = Admission(run_id, job_id, coord, fingerprint, query.language, query.narrative,
-                                      query.variant, query.tags, capability)
+                admission = admission_type(run_id, job_id, coord, fingerprint, query.language, query.narrative,
+                                           query.variant, query.tags, capability, **source)
                 if prior and prior.admission == admission:
                     cells.append(prior)
                     continue

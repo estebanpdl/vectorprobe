@@ -10,19 +10,10 @@ from ..configuration.queries import Query
 from ..configuration.schema import StudyError, integer, table, text
 from ..configuration.settings import generation_settings, resolve_targets
 from ..configuration.study import Budget, Operations, Study, read_toml
+from ..model_metadata.identity import model_identity
 from ..planning.planner import Plan, compile_plan, digest
 from .jobs import verified_job
 from .prompt_template import DraftPrompt, load_template
-
-
-def _model_identity(provider, model):
-    """Compare literal provider identities across native and gateway spellings."""
-    aliases = {"google": "gemini", "mistralai": "mistral", "x-ai": "xai"}
-    value = model.strip().casefold()
-    provider = provider.casefold()
-    if provider == "openrouter" and "/" in value:
-        provider, value = value.split("/", 1)
-    return aliases.get(provider, provider), value
 
 
 def _settings(path, studied):
@@ -32,11 +23,11 @@ def _settings(path, studied):
     if type(data.get("version")) is not int or data["version"] != 1:
         raise StudyError("draft.version must be integer 1")
     provider, model = (text(data.get(field), "draft." + field) for field in ("provider", "model"))
-    identity = _model_identity(provider, model)
+    identity = model_identity(provider, model)
     for named in studied:
         value = named.strip().casefold()
         if (value in {model.casefold(), identity[1]} or
-                ("/" in value and _model_identity(*value.split("/", 1)) == identity)):
+                ("/" in value and model_identity(*value.split("/", 1)) == identity)):
             raise StudyError(f"drafting model {provider}/{model} is in the studied model set")
     generation = generation_settings(data.get("generation"), "draft.generation")
     integer(generation.get("max_output_tokens"), "draft.generation.max_output_tokens")

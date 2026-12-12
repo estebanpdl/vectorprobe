@@ -85,7 +85,7 @@ class ManualExportTests(ManualCase):
                 self.assertEqual(main(["export", str(self.root), str(output)]), 0)
                 rows = read_rows(read, output)
                 sources = read_rows(read, sources_path(output))
-                self.assertEqual({int(row["schema_version"]) for row in rows}, {9})
+                self.assertEqual({int(row["schema_version"]) for row in rows}, {10})
                 api = [r for r in rows if r["row_kind"] == "api_cell"]
                 gui = {r["observation_revision_id"]: r for r in rows if r["row_kind"] == "manual_observation"}
                 coverage = [r for r in rows if r["row_kind"] == "manual_coverage"]
@@ -156,7 +156,7 @@ class ManualExportTests(ManualCase):
         export_campaign(self.root, path)
         cells = pq.read_table(path).select([column.name for column in COLUMNS_V8])
         pq.write_table(cells, path)
-        with self.assertRaisesRegex(ExportError, "Missing schema 9 cell columns"):
+        with self.assertRaisesRegex(ExportError, "Missing schema 10 cell columns"):
             load_study(self.root)
         version = cells.schema.get_field_index("schema_version")
         cells = cells.set_column(version, cells.schema.field(version), pa.array([8] * len(cells), type=pa.int64()))

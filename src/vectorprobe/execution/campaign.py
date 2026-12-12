@@ -32,12 +32,19 @@ def decode_cell(data: str) -> Cell:
     coord = fields["coordinate"]
     fields["coordinate"] = planner.coordinate(**coord)
     fields["tags"] = tuple(fields["tags"])
-    return Cell(Admission(**fields), value["request"], value["endpoint_explicit"])
+    admission_type = planner.SourcedAdmission if "provenance_id" in fields else Admission
+    return Cell(admission_type(**fields), value["request"], value["endpoint_explicit"])
 
 
 def verify_cell(cell: Cell, *, active: bool):
     admission, request = cell.admission, cell.request
     coord = admission.coordinate
+    if isinstance(admission, planner.SourcedAdmission):
+        source = admission.provenance
+        if (not isinstance(source, dict) or coord.query_id != f"q-{admission.provenance_id}" or
+                planner.digest("draft-provenance", source) != admission.provenance_id or
+                (admission.language, admission.variant) != (source.get("language"), source.get("variant"))):
+            raise StudyError(f"Saved query provenance mismatch for {admission.job_id}")
     if (research_digest(request) != admission.request_digest or
         (coord.provider, coord.requested_model, coord.search_requested) !=
         (request["provider"], request["model"], request["web_search"]) or
@@ -290,6 +297,8 @@ def _manifest(plan, campaign, view):
     changes = view.additions + view.upgrades
     if not campaign.revision:
         version = EXPORT_SCHEMA_VERSION
+    elif any(isinstance(c.admission, planner.SourcedAdmission) for c in changes):
+        version = max(version, 10)
     elif any("search_location" in c.request for c in changes):
         version = max(version, 6)
     elif any("gateway_pool" in c.request for c in changes):

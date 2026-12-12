@@ -29,7 +29,7 @@ Model names are freely selectable within the native adapters. A paid job needs a
 
 ## Run an approved job
 
-Review the exact URLs, onward text, model, generation bounds, maximum physical calls and exposure. After approving this specific job, save its digest and the approver’s name in a separate UTF-8 file such as `approval.toml`.
+Review the exact URLs, onward text, model, generation bounds, maximum physical calls and exposure. Tools and assistants may prepare and share the preview. Only the human study operator writes `approval.toml`, recording their name and the digest of the specific job they approve in a separate UTF-8 file.
 
 ```toml
 version = 1
@@ -44,6 +44,8 @@ vectorprobe blueprint sources.toml --draft draft.toml --approval approval.toml
 This command can make paid calls. Vectorprobe checks the approval against the current proposal before opening credentials or dispatching. The approval binds the study directory, inputs, template, request settings and prices. The journal reserves the priced upper bound before each dispatch and counts outstanding exposure against the cap. A blocked source appears in the results with a reason.
 
 Run the same command to recover an interrupted job. A durable received response can be validated locally. A dispatch with no durable receipt remains `outcome_unknown` and retains its exposure. A response with malformed JSON, a mismatched occurrence or an inexact quoted passage is recorded as `rejected`. One bad claim rejects the whole response. The job retains the raw provider response, receipt, cost evidence and reason. Completed, rejected and uncertain attempts are never automatically sent again.
+
+A failed or throttled drafting call has no automatic retry, and sending that source again requires a new proposal and a new human approval.
 
 The result names a review directory inside `blueprint-drafts/<job digest>/reviews/`. It contains `queries.draft.csv` and `queries.manifest.json`. The job’s `draft.sqlite` retains its approval, requests, receipts, validation decisions and spending records. The manifest lists the source outcomes, including valid empty responses. Each candidate links its original text and digest to the source snapshot, exact quoted passage, attributed claim, template and schema versions, drafting provider and model, time and receipt.
 
@@ -60,3 +62,5 @@ path = "garden.csv"
 ```
 
 The loader refuses the `.draft.csv` suffix. For approved rows that declare provenance it checks the paired manifest, original text digest, row identity, language and variant. It uses the edited text as the study question and retains the link to the original wording. Ordinary query files continue to use their existing format. [Study file reference](study-reference.md)
+
+The study journal freezes the approved prompt and source record when it admits an API cell or imports a manual observation. After a study’s model set changes, inspect `drafting_model_matches_requested` for overlap with the assignment and `drafting_model_matches_returned` for overlap supported by a receipt. Either flag can be null when the identity is unknown. Keep the original capture and draft journal for the life of the study so the exported snapshot and receipt digests can be followed back to evidence. [Query provenance fields](export-data-dictionary.md#approved-query-provenance)

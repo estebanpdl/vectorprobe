@@ -178,6 +178,8 @@ TXT uses one prompt per nonblank physical line and generates IDs such as `survey
 
 Reviewed drafting output can include a CSV-only `provenance_id`. For `garden.csv`, place the original manifest beside it as `garden.manifest.json`. Keep each retained row’s ID, language, variant and provenance ID when editing its text. The loader verifies the reference and original text digest. A file ending in `.draft.csv` must first be reviewed and saved under an approved name. [Drafting and review](blueprint-drafting.md)
 
+The existing `[[queries.files]]` declaration also covers reviewed questions. An admitted API cell or imported manual observation keeps the verified source record with its effective prompt. Re-export it from the saved journal even if the CSV has moved. For an already admitted API coordinate, changing the prompt or adding or removing its source record requires a new `run.key`.
+
 ## Providers and model overrides
 
 ### `[providers]`

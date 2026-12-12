@@ -67,7 +67,7 @@ To price a drafting job, review the exact text transfer and produce a CSV for hu
 | `job` | Required. A fresh directory name of up to 96 ASCII letters, digits, periods, underscores or hyphens, starting with a letter or digit. Windows reserved names and a trailing period are rejected. |
 | `urls` | Required nonempty array of exact URLs. Invalid or private destinations receive a failure entry. |
 | `languages` | Required nonempty array of distinct study language tags. |
-| `study_models` | Required nonempty array of distinct intended model identifiers. Record the provider and model together to preserve identity. |
+| `study_models` | Required nonempty array of distinct intended model identifiers. Before the pilot, list **every** model in the planned study, including gateway targets. Replace placeholders such as `openai/example-study-model` and `openrouter/example/example-study-model` with your provider/model identifiers. The draft preview checks this list. |
 | `redirect_origins` | Optional list of additional HTTP(S) origins. Each source starts with its own origin. An origin contains a scheme, hostname and optional port. |
 | `archive_origins` | Defaults to `https://archive.org` for availability lookup and `https://web.archive.org` for timestamped replay. |
 | `terms_urls` | Optional mapping from site origin to its terms page. Otherwise capture looks for a terms link on the page. |
