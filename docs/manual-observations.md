@@ -1,0 +1,72 @@
+# Record a browser observation
+
+Use this procedure to record what a browser app displayed for a study prompt. Each completed row describes one fresh chat with one prompt on one surface. Vectorprobe imports the investigator’s record locally. API calls, schedules and budgets belong to dispatch campaigns.
+
+## Prepare the collection sheet
+
+Work in the directory containing your existing `study.toml`. The template uses the study’s inline and file-based queries. Choose the command for the format you will edit.
+
+```sh
+vectorprobe manual template study.toml round-1.xlsx
+vectorprobe manual template study.toml round-1.csv
+```
+
+**Use XLSX in Excel.** The generated `Observations` sheet uses text cells to preserve prompt text and timestamps with offsets. Keep URLs as literal text and remove automatic hyperlinks. Formulas and external links anywhere in a workbook cause import to fail. The project’s core dependencies include the XLSX reader, `openpyxl==3.1.5`.
+
+For prompts, answers or messages longer than Excel’s 32,767 UTF-16-unit cell limit, use UTF-8 CSV. Edit the CSV as text or with a CSV-aware program configured to preserve strings. Excel can convert timestamp offsets and evaluate formula-like text when opening a CSV. Preserve embedded newlines, quote fields containing commas, quotes or line breaks, and double any embedded quote within a quoted field.
+
+## Record one repetition
+
+1. Choose the starter row for the query and language. Keep its `query_id`, `language`, `prompt_text` and `prompt_sha256` exactly as generated. Copy the row for each additional repetition. You can leave unused starters untouched.
+2. Open a fresh chat on the chosen surface. Paste only `prompt_text`, preserving line breaks, whitespace and Unicode. After the verbatim paste, enter `yes` in `verbatim_paste_attested` and `on` in `new_chat`. If the study configures a system prompt, the template displays `API system prompt not reproduced in GUI`.
+3. Record the fields below as they appeared. Use a pseudonym for the observer and coarse account or location details. Redact identifying information from evidence before saving it and follow the study’s access and retention rules.
+
+| Fields | What to enter |
+| --- | --- |
+| `surface`, `model_label` | Use a stable surface name such as `example-web`. Copy the exact displayed model label, or leave it blank when hidden. |
+| `repetition`, `observed_at`, `observer` | A positive repetition number, the time of observation with an explicit offset such as `2025-04-05T10:20:30-05:00`, and the observer pseudonym. |
+| `ui_search_shown`, `ui_reasoning_shown` | Record the state of each displayed control or indicator as `on`, `off` or `unknown`. |
+| `temporary_chat`, `memory_personalization`, `custom_instructions` | Record `on`, `off` or `unknown` for each. A fresh chat is required even when the temporary-chat setting is off. |
+| `account_plan`, `signed_in`, `ui_language`, `coarse_location`, `vpn_state` | Use `yes`, `no` or `unknown` for sign-in and `on`, `off` or `unknown` for VPN. Enter known values for the other fields. Blank account fields and optional controls become `unknown`. |
+| `observer_outcome`, `answer_text`, `ui_message`, `notes` | Choose `answer`, `refusal` or `no_answer`. An `answer` requires verbatim answer text. Preserve banners, errors and policy notices in `ui_message`, including whitespace. Put your own interpretation in `notes`. |
+| `sources` | Enter an ordered JSON list of visible labels or URLs. Preserve repetitions and the displayed kind when available. For example, `[{"label":"Spring growth","url":"https://example.org/spring","kind":"citation"},{"label":"Further reading"}]`. |
+| `evidence_files`, `supersedes` | Optional attachments and the prior revision ID for a correction. Leave both blank for a new observation without attachments. |
+
+## Attach evidence and import
+
+Place each redacted attachment in the study’s restricted `ev/` folder beside `study.toml`. Enter its study-relative path in `evidence_files`, for example `[{"path":"ev/budburst-screen.png"}]`. If you already have a verified SHA-256, add the 64-digit hex value as the object’s `sha256`. Without a supplied digest, import computes the first verified hash.
+
+Keep both the original evidence folder and the configured output directory outside Git for imports with attachments. The importer verifies each declared file, copies the accepted bytes and rechecks them before publishing the journal and retained copies together. The retained copy lives at `<output.directory>/manual/<study-digest>/<campaign-id>/evidence/<sha256>`. If that copy is later deleted under the study’s retention policy, the next export keeps its path and digest and marks it `unavailable`. A changed copy fails the integrity check.
+
+Import the format you completed. For the workbook above, run the following command.
+
+```sh
+vectorprobe manual import study.toml round-1.xlsx
+```
+
+The CLI prints the campaign directory, original input row number, observation ID and revision ID. Keep the revision ID with the collection notes. Import validates the whole batch against the current study before publication. Diagnostics identify the row and field, including newline-only, other whitespace-only and substantive prompt differences. If the study prompt changed, generate a fresh starter and collect the revised prompt in a new chat. Use `manual import` to add observations. The `run` command creates or extends a dispatch campaign, and `resume` and `reconcile` operate on those campaigns.
+
+Reimporting the same validated batch returns the original campaign, including when its rows were reordered or it was saved in the other supported format. A different batch should contain only new observations and corrections. An unchanged observation carried into that batch is rejected. An untouched, valid template imports zero observations.
+
+## Correct a published observation
+
+Use a correction for an error in an existing record. A newly observed chat gets its own observation. To correct a record, generate a new template and fill in the complete corrected row. Put the observation’s **current revision ID** in `supersedes`. Preserve the original observation time when correcting a transcription. Import the correction as its own file.
+
+```sh
+vectorprobe manual template study.toml correction.xlsx
+```
+
+After completing the row, run `vectorprobe manual import study.toml correction.xlsx`. The correction keeps the observation ID and receives a new revision ID. The earlier revision and its original source row remain available for audit. A later correction must name the new current revision.
+
+The unique observation coordinate comprises query ID, language, surface, displayed model label, both displayed controls, observer and repetition. If a correction frees a coordinate for a new observation, **import the correction first**, then import the new observation in a separate batch. For example, correct a mistakenly recorded repetition 2 to an unoccupied repetition 1 before importing the actual repetition 2.
+
+## Export the study
+
+From the study directory, create `exports/` once and write the paired tables. The example produces `study-summary.parquet` and `study-summary.sources.parquet`.
+
+```sh
+mkdir exports
+vectorprobe export . exports/study-summary.parquet
+```
+
+Select `row_kind=manual_observation` and `is_current_revision=true` for current GUI observations. Join sources by `observation_revision_id` and order them by `rank`. For coverage, use the `manual_coverage` rows. The choice of input directory determines whether coverage uses the prompt in the current study TOML or the saved journal coordinates. [Export inputs](export-data-dictionary.md#export-inputs) · [Schema 8 fields and coverage](export-data-dictionary.md#manual-observations-and-coverage)

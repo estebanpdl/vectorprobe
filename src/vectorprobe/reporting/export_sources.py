@@ -202,4 +202,5 @@ def source_projection(result):
         if any(row["title"] for row in ordered):
             columns["source_titles"] = "\n".join(" ".join((row["title"] or "").splitlines()) for row in ordered)
     keys = project_fields(result, SOURCE_KEYS)
+    keys.update(observation_revision_id=None, label=None)
     return columns, [keys | row for row in ordered]

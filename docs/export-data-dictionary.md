@@ -1,8 +1,18 @@
 # Analytical export data dictionary
 
-Run `vectorprobe export study.toml summary.csv`, `vectorprobe export study.toml summary.xlsx` or `vectorprobe export CAMPAIGN_DIRECTORY summary.parquet`. Each command reads one SQLite snapshot in original admission order and writes both the named summary and a `summary.sources` file with the same extension. The TOML locator needs only the study ID, run key and output directory. Use an existing directory for the destination.
+## Export inputs
 
-**One row represents one admitted cell.** Count rows before applying outcome filters. Cells omitted from a later study revision, unsupported conditions, pending sends, refusals and incomplete answers all retain their row. Join `run_id` and `job_id` to `results.jsonl`. Join the nullable `attempt_id` to the same job in `attempts.jsonl` for the selected attempt. This is the highest recorded ordinal, including a replacement that has yet to finish. The ordered `attempts` column also retains earlier sends and their costs. Published JSONL files can lag an interrupted run. Export uses the journal.
+Run `vectorprobe export INPUT OUTPUT` with an existing destination directory. The suffix `.csv`, `.xlsx` or `.parquet` selects the format for both the named table and its sources companion. For example, `vectorprobe export . summary.csv` in a study folder writes `summary.csv` and `summary.sources.csv` from read-only journal snapshots.
+
+| Input | What the export contains |
+| --- | --- |
+| Study TOML **file**, e.g. `study.toml` | One dispatch campaign, located by study ID, run key and output directory. |
+| Dispatch campaign directory | One API campaign in original admission order. Both dispatch locators honor the saved export schema. Use `--latest-schema` for current columns. |
+| Published manual campaign directory under `<output.directory>/manual/<study-digest>/<campaign-id>/` | The batch’s observation revisions and sources, with study-wide manual history used to identify the current revision and calculate coverage. |
+| Study **directory** containing `study.toml` or a single study TOML | All published campaigns for that study ID in its configured output. The current study queries define the manual coverage coordinates and prompt hashes. |
+| Journal-only output directory containing one study | All its published campaigns. Manual coverage uses saved query and language coordinates. For a shared output with multiple study IDs, select the directory containing the intended study TOML. |
+
+**Each API cell has one row.** Cells omitted from a later study revision, unsupported conditions, pending sends, refusals and incomplete answers all retain their row. Join `run_id` and `job_id` to `results.jsonl`. Join the nullable `attempt_id` to the same job in `attempts.jsonl` for the selected attempt. This is the highest recorded ordinal, including a replacement that has yet to finish. The ordered `attempts` column also retains earlier sends and their costs. Published JSONL files can lag an interrupted run. In a mixed export, select the desired `row_kind` before counting.
 
 ## File conventions
 
@@ -23,17 +33,44 @@ A CSV text field beginning with a formula marker such as `=`, `+`, `-` or `@` re
 
 `Cells 1` has the same columns and order as CSV and Parquet. Each worksheet holds a header and up to 1,048,575 data rows. Further rows continue on `Cells 2`, `Cells 3` and so on. An empty cell represents null. Token counts and USD amounts are Excel numbers, flags are Boolean, and local timestamps are ISO 8601 strings with their UTC offset. Lists and records use JSON text. All text is written as an explicit string cell, including values beginning with `=`, `+`, `-`, `@`, a tab or a carriage return. Excel displays the original text without evaluating it.
 
-If a value exceeds 32,767 UTF-16 units, its cell shows a preview ending with `[full value in Overflow record N]`. The **Overflow** sheet names a companion `vectorprobe-overflow-<sha256>.jsonl` file beside the workbook. Its one-based line N contains the full original value under `value`, plus the `run_id`, `job_id` and `column` needed to rejoin it. The same convention covers long answers, reasoning, and serialized lists of attempts. Keep the named file with the workbook when sharing it.
+If a value exceeds 32,767 UTF-16 units, its cell shows a preview ending with `[full value in Overflow record N]`. The **Overflow** sheet names a companion `vectorprobe-overflow-<sha256>.jsonl` file beside the workbook. Its one-based line N contains the full original value under `value`, its `column` and the applicable identifiers. Use `run_id` and `job_id` for API cells, `observation_revision_id` for manual observations, and `rank` to identify a source within either. Keep the named file with the workbook when sharing it.
 
 Excel calculates with about 15 significant digits. If a numeric cell needs more precision, a cell comment points to its exact value in the same companion file. A value beyond Excel's numeric range displays the marker directly. CSV and Parquet keep the original USD decimal text, including very small charges and large reservations.
 
+## Manual observations and coverage
+
+Schema 8 adds three row kinds. Use `api_cell` for scheduled API cells, `manual_observation` for individual GUI revisions and `manual_coverage` for the state of each declared query and language per surface. On manual rows `transport_mode` is `manual`. On observation rows `prompt` is the verbatim input `prompt_text`, and `narrative`, `variant` and `tags` come from the saved query. [Collection and correction procedure](manual-observations.md)
+
+| Columns | Type and interpretation |
+| --- | --- |
+| `row_kind`, `prompt_sha256` | Row type and SHA-256 of the prompt’s exact UTF-8 bytes. API cells use the prompt in the saved effective request. Coverage rows have a null hash. |
+| `paired`, `system_prompt_notice` | In a combined export, the flag identifies an API and GUI match on study ID, query ID, language and prompt hash. A matching API cell with a saved system prompt carries `API system prompt not reproduced in GUI`. Its GUI counterpart carries the notice if any matching API cell had a system prompt. Use the selected API cell’s notice when inspecting one pair. The flag is null on coverage rows and on a standalone API campaign export. |
+| `surface`, `model_label`, `verbatim_paste_attested` | Stable GUI identifier, exact visible model label (null when hidden) and the Boolean attestation that the investigator pasted the exact prompt. |
+| `ui_search_shown`, `ui_reasoning_shown` | Displayed browser controls or indicators, each `on`, `off` or `unknown`. Use the API assignment and receipt columns for API arms. |
+| `repetition`, `observed_at`, `observed_at_offset`, `observer` | Positive GUI repetition, UTC observation instant, offset originally entered (such as `-05:00` or `Z`), and the observer pseudonym. Use `repetition_index` for API arms. |
+| `new_chat`, `temporary_chat`, `memory_personalization`, `custom_instructions` | An accepted repetition has `new_chat=on`. The other three fields describe the conversation settings as `on`, `off` or `unknown`. |
+| `account_context` | JSON with `plan`, `signed_in`, `ui_language`, `coarse_location` and `vpn_state`. The intake column `account_plan` becomes `plan`. Unknown values are recorded as `unknown`. |
+| `observer_outcome`, `answer_text`, `ui_message`, `notes` | The observer’s category (`answer`, `refusal` or `no_answer`), verbatim answer, verbatim UI banner or error, and separate investigator notes. A refusal or a missing answer can have only a UI message. |
+| `run_id`, `input_sha256`, `input_format`, `source_row`, `imported_at` | Manual batch ID, SHA-256 of the accepted input file, `csv` or `xlsx`, one-based source row including the header, and UTC import time recorded in the journal. Replaying an equivalent batch returns the original input provenance. |
+| `observation_id`, `observation_revision_id`, `supersedes`, `revision_number` | Stable identity across corrections, identity of this immutable version, prior revision ID (null on the original), and one-based position in the chain. |
+| `current_revision_id`, `current_revision_number`, `is_current_revision` | The latest published revision of that logical observation at export time, its one-based position, and whether this row is that revision. Filter on the Boolean for current observations. Use `observation_id` and `revision_number` to read the history. |
+| `evidence_files` | Ordered list of records. Each `path` is relative to the study TOML’s directory. Each `stored_path` locates a copy under the configured output directory. `sha256` identifies the accepted bytes. `availability` is `available` or `unavailable` when checked at export. An altered copy raises an integrity error. An empty list means the observation has no attachments. |
+| `source_count` | On observations, the number of visible source entries, including repeated URLs and label-only entries. Each entry has its own row in the sources companion. |
+| `coverage_state`, `manual_campaign_count` | On coverage rows, `observed` or `not observed` and the number of published manual campaigns in the coverage snapshot. The reader uses that count to compare overlapping snapshots. |
+
+Manual observation fields are null on API rows, including when the reader projects an older API export. On manual rows the API `status`, `error_class`, provider error fields, search and reasoning assignments and evidence, token and cost fields, request and attempt identifiers, model version, provider route, schedule and latency are null. Manual journals have no wire request. Use `answer_text` and `observer_outcome` for the GUI response.
+
+**Coverage.** Count each declared `(query_id, language)` once per surface. With declarations from the study TOML, at least one current observation on that surface must also match the declared prompt SHA-256. Editing the prompt under the same ID and language yields `not observed` until the new text has a current observation. Repetitions and all three observer outcomes count equally toward that single coordinate. For a journal-only export, including a single manual campaign, the saved declarations supply query and language coordinates. Any current observation at the coordinate counts regardless of prompt hash. Exact hash matching still applies to API–GUI pairing.
+
+Use scheduled API cells for API coverage and the distinct manual coverage rows for each GUI surface. The GUI procedure has no scheduled cells or API budget.
+
 ## Researcher view
 
-Export schema version 4 adds the OpenRouter search settings from the saved request and the engines reported in the receipt. Source counts and ordered lists follow the conditions and outcome. CSV, XLSX and Parquet use the same ordered fields and retain the original admission order.
+The following sections describe API receipts. Export schema version 4 adds the OpenRouter search settings from the saved request and the engines reported in the receipt. Source counts and ordered lists follow the conditions and outcome. CSV, XLSX and Parquet use the same ordered fields and retain the campaign’s original admission order.
 
 Later schema 4 writers append `listed_route_precision` after `attempts`. It records a recognized precision suffix on the preferred OpenRouter endpoint in the dated snapshot. Earlier schema 4 tables omit this column.
 
-Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. New campaigns use schema 7. Exports use the saved schema by default. Pass `--latest-schema` to export older journals in the current format. A compatible addition with search location advances older admissions to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5. The companion source table joins on the selected `run_id`, `job_id` and `attempt_id`.
+Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. New campaigns, manual exports and combined study exports use schema 8. Single dispatch campaigns retain their saved schema by default, including historical schemas 4 through 7. Pass `--latest-schema` to project those journals into the current columns. A compatible addition with search location advances older admissions to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
 
 | Schema 6 column | Interpretation |
 | --- | --- |
@@ -110,7 +147,9 @@ When a saved pre-location OpenAI admission contains no search tool, a current-sc
 
 ### Sources file
 
-Each row represents one exact URL in one selected attempt. Repeated mentions of the same URL in that attempt share a rank. The same URL in another cell has its own row. Use `kind = cited` to count article citations and `kind = media` to inspect thumbnails separately. A source can appear in a search-off answer. The search-usage fields describe whether a tool ran.
+For API cells, each row represents one exact URL in one selected attempt. Repeated mentions of the same URL in that attempt share a rank. The same URL in another cell has its own row. Use `kind = cited` to count article citations and `kind = media` to inspect thumbnails separately. A source can appear in a search-off answer. The search-usage fields describe whether a tool ran.
+
+For manual observations, join the companion to `observation_revision_id` in the cell table and order by one-based `rank`. The companion repeats `run_id`, `study_id`, `query_id` and `language`. Each visible entry retains its optional `label`, literal `url` and displayed `kind`. A label-only entry has a null URL. API assignment columns, `job_id`, `attempt_id`, `title`, `domain` and provider `path` are null on GUI source rows. On API source rows the schema 8 `observation_revision_id` and `label` are null.
 
 | Columns in file order | Meaning |
 | --- | --- |
@@ -119,7 +158,7 @@ Each row represents one exact URL in one selected attempt. Repeated mentions of 
 | `search_requested`, `reasoning_requested`, `reasoning_condition`, `repetition_index` | Search and reasoning flags, effective comparison label and original one-based repetition within this campaign. |
 | `rank`, `kind`, `title`, `url`, `domain`, `path` | One-based order of first appearance, best supported classification, first available title, original URL, source hostname and the provider field that supports the classification. |
 
-The four kinds are `cited`, `search_result`, `media` and `unknown`. An explicit media classification takes priority for image assets. For other URLs, answer evidence takes priority over a returned result, and a recognized result takes priority over unknown evidence. Each occurrence retains its own raw kind and path in `search_occurrences`. The sources file also has headers and fixed types for campaigns with zero sources. Its Excel sheets are named `Sources 1`, `Sources 2` and so on.
+The four API source kinds are `cited`, `search_result`, `media` and `unknown`. An explicit media classification takes priority for image assets. For other URLs, answer evidence takes priority over a returned result, and a recognized result takes priority over unknown evidence. Each occurrence retains its own raw kind and path in `search_occurrences`. The sources file also has headers and fixed types for campaigns with zero sources. Its Excel sheets are named `Sources 1`, `Sources 2` and so on.
 
 The evidence for `cited` differs by provider, so cited shares cannot be compared directly across providers.
 

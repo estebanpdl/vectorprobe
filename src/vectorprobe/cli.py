@@ -40,10 +40,18 @@ def _parser(auth=False) -> argparse.ArgumentParser:
         cmd.add_argument("--runs", type=int, metavar="N", help="Override the repetition count")
         cmd.add_argument("--query", metavar="TEXT", help="Replace query inputs with one exact prompt")
         cmd.add_argument("--language", metavar="TAG", help="Select a language for a multilingual ad-hoc query")
+    manual = commands.add_parser("manual", help="Record observations collected in a browser", allow_abbrev=False)
+    actions = manual.add_subparsers(dest="action", required=True)
+    for name, description in (("template", "Write starter rows for the study queries"),
+                              ("import", "Validate and journal manual observations and their declared evidence")):
+        command = actions.add_parser(name, help=description, allow_abbrev=False)
+        command.add_argument("study", type=Path, metavar="STUDY")
+        command.add_argument("file", type=Path, metavar="FILE")
     app = commands.add_parser("app", help="Open the local reader for a study's Parquet exports", allow_abbrev=False)
     app.add_argument("study", type=Path, metavar="STUDY_FOLDER")
     export = commands.add_parser("export", help="Write cell and source tables as CSV, XLSX or Parquet", allow_abbrev=False)
-    export.add_argument("campaign", type=Path, metavar="CAMPAIGN")
+    export.add_argument("campaign", type=Path, metavar="CAMPAIGN_OR_STUDY_DIRECTORY",
+                        help="Campaign directory, dispatch study TOML, or study directory for a combined export")
     export.add_argument("output", type=Path, metavar="OUTPUT")
     export.add_argument("--latest-schema", action="store_true", help="Use the current schema for a saved campaign")
     project = commands.add_parser("reproject", help="Refresh JSONL from a read-only journal using the current schema",
@@ -131,12 +139,35 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
     def report_balance(mode, current):
         print(f"{mode} campaign | {format_balance(current)}")
     try:
+        if args.command == "manual":
+            from .manual.publication import import_observations
+            from .manual.tabular import write_template
+
+            if args.action == "template":
+                study = load_study(args.study)
+                write_template(study, args.file)
+                print(f"Wrote {len(study.queries)} starter row(s) to {args.file}")
+            else:
+                result = import_observations(args.study, args.file)
+                if result.directory is None:
+                    print("0 observation(s) to import.")
+                    return 0
+                action = "Already imported" if result.replay else "Published"
+                attachments = sum(len(r.record["evidence_files"]) for r in result.revisions)
+                print(f"{action} {len(result.revisions)} observation(s) and verified {attachments} attachment(s).")
+                print(f"Manual campaign {result.directory.name}")
+                print(result.directory)
+                for r in result.revisions:
+                    print(f"Original row {r.source_row} | observation {r.observation_id} | revision {r.revision_id}")
+                if result.unavailable:
+                    print(f"Retained evidence unavailable: {result.unavailable} reference(s)")
+            return 0
         if args.command == "app":
             from .app import launch
             return launch(args.study)
         if args.command == "export":
             count = export_campaign(args.campaign, args.output, latest_schema=args.latest_schema)
-            print(f"Exported {count} admitted cell(s) to {args.output}")
+            print(f"Exported {count} row(s) to {args.output}")
             print(f"Sources: {sources_path(args.output)}")
             return 0
         if args.command == "reproject":
@@ -161,6 +192,9 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
             path, counts = resume(args.campaign, transport, _resume_preflight, resend=args.resend_unknown,
                                   dispatch=dispatch, on_stop=cap_stop, on_cost=resume_costs, on_balance=report_balance)
         else:
+            if args.study.is_dir():
+                from .execution.journal import check_directory
+                check_directory(args.study)
             study = load_study(args.study, runs=args.runs, query=args.query, language=args.language)
             plan = compile_plan(study)
             if args.command in ("validate", "estimate"):

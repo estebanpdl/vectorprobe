@@ -18,7 +18,7 @@ The installed application is the `vectorprobe.app` package under `src/vectorprob
 
 ## Export interface
 
-`vectorprobe.app.data.discover_exports(study: Path) -> tuple[ExportPair, ...]` searches the study's `exports/` tree for named Parquet pairs. For example, `later/study-main.parquet` and `later/study-main.sources.parquet` form a pair whose campaign key is `later/study-main`. Each pair exposes `campaign`, `cells` and `sources`. The relative stem distinguishes identical filenames in different directories. Unpaired files, linkage tables, overflow companions and hidden staging directories are skipped.
+`vectorprobe.app.data.discover_exports(study: Path) -> tuple[ExportPair, ...]` searches the study's `exports/` tree for named Parquet pairs. For example, `later/study-main.parquet` and `later/study-main.sources.parquet` form a pair whose campaign key is `later/study-main`. Each pair exposes `campaign`, `cells` and `sources`. The relative stem distinguishes identical filenames in different directories. Within a manual namespace, discovery reads pairs directly inside 64-hex campaign directories. It also finds campaign-local pairs under the configured output when that output is inside the selected study. Unpaired files, linkage tables, overflow companions and hidden staging directories are skipped.
 
 `load_study(study: Path) -> StudyData` returns the following fields.
 
@@ -26,8 +26,9 @@ The installed application is the `vectorprobe.app` package under `src/vectorprob
 | --- | --- |
 | `study_id` | The ID in the cell rows, or `None` for an empty study. |
 | `campaigns` | An ordered tuple of discovered campaign keys, including combined selections. |
-| `takes` | A dictionary keyed by `Coordinate`. Each value is a tuple of `Take(campaign, cell)`. The cell dictionary contains the typed Parquet fields, including nullable values, nested attempt records and UTC timestamps. |
-| `sources` | A dictionary keyed by `(campaign, job_id)`. Each value is a tuple of source dictionaries in rank order. A cell with zero sources maps to an empty tuple. Sources must match the cell's run, job and selected attempt. |
+| `takes` | API takes keyed by `Coordinate`. Each value is a tuple of `Take(campaign, cell)`. The cell dictionary contains the typed Parquet fields, including nullable values, nested attempt records and UTC timestamps. |
+| `sources` | API sources keyed by `(campaign, job_id)`. Each value is a tuple of source dictionaries in rank order. A cell with zero sources maps to an empty tuple. Sources must match the cell's run, job and selected attempt. |
+| `manual` | GUI observations, revision history, sources and per-surface coverage from schema 8 pairs. |
 
 `coordinate(cell)` uses query ID, language, provider, requested model, requested route, search setting, reasoning arm, repetition, variant, location profile and normalized fields. Provider-default reasoning has its own `default` arm. Search-off, current neutral, historical OpenAI defaults and named profiles remain distinguishable. Use `study.for_location("name")` to select a profile. Pass `qualified_only=True` to select observed comparable searches and exclude execution gaps, reported conflicts and gateway downgrades.
 
@@ -43,8 +44,18 @@ for coordinate, takes in study.takes.items():
     sources = study.sources[selected.campaign, selected.cell["job_id"]]
 ```
 
-The reader accepts schemas 4 through 7 in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 adds serving evidence. Schema 6 adds requested and reported search location. The source join follows the selected attempt. Unknown schemas, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
+The loader accepts schemas 4 through 8 in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 adds serving evidence. Schema 6 adds requested and reported search location. The API source join follows the selected attempt. Unknown schemas, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
 
 Schema 7 supplies `provider_error_code`, `provider_error_type`, `upstream_error_code`, `upstream_provider`, `provider_error_message` and `sdk_error_type` on `Take.cell` and each entry in `Take.cell["attempts"]`. The loader decodes `provider_error_evidence` to a dictionary of `{"path", "value"}` records and restores the original integer or string codes. Fields without evidence are nullable. Older schemas expose `None` for the new fields. If two tables contain the same selected receipt, the loader prefers the copy with the newer schema. [Column sources](../docs/export-data-dictionary.md#reported-errors-schema-7)
 
-Streamlit caches parsed data in memory. The cache key includes both paths, modification times in nanoseconds and file sizes for every pair. Each load rediscovers the files and checks for changes during the read. The loader opens only Parquet inputs and uses no writer lock. Views should present source URLs as text and neutralize links and images before rendering any model-supplied Markdown. [Field definitions](../docs/export-data-dictionary.md)
+In schema 8, `study.manual.current[observation_id]` selects the current GUI take when its revision is present. `study.manual.history[observation_id]` holds available revisions newest first. Each take exposes its surface, model label, observed controls, conversation state, outcome, UI message and evidence pointers. `study.manual.sources[observation_revision_id]` holds its source entries in rank order. Older API takes expose `None` for manual-specific fields.
+
+```python
+for take in study.manual.observations(surface="example-web", ui_search_shown="on"):
+    row = take.cell
+    sources = study.manual.sources[row["observation_revision_id"]]
+```
+
+`manual.observations()` selects current revisions by default. Pass `include_history=True` for earlier revisions or `ui_reasoning_shown` to filter by the displayed reasoning setting. `study.manual.coverage[(surface, query_id, language)]` holds `observed` or `not observed` from the exported snapshot. For overlapping snapshots, the loader uses the highest manual campaign count, then the newest pair timestamp. Re-export from the study directory to evaluate coverage against the current prompt wording. [Coverage and pairing rules](../docs/export-data-dictionary.md#manual-observations-and-coverage)
+
+Streamlit caches parsed data in memory. The cache key includes both paths, modification times in nanoseconds and file sizes for every pair. Each load rediscovers the files and checks for changes during the read. The loader reads the paired Parquet data and may consult the study TOML to locate manual exports. Views should present source URLs and evidence paths as text and neutralize links and images before rendering any model-supplied Markdown. [Field definitions](../docs/export-data-dictionary.md)

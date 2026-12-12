@@ -3,12 +3,15 @@
 import streamlit as st
 
 from ..coordinates import (
-    Question, comparable_axes, language_name, reasoning_name, search_name, select_question, study_questions,
+    Question, Query, comparable_axes, language_name, reasoning_name, search_name, select_question, study_questions,
 )
-from ..data import Coordinate, StudyData
+from ...manual.records import NOTICE
+from ...reporting.manual_projection import prompt_key
+from ..data import Coordinate, StudyData, Take
 from ..presentation import counts_line, is_visible, question_panel, secondary_text
 from ..text import inline_text
 from .cell import show_cell, show_comparison
+from . import manual
 
 
 AXIS_LABELS = {"language": "Language", "search": "Search", "reasoning": "Reasoning", "model": "Model"}
@@ -58,12 +61,13 @@ def _pick_other(axis: str, values: tuple[str, ...], first: str) -> str:
 
 def _change_axis(values: dict[str, tuple[str, ...]]) -> None:
     previous = st.session_state.get("read-compared-axis")
-    if previous is not None and len(values[previous]) == 2:
+    if previous in AXIS_KEYS and len(values[previous]) == 2:
         # The static pair always has the first study value on the left.
         st.session_state.pop(AXIS_KEYS[previous][0], None)
     axis = st.session_state["axis"]
     # A bound B picker can retain its value while hidden.
-    st.session_state.pop(AXIS_KEYS[axis][1], None)
+    if axis in AXIS_KEYS:
+        st.session_state.pop(AXIS_KEYS[axis][1], None)
 
 
 def _side_controls(values: dict[str, tuple[str, ...]], axis: str | None) -> tuple[dict[str, str], ...]:
@@ -102,11 +106,16 @@ def _side_controls(values: dict[str, tuple[str, ...]], axis: str | None) -> tupl
     return left, left | {axis: other}
 
 
-def _controls(question: Question):
+def _controls(question: Question, manual_available: bool, manual_linked: bool):
     values = question.axis_values()
     axes = comparable_axes(values)
+    if manual_available:
+        axes = (*axes, "manual")
     with st.container(key="read-controls"):
-        if axes:
+        if manual_linked and not manual_available:
+            # A declared coverage coordinate can have no observations at all.
+            axis, rep_col = "manual", st.container()
+        elif axes:
             axis_col, rep_col = st.columns([2, 1])
             with axis_col:
                 axis = st.segmented_control(
@@ -118,8 +127,12 @@ def _controls(question: Question):
         st.session_state["read-compared-axis"] = axis
         with rep_col:
             repetitions = question.repetitions()
-            reps = st.pills("Repetitions", repetitions, default=[repetitions[0]], selection_mode="multi",
+            label = "API repetitions" if axis == "manual" else "Repetitions"
+            reps = st.pills(label, repetitions, default=[repetitions[0]], selection_mode="multi",
                             key="rep", **BIND)
+        if axis == "manual":
+            sides = _side_controls(values | {"language": question.languages()}, None)
+            return axis, sides, reps
         sides = _side_controls(values, axis)
         if not axes:
             secondary_text("Nothing to compare: this question has one value on every axis.")
@@ -141,15 +154,94 @@ def _heading(axis: str | None, coordinate: Coordinate) -> str:
     return language_name(coordinate.language)
 
 
+def _coverage_linked(study: StudyData, question: Question) -> bool:
+    if st.query_params.get("axis") != "manual":
+        return False
+    # Bound pickers remove their default values from the URL after resolving a link.
+    surface = st.query_params.get("surface") or st.session_state.get("surface")
+    lang = st.query_params.get("lang") or st.session_state.get("lang") or question.languages()[0]
+    return any(
+        query.language == lang and (surface, query.query_id, lang) in study.manual.coverage
+        for query in question.prompts
+    )
+
+
+def _show_api_stack(
+    study: StudyData, question: Question, query: Query, values: dict[str, str], reps: list[int],
+    show_not_sent: bool,
+) -> list[Take]:
+    if not values:
+        st.markdown("### API")
+        with st.container(border=True, key="gap-manual-api"):
+            st.markdown("**No export row**")
+        return []
+    route = next(route for route in question.routes() if route.id() == values["model"])
+    with st.container(key="read-manual-api-heading"):
+        st.markdown(f"### {inline_text(route.model)}")
+    if not reps:
+        st.info("Choose at least one API repetition to read.")
+    selected = []
+    for rep in sorted(reps):
+        coord = question.coordinate(query, route, values["search"] == "on", values["reasoning"], rep)
+        take, _ = show_cell(
+            study, coord, route.model, f"manual-api-{rep}", show_not_sent,
+            panel_prompt=question.prompts[query], repetition_heading=True,
+        )
+        if take is not None:
+            selected.append(take)
+    return selected
+
+
+def _show_manual(
+    study: StudyData, question: Question, values: dict[str, str], reps: list[int], show_not_sent: bool,
+) -> None:
+    if values:
+        language = values["language"]
+    else:
+        if not study.takes:
+            st.markdown("No API exports in this study folder.")
+        languages = question.languages()
+        with st.container(key="read-controls"):
+            language = _pick_value("language", languages) if len(languages) > 1 else languages[0]
+    query = next(query for query in question.prompts if query.language == language)
+    controls = st.container(key="read-manual-controls")
+    notice = st.empty()
+    api_takes = []
+    if study.takes:
+        with st.container(key="read-manual-columns"):
+            api_column, manual_column = st.columns(2, gap="large")
+        with api_column:
+            api_takes = _show_api_stack(study, question, query, values, reps, show_not_sent)
+    else:
+        manual_column = st.container()
+    api_prompts = {prompt_key(take.cell) for take in api_takes}
+    with controls:
+        selection = manual.select(study.manual, query, api_prompts)
+    with manual_column:
+        manual_takes = manual.show(study.manual, selection, api_prompts, panel_prompt=question.prompts[query])
+    if any(take.cell.get("system_prompt_notice") for take in api_takes or manual_takes):
+        notice.markdown(NOTICE)
+
+
 def show(study: StudyData, show_not_sent: bool) -> None:
     st.title("Read")
     questions = study_questions(study)
     question = select_question(questions, "question", bind=True)
     hidden = sum(not is_visible(takes[0], show_not_sent) for takes in study.takes.values())
     counts_line(study, hidden)
+    if question is None:
+        return
     question_panel(question)
 
-    axis, sides, repetitions = _controls(question)
+    if not question.coordinates:
+        _show_manual(study, question, {}, [], show_not_sent)
+        return
+    axis, sides, repetitions = _controls(
+        question, manual.has_observations(study.manual, question), _coverage_linked(study, question),
+    )
+    if axis == "manual":
+        _show_manual(study, question, sides[0], repetitions, show_not_sent)
+        return
     if not repetitions:
         st.info("Choose at least one repetition to read.")
         return
@@ -160,12 +252,15 @@ def show(study: StudyData, show_not_sent: bool) -> None:
         columns = st.columns(2, gap="large") if apparatus is not None else [st.container()]
         rows = []
         for side, (column, values) in enumerate(zip(columns, sides)):
+            query = queries[values["language"]]
             coordinate = question.coordinate(
-                queries[values["language"]], routes[values["model"]], values["search"] == "on",
-                values["reasoning"], rep,
+                query, routes[values["model"]], values["search"] == "on", values["reasoning"], rep,
             )
             with column:
-                rows.append(show_cell(study, coordinate, _heading(axis, coordinate), f"{rep}-{side}", show_not_sent))
+                rows.append(show_cell(
+                    study, coordinate, _heading(axis, coordinate), f"{rep}-{side}", show_not_sent,
+                    panel_prompt=question.prompts[query],
+                ))
         if apparatus is not None:
             with apparatus:
                 show_comparison(rep, *rows)

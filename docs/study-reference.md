@@ -10,6 +10,7 @@ Launch the local reader with `vectorprobe app path/to/study`. The study folder c
 
 | To do this | Put this in the study |
 | --- | --- |
+| Record the same prompts in a browser app | Use the existing queries and output directory with `vectorprobe manual template` and `vectorprobe manual import`. The sheet records GUI repetitions and visible controls. [Manual observation procedure](manual-observations.md) |
 | Compare search off and on | In `[run]`, set `web_search = [false, true]`. The on condition lets the model choose whether to search. Inspect `search.observed` in the results for actual use. |
 | Compare reasoning off and on | In `[run]`, set `reasoning = [false, true]`. The on condition uses the documented default effort unless the model's `reasoning_on` table specifies a control. Unavailable conditions keep their own rows. [One study, one file](#one-study-one-file) |
 | Pin an OpenRouter inference endpoint | List the literal model under `[providers.openrouter]`. Under `[providers.openrouter.model_settings."reflection/beam-1.0-501b-a23b"]`, set `route = "nebius/fp4"`. Use the full tag from the endpoint listing, including any region or precision suffix. |
@@ -41,9 +42,9 @@ The file uses UTF-8 TOML. Paths supplied in the file resolve relative to the TOM
 
 | Key | Type and meaning | When omitted |
 | --- | --- | --- |
-| `id` | Nonblank string. Together with `run.key`, identifies the campaign. | Required. |
+| `id` | Nonblank study ID. Together with `run.key`, it identifies a dispatch campaign. A manual campaign is identified by the study ID and validated batch contents. | Required. |
 | `languages` | Nonempty array of distinct language tags, e.g. `["en", "es", "pt-BR"]`. Case-only duplicates fail. Use the declared spelling in each query. | Required. |
-| `system_prompt` | String shared by all requests. An explicit empty string is accepted. | No system instruction is supplied by the study. |
+| `system_prompt` | String shared by the API requests. An explicit empty string is accepted. When configured, the manual template displays `API system prompt not reproduced in GUI`. | No system instruction is supplied by the study. |
 
 ### `[run]`
 
@@ -88,7 +89,7 @@ For direct OpenAI, Anthropic and xAI models, the CLI validates the profile again
 
 | Key | Type and meaning | When omitted |
 | --- | --- | --- |
-| `directory` | Nonblank path string. `run` creates a campaign subdirectory named for the ID derived from `study.id` and `run.key`. | Required. |
+| `directory` | Nonblank path string. `run` creates a campaign subdirectory named for the ID derived from `study.id` and `run.key`. Manual imports publish under `manual/<study-digest>/<campaign-id>/` inside this output directory. Choose an output directory outside Git when attaching evidence. | Required. |
 
 ### `[operations]`
 

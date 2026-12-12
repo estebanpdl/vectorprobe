@@ -7,29 +7,23 @@ from pathlib import Path
 from ..planning import planner
 from .adapter import wire_request
 from ..reporting.export_schema import EXPORT_SCHEMA_VERSION
-from .journal import check_directory, connect, encode
+from .journal import check_directory, connect, encode, require_dispatch
 from ..planning.planner import Admission, Cell, Comparison, Coordinate, ReasoningCoordinate, Plan, campaign_id, compare_cells, job_identity, research_digest
 from ..accounting.pricing import load_catalog, snapshot
 from ..providers.capabilities import LEGACY_OPENAI
-from ..configuration.schema import StudyError, text
+from ..configuration.schema import StudyError
 from ..configuration.search_locations import qualification
 from ..accounting.spend import Balance, balance, proposed_budget
-from ..configuration.study import read_toml
+from ..configuration.study import output_locator
 
 
 def locate(path: Path) -> tuple[Path, str | None]:
     path = path.absolute()
     if path.is_dir():
         return path, None
-    raw, _ = read_toml(path)
-    try:
-        study_id = text(raw["study"]["id"], "study.id")
-        key = text(raw.get("run", {}).get("key", "default"), "run.key")
-        output = text(raw["output"]["directory"], "output.directory")
-    except (KeyError, TypeError, AttributeError) as exc:
-        raise StudyError("Campaign locator requires study.id, output.directory and an optional run.key") from exc
+    output, study_id, key = output_locator(path)
     run_id = campaign_id(study_id, key)
-    return path.parent / output / run_id, run_id
+    return output / run_id, run_id
 
 
 def decode_cell(data: str) -> Cell:
@@ -308,6 +302,7 @@ def _manifest(plan, campaign, view):
 
 
 def admit(db, plan, campaign, view, now, fault):
+    require_dispatch(db)
     if view.transport == "direct" and view.budget.get("max_usd") is not None:
         for cell in view.upgrades:
             if snapshot(view.budget["catalog"], cell.request)["entry"] is None:

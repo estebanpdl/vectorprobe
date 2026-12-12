@@ -126,9 +126,13 @@ vectorprobe validate examples/study.toml --query "What affects spring budburst?"
 
 An ad-hoc query replaces the inputs for this invocation. Its ID uses the SHA-256 digest of the exact UTF-8 prompt. Supply `--language` with an ad-hoc query in a multilingual study. A single-language study selects its declared tag automatically.
 
+## Record browser observations
+
+From the study directory, run `vectorprobe manual template study.toml observations.xlsx` to generate one starter row per query. Record each repetition in a fresh browser chat, then import the completed sheet with `vectorprobe manual import study.toml observations.xlsx`. The same commands accept UTF-8 CSV. [Collection, evidence and correction procedure](docs/manual-observations.md)
+
 ## Read the output
 
-Pass the study TOML or campaign journal directory and a destination file to `export`. Create the ignored `exports/` directory once in the repository root for ad hoc exports. The destination suffix selects the format.
+Pass the study TOML to export one dispatch campaign, a published campaign directory to export that campaign, or the directory containing the TOML to combine the study’s API and manual campaigns. Create the ignored `exports/` directory once in the repository root for ad hoc exports. The destination suffix selects the format.
 
 ```sh
 mkdir exports
@@ -137,11 +141,13 @@ vectorprobe export examples/study.toml exports/study-summary.xlsx
 vectorprobe export examples/study.toml exports/study-summary.parquet
 ```
 
-Each export keeps one row per admitted cell, including unfinished work and unsupported conditions. Schema 7 places the reported error code, type, upstream, message and SDK exception beside the outcome, with source paths for each value. The ordered attempt history carries the same fields for earlier sends. `cited_count` shows how many distinct URLs the answer cited and `media_count` counts media URLs. Each line of `source_kinds` classifies the corresponding line of `source_urls`. Open the companion sources table to filter URLs by domain and evidence kind. Join on `run_id`, `job_id` and `attempt_id` to inspect the receipt. A workbook names its overflow file on the Overflow sheet when a value exceeds Excel's limits. [Export data dictionary](docs/export-data-dictionary.md)
+The API export keeps one row per admitted cell, including unfinished work and unsupported conditions. Schema 7 and later place the reported error code, type, upstream, message and SDK exception beside the outcome, with source paths for each value. The ordered attempt history carries the same fields for earlier sends. `cited_count` shows how many distinct URLs the answer cited and `media_count` counts media URLs. Each line of `source_kinds` classifies the corresponding line of `source_urls`. Open the companion sources table to filter URLs by domain and evidence kind. Join on `run_id`, `job_id` and `attempt_id` to inspect the receipt. A workbook names its overflow file on the Overflow sheet when a value exceeds Excel's limits. [Export data dictionary](docs/export-data-dictionary.md)
 
-For a saved campaign, `vectorprobe export CAMPAIGN_DIRECTORY summary.parquet --latest-schema` reads the original journal and emits the current columns. Omit the flag to reproduce the campaign's saved export version. To refresh `attempts.jsonl` and `results.jsonl` from the same receipts, run `vectorprobe reproject CAMPAIGN_DIRECTORY`. Both commands open the journal read-only.
+In a schema 8 study export, each manual observation revision has its own row. Join its sources by `observation_revision_id` and read them in `rank` order. Use the separate `manual_coverage` rows to count observed queries per surface. [Manual fields and coverage](docs/export-data-dictionary.md#manual-observations-and-coverage)
 
-Each campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. Offline attempts carry `cost_kind = "fixture"`.
+For a saved dispatch campaign, `vectorprobe export CAMPAIGN_DIRECTORY summary.parquet --latest-schema` reads the original journal and emits the current columns. Omit the flag to reproduce the campaign's saved export version. To refresh `attempts.jsonl` and `results.jsonl` from the same receipts, run `vectorprobe reproject CAMPAIGN_DIRECTORY`. Both commands open the journal read-only.
+
+Each dispatch campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. Offline attempts carry `cost_kind = "fixture"`.
 
 `run`, `resume` and `estimate` show settled spend, the known subtotal and outstanding exposure. The known subtotal includes the priced portions of open receipts. A Gemini search-on receipt can leave an unbounded charge even when it contains usage and zero visible queries.
 

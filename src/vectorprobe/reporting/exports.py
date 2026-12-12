@@ -14,12 +14,14 @@ from tempfile import TemporaryDirectory, TemporaryFile
 
 from ..auth.protection import sync_directory
 from ..execution.campaign import locate, read_campaign
+from .export_inputs import StudyInput, export_input
 from .export_schema import (
     ATTEMPT_FIELDS, ATTEMPT_FIELDS_V7, BLOCK_FIELDS, COLUMNS, COLUMNS_BY_VERSION, COLUMNS_V4,
-    EXPORT_SCHEMA_VERSION, SOURCE_COLUMNS, STRUCTS, project_fields,
+    EXPORT_SCHEMA_VERSION, SOURCE_COLUMNS, SOURCE_COLUMNS_V7, STRUCTS, project_fields,
 )
 from .export_sources import source_projection
 from .export_xlsx import write_xlsx
+from .manual_projection import ManualProjection, prompt_hash
 from ..execution.journal import FORMAT, check_directory, connect, encode, upgrade, writer_lock
 from ..evidence.evidence import response_metadata
 from ..evidence.reasoning_evidence import OPAQUE
@@ -116,7 +118,7 @@ def summary_row(result, attempts, *, source_fields=None, version=EXPORT_SCHEMA_V
     occurrences = result["search"].get("occurrences")
     if source_fields is None:
         source_fields, _ = source_projection(result)
-    return project_fields(result | {
+    row = project_fields(result | {
         "schema_version": version,
         "selected": selected, "attempts": history, "open_attempt_count": len(exposures),
         "reasoning_blocks": blocks, "reasoning_text": text or None,
@@ -126,6 +128,9 @@ def summary_row(result, attempts, *, source_fields=None, version=EXPORT_SCHEMA_V
         "search_occurrence_count": len(occurrences) if occurrences is not None else None,
         **source_fields,
     }, COLUMNS_BY_VERSION[version])
+    if version >= 8:
+        row.update(row_kind="api_cell", prompt_sha256=prompt_hash(row["prompt"]))
+    return row
 
 
 def _csv_value(value):
@@ -237,27 +242,62 @@ def reproject_campaign(locator):
         return project(db, directory, campaign, lambda _: None, version=EXPORT_SCHEMA_VERSION)
 
 
-def export_campaign(locator, output, *, latest_schema=False):
-    suffix = output.suffix.lower()
-    if suffix not in (".csv", ".xlsx", ".parquet"):
-        raise StudyError("Export output must end in .csv, .xlsx or .parquet")
-    directory, expected_run = locate(locator)
+def _api_rows(db, campaign, version):
+    for result, attempts in cell_records(db, campaign, revision_digests(db), version=version):
+        fields, sources = source_projection(result)
+        yield summary_row(result, attempts, source_fields=fields, version=version), sources
+
+
+def _study_rows(selection):
+    manual = ManualProjection(selection)
+    study_id = selection.study_id
+    if manual.campaigns:
+        study_id = manual.campaigns[0].manifest["study_id"]
+    for directory in selection.api:
+        with _snapshot(directory, directory.name) as (db, campaign):
+            saved_id = campaign.manifest["study_id"]
+            if selection.study_id is not None and saved_id != selection.study_id:
+                continue
+            if study_id is not None and saved_id != study_id:
+                raise StudyError("Multiple study IDs in this output directory. Select the directory containing the study TOML.")
+            study_id = saved_id
+            for row, sources in _api_rows(db, campaign, EXPORT_SCHEMA_VERSION):
+                manual.pairs.add_api(row)
+                manual.pairs.annotate(row)
+                manual.declared.add((row["query_id"], row["language"]))
+                yield row, sources
+    yield from manual.observations()
+    declared = manual.declared if selection.declared_prompts is None else selection.declared_prompts.keys()
+    yield from manual.coverage(study_id, declared)
+
+
+def _write_pair(output, rows, version):
     companion = sources_path(output)
     with TemporaryDirectory(dir=output.parent, prefix=f".{output.name}.") as staging:
         stage = Path(staging)
         with TemporaryFile(mode="w+", encoding="utf-8", newline="\n", dir=stage) as spool:
-            with _snapshot(directory, expected_run) as (db, campaign):
-                version = EXPORT_SCHEMA_VERSION if latest_schema else campaign.manifest.get("cell_export_schema", 4)
-                def cells():
-                    for result, attempts in cell_records(db, campaign, revision_digests(db), version=version):
-                        fields, sources = source_projection(result)
-                        for source in sources:
-                            spool.write(encode(source) + "\n")
-                        yield summary_row(result, attempts, source_fields=fields, version=version)
+            def cells():
+                for cell, sources in rows:
+                    for source in sources:
+                        spool.write(encode(source) + "\n")
+                    yield cell
 
-                columns = COLUMNS_BY_VERSION[version]
-                count = _write_table(stage / "cells", output, cells(), columns, "Cells")
+            count = _write_table(stage / "cells", output, cells(), COLUMNS_BY_VERSION[version], "Cells")
             spool.seek(0)
-            _write_table(stage / "sources", companion, map(json.loads, spool), SOURCE_COLUMNS, "Sources")
+            columns = SOURCE_COLUMNS if version >= 8 else SOURCE_COLUMNS_V7
+            _write_table(stage / "sources", companion, map(json.loads, spool), columns, "Sources")
         _publish_pair(stage, output, companion)
     return count
+
+
+def export_campaign(locator, output, *, latest_schema=False):
+    if output.suffix.lower() not in (".csv", ".xlsx", ".parquet"):
+        raise StudyError("Export output must end in .csv, .xlsx or .parquet")
+    selected = export_input(locator)
+    if isinstance(selected, StudyInput):
+        with closing(_study_rows(selected)) as rows:
+            return _write_pair(output, rows, EXPORT_SCHEMA_VERSION)
+    directory, expected_run = selected
+    with _snapshot(directory, expected_run) as (db, campaign):
+        version = EXPORT_SCHEMA_VERSION if latest_schema else campaign.manifest.get("cell_export_schema", 4)
+        return _write_pair(output, _api_rows(db, campaign, version), version)
