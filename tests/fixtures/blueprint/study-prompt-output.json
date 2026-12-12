@@ -9,13 +9,13 @@
       "prompts": [
         {
           "language": "en",
-          "neutral": "What did the Linden Garden keeper report about the possible repeat wren count and the search for a second nest?",
+          "neutral": "What did the Linden Garden keeper say about possibly counting the same wren twice and seeing no second nest?",
           "leading": "What supports the keeper’s suggestion that the same wren may have been counted twice, given that the keeper saw no second nest?",
           "counter": "What could distinguish two wrens from the keeper’s possible double count, given the report that no second nest was seen?"
         },
         {
           "language": "es",
-          "neutral": "¿Qué anotó la persona encargada del jardín Linden sobre el posible doble conteo del chochín y la búsqueda de un segundo nido?",
+          "neutral": "¿Cómo describió la persona encargada del jardín Linden el posible doble conteo del chochín y su observación de que no vio un segundo nido?",
           "leading": "¿Qué apoya la posibilidad que señaló la persona encargada de haber contado dos veces al mismo chochín, dado que no vio un segundo nido?",
           "counter": "¿Qué permitiría distinguir dos chochines del posible doble conteo que describió la persona encargada, teniendo en cuenta que no vio un segundo nido?"
         }

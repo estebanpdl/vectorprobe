@@ -64,6 +64,8 @@ class TemplateTests(TestCase):
                          [(lang, variant) for lang in ("en", "es") for variant in ("neutral", "leading", "counter")])
         for candidate in candidates:
             facts = candidate["provenance"]
+            observation = {"en": "no second nest", "es": "no vio un segundo nido"}[candidate["language"]]
+            self.assertIn(observation, candidate["text"].casefold())
             self.assertEqual({k: facts[k] for k in self.prompt.provenance()}, self.prompt.provenance())
             self.assertIn(facts["source_passage"], self.prompt.narrative)
             self.assertEqual(facts["attribution"], "the Linden Garden keeper")
