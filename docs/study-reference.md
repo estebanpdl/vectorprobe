@@ -88,6 +88,10 @@ The manual template groups rows by surface, then query. Within a query, it lists
 
 The template leaves `ui_search_shown` and `ui_reasoning_shown` blank for the observer. Record the visible state, or `unknown` for a hidden control. A difference between the instruction and the display is a valid observation. Import warns about a surface, repetition or instruction outside the plan and keeps the row. [Manual collection example](manual-observations.md#prepare-the-collection-sheet)
 
+Both CSV and XLSX begin with `query_id`, `narrative`, `language`, `prompt_sha256`, `prompt_text`, and `surface`, in that order. Excel freezes these six columns and the header row. The informational `narrative` comes from the query’s study definition and is blank when the query has no label. Import checks an included column for an exact match and accepts older sheets that omit it. [Complete column order and field legend](manual-observations.md#column-order)
+
+`vectorprobe manual template` creates `ev/` beside the study TOML and prints the folder path. Keep the study and template destination outside Git work trees. For example, for query `budburst-en` on `example-web`, repetition 1 with search off, place two redacted screenshots in that folder and enter `ev/budburst-en_example-web_r1_off.png; ev/budburst-en_example-web_r1_off_sources.png` in `evidence_files`. Import hashes both files. Use the JSON list form to supply a verified SHA-256 alongside a path. [Evidence and import procedure](manual-observations.md#attach-evidence-and-import)
+
 ### `[search_locations.<name>]`
 
 Define at least one field for each named profile. Omit the definition for the reserved name `none`. For example, select `search_location = ["none", "bogota"]` in `[run]` and put `country = "CO"` and `timezone = "America/Bogota"` under `[search_locations.bogota]`. An unused definition does not activate the dimension.
