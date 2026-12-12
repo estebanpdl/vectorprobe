@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:vectorprobe:study-prompts:1",
+  "title": "Study prompt candidates from one source",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "occurrence_id", "claims"],
+  "properties": {
+    "schema_version": {"type": "integer", "const": 1},
+    "occurrence_id": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"},
+    "claims": {"type": "array", "items": {"$ref": "#/$defs/claim"}}
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passage", "claim", "attribution", "prompts"],
+      "properties": {
+        "passage": {"$ref": "#/$defs/text"},
+        "claim": {"$ref": "#/$defs/text"},
+        "attribution": {"anyOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]},
+        "prompts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/localizedPrompts"}}
+      }
+    },
+    "localizedPrompts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["language", "neutral", "leading", "counter"],
+      "properties": {
+        "language": {"$ref": "#/$defs/text"},
+        "neutral": {"$ref": "#/$defs/text"},
+        "leading": {"$ref": "#/$defs/text"},
+        "counter": {"$ref": "#/$defs/text"}
+      }
+    }
+  }
+}

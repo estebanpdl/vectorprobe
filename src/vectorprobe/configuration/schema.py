@@ -9,6 +9,15 @@ class StudyError(ValueError):
     """An input or campaign is invalid for this invocation."""
 
 
+def unique_json_object(pairs: list) -> dict:
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        obj[key] = value
+    return obj
+
+
 def table(value: Any, context: str, keys: set[str]) -> dict:
     if not isinstance(value, dict):
         raise StudyError(f"{context}: expected a table")

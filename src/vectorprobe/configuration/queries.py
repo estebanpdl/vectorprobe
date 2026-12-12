@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
 
-from .schema import StudyError, strings, table, text
+from .schema import StudyError, strings, table, text, unique_json_object as _unique_object
 
 
 @dataclass(frozen=True)
@@ -58,15 +58,6 @@ def adhoc_query(prompt: str, language: str | None, langs: tuple[str, ...]) -> Qu
     elif language not in langs:
         raise StudyError(f"--query requires --language from {', '.join(langs)}")
     return Query("adhoc:" + hashlib.sha256(prompt.encode("utf-8")).hexdigest(), prompt, language)
-
-
-def _unique_object(pairs: list) -> dict:
-    obj = {}
-    for key, value in pairs:
-        if key in obj:
-            raise ValueError(f"duplicate JSON key {key!r}")
-        obj[key] = value
-    return obj
 
 
 def _csv_rows(stream, path):

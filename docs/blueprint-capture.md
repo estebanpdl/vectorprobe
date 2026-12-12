@@ -41,6 +41,22 @@ vectorprobe blueprint sources.toml --saved-snapshots
 
 The JSON summary lists one entry per input in order. Exact repeats share a receipt and snapshot. Exit code 0 means all named pages were captured or the preview succeeded. Code 1 means at least one entry has an unsuccessful outcome. Code 2 reports an invalid invocation, recipe, job or evidence file.
 
+## Try a study prompt template offline
+
+The recipe preview includes the bundled system and user message templates, their shared version and SHA-256, and the output schema version and SHA-256. To try a wording change, copy the bundled TOML to your private study directory and edit it. You can compare versions against the same saved evidence. [Bundled template](../src/vectorprobe/blueprint/templates/study-prompts-v1.toml) · [Output schema](../src/vectorprobe/blueprint/templates/study-prompts-v1.schema.json)
+
+```sh
+python -c "from importlib.resources import files; from pathlib import Path; Path('my-prompts.toml').write_bytes(files('vectorprobe.blueprint').joinpath('templates', 'study-prompts-v1.toml').read_bytes())"
+vectorprobe blueprint sources.toml --template my-prompts.toml
+vectorprobe blueprint sources.toml --saved-snapshots --template my-prompts.toml
+```
+
+The first preview shows the selected wording and its hashes. The saved-snapshot preview verifies the entire capture before printing one pair of messages per distinct successful snapshot in `draft_inputs`. The user message includes the **full extracted source text**, so keep redirected output with the private study. Both commands work offline. The list of URL outcomes and the replay exit codes still apply.
+
+Templates are UTF-8 TOML with `version`, `schema_version = 1`, `system` and `message`. Use `${narrative}` in the user message. You can also use `${languages}` and `${occurrence_id}` in either role. Each replacement is a complete JSON value, including its own quotes or brackets. Write `$$` for a literal dollar sign. Source text is inserted once, so placeholder-like text inside a source stays literal. The system message carries the requested languages, occurrence ID and local output schema.
+
+Each candidate records the source snapshot, exact passage, attributed claim, occurrence ID, and template and schema identities. Editing even a comment or a line ending changes the template digest and the occurrence ID. A response must match that occurrence, quote its passage verbatim and supply neutral, leading and counter questions for every requested language. A source without a supported claim can return an empty `claims` array. A reviewer still checks whether each question preserves the source’s meaning, attribution and uncertainty.
+
 ## Recipe settings
 
 | Field | Meaning |

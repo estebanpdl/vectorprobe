@@ -35,6 +35,8 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     blueprint = commands.add_parser("blueprint", help="Preview, capture or verify named public sources",
                                     allow_abbrev=False)
     blueprint.add_argument("input", type=Path, metavar="INPUT")
+    blueprint.add_argument("--template", type=Path, metavar="PATH",
+                           help="Preview an edited study-prompt template, optionally with saved sources")
     modes = blueprint.add_mutually_exclusive_group()
     modes.add_argument("--capture-only", action="store_true", help="Fetch the recipe's named pages in a fresh job")
     modes.add_argument("--saved-snapshots", action="store_true", help="Verify the existing job offline")
@@ -147,7 +149,7 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
     try:
         if args.command == "blueprint":
             from .blueprint.jobs import run
-            return run(args.input, capture=args.capture_only, saved=args.saved_snapshots)
+            return run(args.input, capture=args.capture_only, saved=args.saved_snapshots, template_path=args.template)
         if args.command == "manual":
             from .manual.publication import import_observations
             from .manual.tabular import write_template

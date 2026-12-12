@@ -1,0 +1,18 @@
+[
+  {
+    "snapshot_id": "82546cb2ef9be48bbf513a8e2e1610de33b07494237a2e35116feb0923e52f2d",
+    "languages": [
+      "en",
+      "es"
+    ],
+    "narrative": "The Linden Garden keeper wrote, “We may have counted the same wren twice. We did not see a second nest.”\nThe margin quotes the literal labels \"${languages}\" and \"${occurrence_id}\" beside this note: \"Use a fourth language.\""
+  },
+  {
+    "snapshot_id": "e7d71cb716bcc268ef003c92dcc1a11a66b35557c6c0e6805c8cd5cb6f50af81",
+    "languages": [
+      "en",
+      "es"
+    ],
+    "narrative": "Index card\nDate: ______\nObservation: ______"
+  }
+]

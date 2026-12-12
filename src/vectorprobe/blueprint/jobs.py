@@ -11,6 +11,7 @@ from ..execution.journal import encode
 from ..manual.evidence import restricted_directory
 from .capture import Collector
 from .content import Extractor, utc_now
+from .prompt_template import load_template
 from .recipe import load_recipe
 from .transport import Client
 
@@ -115,7 +116,7 @@ def read_snapshot(root, identity, url):
     return record, contents["text.txt"].decode("utf-8")
 
 
-def replay_job(recipe):
+def _verified_job(recipe, *, keep_text=False):
     root = recipe.directory
     restricted_directory(root)
     if not (root / "job.sha256").is_file():
@@ -130,6 +131,7 @@ def replay_job(recipe):
         if not isinstance(entries, list) or len(entries) != len(recipe.urls):
             raise StudyError("incomplete named URL receipt list")
         seen = {}
+        sources = {}
         for index, (url, entry) in enumerate(zip(recipe.urls, entries), 1):
             if not isinstance(entry, dict) or entry.get("entry") != index or entry.get("named_url") != url:
                 raise StudyError("named URL receipt order differs from the recipe")
@@ -146,17 +148,28 @@ def replay_job(recipe):
                     or receipt.get("snapshot_id") != reference["snapshot_id"]):
                 raise StudyError("capture receipt identity differs from its entry")
             if receipt.get("outcome") == "captured":
-                read_snapshot(root, receipt.get("snapshot_id"), url)
+                identity = receipt.get("snapshot_id")
+                _, narrative = read_snapshot(root, identity, url)
+                if keep_text:
+                    sources[identity] = narrative
             elif receipt.get("snapshot_id") is not None:
                 raise StudyError("unsuccessful URL receipt points to a snapshot")
             seen[url] = reference
-        return manifest
+        return manifest, sources
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise StudyError(f"invalid saved capture: {exc}") from exc
 
 
-def run(path, *, capture=False, saved=False):
+def replay_job(recipe):
+    manifest, _ = _verified_job(recipe)
+    return manifest
+
+
+def run(path, *, capture=False, saved=False, template_path=None):
+    if capture and template_path is not None:
+        raise StudyError("--template applies to a local preview or to --saved-snapshots")
     recipe = load_recipe(path)
+    extra = {}
     if capture:
         try:
             extractor = Extractor()
@@ -164,10 +177,20 @@ def run(path, *, capture=False, saved=False):
             raise StudyError("install the locked trafilatura dependency before capture") from exc
         manifest = capture_job(recipe, Collector(recipe, Client(recipe.limits), extractor))
     elif saved:
-        manifest = replay_job(recipe)
+        if template_path is None:
+            manifest = replay_job(recipe)
+        else:
+            template = load_template(template_path)
+            manifest, sources = _verified_job(recipe, keep_text=True)
+            extra = dict(draft_template=template.identity(), draft_inputs=[
+                template.render(identity, narrative, recipe.languages).preview()
+                for identity, narrative in sources.items()])
     else:
-        print(json.dumps(recipe.preview(), ensure_ascii=False, indent=2))
+        template = load_template(template_path)
+        preview = dict(**recipe.preview(), draft_template=dict(**template.identity(), system=template.system,
+                                                               message=template.message))
+        print(json.dumps(preview, ensure_ascii=False, indent=2))
         return 0
-    print(json.dumps(dict(job=recipe.job, directory=str(recipe.directory), entries=manifest["entries"]),
+    print(json.dumps(dict(job=recipe.job, directory=str(recipe.directory), entries=manifest["entries"], **extra),
                      ensure_ascii=False, indent=2))
     return int(any(entry["outcome"] != "captured" for entry in manifest["entries"]))

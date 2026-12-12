@@ -25,6 +25,10 @@ CATALOGS = (
     "resources/openrouter/openrouter-models.json",
     "resources/openrouter/openrouter-model-aliases.json",
 )
+PROMPT_ASSETS = (
+    "blueprint/templates/study-prompts-v1.toml",
+    "blueprint/templates/study-prompts-v1.schema.json",
+)
 PROBE = """
 import os, sys
 from pathlib import Path
@@ -89,11 +93,16 @@ from hashlib import sha256
 from importlib.resources import files
 from vectorprobe.providers.openrouter import catalog as gateway_catalog
 from vectorprobe.accounting import pricing
+from vectorprobe.blueprint.prompt_output import checked_candidates
+from vectorprobe.blueprint.prompt_template import load_template
 from vectorprobe.providers import worker
 prefix = Path(sys.argv[1])
 assert Path(worker.__file__).resolve().is_relative_to(prefix)
 package = Path(files("vectorprobe")).resolve()
 assert package.is_relative_to(prefix)
+prompt = load_template().render("a" * 64, "Empty observation card.", ("en",))
+response = dict(schema_version=1, occurrence_id=prompt.occurrence_id, claims=[])
+assert checked_candidates(json.dumps(response), prompt) == []
 assert pricing.BUILTIN == package / "resources/pricing/prices.json"
 assert gateway_catalog.BUNDLED == package / "resources/openrouter/openrouter-models.json"
 assert pricing.load_catalog()["version"] == json.loads(pricing.BUILTIN.read_text("utf-8"))["version"]
@@ -112,7 +121,7 @@ print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for na
         reader = package / "app/streamlit_app"
         assets = sorted(path.relative_to(package).as_posix() for path in reader.rglob("*")
                         if path.is_file() and "__pycache__" not in path.parts)
-        names = (*CATALOGS, *assets)
+        names = (*CATALOGS, *PROMPT_ASSETS, *assets)
         stdout, _ = self.child([str(python), "-c", probe, str(prefix), *names], env)
         expected = {name: sha256((package / name).read_bytes()).hexdigest() for name in names}
         self.assertEqual(json.loads(stdout.splitlines()[-1]), expected)
@@ -128,7 +137,16 @@ print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for na
         recipe = self.root / "sources.toml"
         recipe.write_text('version=1\njob="spring"\nurls=["https://source.test/notes"]\n'
                           'languages=["en"]\nstudy_models=["example/study"]\n', encoding="utf-8")
-        self.assertEqual(json.loads(both(["blueprint", str(recipe)]))["job"], "spring")
+        preview = json.loads(both(["blueprint", str(recipe)]))
+        self.assertEqual(preview["job"], "spring")
+        self.assertEqual(preview["draft_template"]["template_sha256"], expected[PROMPT_ASSETS[0]])
+        self.assertEqual(preview["draft_template"]["schema_sha256"], expected[PROMPT_ASSETS[1]])
+        edited = self.root / "prompt.toml"
+        edited.write_bytes((package / PROMPT_ASSETS[0]).read_bytes() + b"\n# Trial wording\n")
+        trial = json.loads(both(["blueprint", str(recipe), "--template", str(edited)]))["draft_template"]
+        self.assertEqual(trial["template_version"], preview["draft_template"]["template_version"])
+        self.assertEqual(trial["template_sha256"], sha256(edited.read_bytes()).hexdigest())
+        self.assertNotEqual(trial["template_sha256"], preview["draft_template"]["template_sha256"])
         self.assertFalse((self.root / "blueprint").exists())
         template = str(self.root / "manual.csv")
         self.assertIn("starter row(s)", both(["manual", "template", str(example), template]))

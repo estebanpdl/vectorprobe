@@ -1,0 +1,2 @@
+src/vectorprobe/blueprint/templates/*.toml text eol=lf
+src/vectorprobe/blueprint/templates/*.schema.json text eol=lf
