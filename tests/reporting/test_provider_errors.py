@@ -109,7 +109,7 @@ class ProviderErrorTests(StudyCase):
                 dest = self.root / ("cells." + ext)
                 self.assertEqual(main(["export", "--latest-schema", str(directory), str(dest)]), 0)
                 row, = reader(dest)
-                self.assertEqual(int(row["schema_version"]), 9)
+                self.assertEqual(int(row["schema_version"]), 10)
                 self.assertEqual((row["provider_error_code"], row["error_class"]), ("image_content_policy_violation", "terminal"))
                 self.assertIn(row["upstream_error_code"], (None, CSV_NULL))
                 history = json.loads(row["attempts"]) if ext != "parquet" else row["attempts"]

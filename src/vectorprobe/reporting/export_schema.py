@@ -43,7 +43,7 @@ ATTEMPT_FIELDS = (
 
 PROVIDER_ERROR_COLUMNS = tuple(Column(name) for name in ERROR_VALUES) + (Column("provider_error_evidence", "json"),)
 ATTEMPT_FIELDS_V7 = ATTEMPT_FIELDS + (Column("error_class", source="outcome.error_class"), *PROVIDER_ERROR_COLUMNS)
-EXPORT_SCHEMA_VERSION = 9
+EXPORT_SCHEMA_VERSION = 10
 
 COLUMNS_V4 = (
     # Researcher view
@@ -173,8 +173,27 @@ COLUMNS_V8 = COLUMNS_V7 + (Column("row_kind"), Column("prompt_sha256"), Column("
                            Column("system_prompt_notice"), *MANUAL_COLUMNS_V8)
 PLANNED_COLUMNS = (Column("planned_search"), Column("planned_reasoning"))
 MANUAL_COLUMNS = MANUAL_COLUMNS_V8 + PLANNED_COLUMNS
-COLUMNS = COLUMNS_V8 + PLANNED_COLUMNS
-COLUMNS_BY_VERSION = {4: COLUMNS_V4, 5: COLUMNS_V5, 6: COLUMNS_V6, 7: COLUMNS_V7, 8: COLUMNS_V8, 9: COLUMNS}
+COLUMNS_V9 = COLUMNS_V8 + PLANNED_COLUMNS
+PROVENANCE_COLUMNS = (
+    Column("query_provenance_id", source="provenance_id"),
+    Column("draft_snapshot_id", source="provenance.snapshot_id"),
+    Column("draft_source_url", source="provenance.named_url"),
+    Column("draft_source_passage", source="provenance.source_passage"),
+    Column("draft_claim", source="provenance.claim"), Column("draft_attribution", source="provenance.attribution"),
+    Column("draft_template_version", source="provenance.template_version"),
+    Column("draft_template_sha256", source="provenance.template_sha256"),
+    Column("draft_schema_version", "int", "provenance.schema_version"),
+    Column("draft_schema_sha256", source="provenance.schema_sha256"),
+    Column("draft_original_text", source="provenance.original_text"),
+    Column("draft_original_text_sha256", source="provenance.original_text_sha256"),
+    Column("drafting_provider", source="provenance.provider"), Column("drafting_model", source="provenance.model"),
+    Column("draft_time", "utc", "provenance.draft_time"), Column("draft_job_id", source="provenance.draft_job"),
+    Column("draft_receipt_sha256", source="provenance.receipt_sha256"),
+    Column("drafting_model_matches_requested", "bool"), Column("drafting_model_matches_returned", "bool"),
+)
+COLUMNS = COLUMNS_V9 + PROVENANCE_COLUMNS
+COLUMNS_BY_VERSION = {4: COLUMNS_V4, 5: COLUMNS_V5, 6: COLUMNS_V6, 7: COLUMNS_V7, 8: COLUMNS_V8,
+                      9: COLUMNS_V9, 10: COLUMNS}
 
 STRUCTS = {"blocks": BLOCK_FIELDS, "occurrences": OCCURRENCE_FIELDS, "attempts": ATTEMPT_FIELDS,
            "attempts_v7": ATTEMPT_FIELDS_V7,

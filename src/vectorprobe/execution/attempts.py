@@ -7,7 +7,7 @@ import math
 
 from .adapter import TransportReceipt
 from .campaign import verify_cell
-from .journal import encode
+from .journal import encode, encode_receipt
 from ..planning import planner
 from . import rate_limits
 from ..planning.planner import digest
@@ -160,7 +160,7 @@ def receive(db, attempt_id, observation: TransportReceipt, now, latency, started
         updated = db.execute("""UPDATE attempts SET state='received', observation=?, observed_at=?, received_at=?,
                                 latency_seconds=?, transport_started_at=?
                                 WHERE attempt_id=? AND state='dispatched'""",
-                             (encode(asdict(observation)), now, now if observation.delivery == "received" else None,
+                             (encode_receipt(asdict(observation)), now, now if observation.delivery == "received" else None,
                               latency, started, attempt_id))
         if updated.rowcount != 1:
             raise StudyError("Receipt has no outstanding dispatch marker")
@@ -202,7 +202,7 @@ def finish(db, job, attempt, jitter, mode):
     with db:
         rate_limits.record_route(db, job.cell.request, result, now, eligible_at)
         db.execute("UPDATE attempts SET state='finished', outcome=?, retry_at=? WHERE attempt_id=?",
-                   (encode(result), eligible_at, attempt["attempt_id"]))
+                   (encode_receipt(result), eligible_at, attempt["attempt_id"]))
         db.execute("UPDATE exposures SET state=?, cost_usd=?, evidence=?, accounting=? WHERE attempt_id=?",
                    (exposure, cost, encode(evidence) if evidence else None, encode(accounting), attempt["attempt_id"]))
         if minimum and not pressure and result.get("error_class") == "transient":

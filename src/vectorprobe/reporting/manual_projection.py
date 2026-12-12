@@ -5,7 +5,7 @@ from hashlib import sha256
 from ..manual.evidence import evidence_availability
 from ..manual.publication import History
 from ..manual.records import NOTICE
-from .export_schema import COLUMNS, EXPORT_SCHEMA_VERSION, MANUAL_COLUMNS, SOURCE_COLUMNS, project_fields
+from .export_schema import COLUMNS, EXPORT_SCHEMA_VERSION, MANUAL_COLUMNS, PROVENANCE_COLUMNS, SOURCE_COLUMNS, project_fields
 
 
 def prompt_hash(prompt):
@@ -72,7 +72,7 @@ class ManualProjection:
                 record = revision.record
                 query = queries[record["query_id"]]
                 row = dict.fromkeys(field.name for field in COLUMNS)
-                row.update(project_fields(record, MANUAL_COLUMNS))
+                row.update(project_fields(record, MANUAL_COLUMNS + PROVENANCE_COLUMNS))
                 row.update(self.history.audit_fields(revision))
                 row.update(schema_version=EXPORT_SCHEMA_VERSION, row_kind="manual_observation", transport_mode="manual",
                            study_id=manifest["study_id"], run_id=manifest["run_id"], source_row=revision.source_row,

@@ -32,6 +32,18 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     parser_class = _AuthParser if auth else argparse.ArgumentParser
     parser = parser_class(prog="vectorprobe", description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
+    blueprint = commands.add_parser("blueprint", help="Preview, capture or verify named public sources",
+                                    allow_abbrev=False)
+    blueprint.add_argument("input", type=Path, metavar="INPUT")
+    blueprint.add_argument("--template", type=Path, metavar="PATH",
+                           help="Preview an edited study-prompt template, optionally with saved sources")
+    blueprint.add_argument("--approval", type=Path, metavar="FILE",
+                           help="Run or recover the exact drafting job authorized by this approval")
+    modes = blueprint.add_mutually_exclusive_group()
+    modes.add_argument("--capture-only", action="store_true", help="Fetch the recipe's named pages in a fresh job")
+    modes.add_argument("--saved-snapshots", action="store_true", help="Verify the existing job offline")
+    modes.add_argument("--draft", type=Path, metavar="SETTINGS",
+                       help="Preview drafting costs and messages for a saved capture")
     for name, desc in (("validate", "Check study inputs and compare campaign cells"),
                        ("estimate", "Estimate newly eligible work locally"),
                        ("run", "Admit new work and run the study's configured transport")):
@@ -139,6 +151,14 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
     def report_balance(mode, current):
         print(f"{mode} campaign | {format_balance(current)}")
     try:
+        if args.command == "blueprint":
+            if args.draft is not None:
+                from .blueprint.draft_run import run as run_draft
+                return run_draft(args.input, args.draft, args.template, args.approval, dispatch=dispatch)
+            if args.approval is not None:
+                raise StudyError("--approval requires --draft SETTINGS")
+            from .blueprint.jobs import run
+            return run(args.input, capture=args.capture_only, saved=args.saved_snapshots, template_path=args.template)
         if args.command == "manual":
             from .manual.publication import import_observations
             from .manual.tabular import write_template

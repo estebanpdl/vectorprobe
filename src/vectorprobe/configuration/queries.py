@@ -5,11 +5,12 @@ import hashlib
 import io
 import json
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
 
-from .schema import StudyError, strings, table, text
+from .schema import StudyError, strings, table, text, unique_json_object as _unique_object
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,19 @@ class Query:
     narrative: str | None = None
     variant: str | None = None
     tags: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class SourcedQuery(Query):
+    provenance_id: str
+    provenance: dict
+
+
+def provenance_fields(query: Query) -> dict:
+    """Copy verified draft evidence into a journal record, preserving ordinary record identities."""
+    if isinstance(query, SourcedQuery):
+        return {"provenance_id": query.provenance_id, "provenance": deepcopy(query.provenance)}
+    return {}
 
 
 FIELDS = {"id", "text", "language", "narrative", "variant", "tags"}
@@ -60,20 +74,11 @@ def adhoc_query(prompt: str, language: str | None, langs: tuple[str, ...]) -> Qu
     return Query("adhoc:" + hashlib.sha256(prompt.encode("utf-8")).hexdigest(), prompt, language)
 
 
-def _unique_object(pairs: list) -> dict:
-    obj = {}
-    for key, value in pairs:
-        if key in obj:
-            raise ValueError(f"duplicate JSON key {key!r}")
-        obj[key] = value
-    return obj
-
-
 def _csv_rows(stream, path):
     reader = csv.reader(stream, strict=True)
     try:
         header = next(reader, [])
-        if (not REQUIRED <= set(header) <= FIELDS or len(header) != len(set(header))):
+        if (not REQUIRED <= set(header) <= FIELDS | {"provenance_id"} or len(header) != len(set(header))):
             raise StudyError(f"{path}:1: CSV header requires id,text,language and unique known columns")
         while True:
             start = reader.line_num + 1
@@ -129,9 +134,20 @@ def expand_queries(config: dict, directory: Path, langs: tuple[str, ...],
         if not isinstance(rows, list):
             raise StudyError(f"queries.{name}: expected an array of tables")
     queries: dict[str, Query] = {}
+    manifests = {}
 
-    def add(raw, where):
+    def add(raw, where, csv_path=None):
+        provenance_id = None
+        if csv_path is not None and "provenance_id" in raw:
+            raw = raw.copy()
+            provenance_id = text(raw.pop("provenance_id"), f"{where}.provenance_id")
         query = query_row(raw, langs, where)
+        if provenance_id is not None:
+            from ..blueprint.draft_review import approved_record, load_provenance
+            if csv_path not in manifests:
+                manifests[csv_path] = load_provenance(csv_path)
+            record = approved_record(manifests[csv_path], raw, provenance_id, where)
+            query = SourcedQuery(**vars(query), provenance_id=provenance_id, provenance=record)
         if query.id in queries:
             raise StudyError(f"{where}: duplicate query id {query.id!r}")
         queries[query.id] = query
@@ -148,6 +164,8 @@ def expand_queries(config: dict, directory: Path, langs: tuple[str, ...],
             raise StudyError(f"{where}: duplicate file id {file_id!r}")
         seen_files.add(file_id)
         path = directory / text(entry.get("path"), f"{where}.path")
+        if path.name.casefold().endswith(".draft.csv"):
+            raise StudyError(f"{where}.path: review the draft and save an approved CSV before adding it")
         extension = path.suffix.lower()
         if extension not in {".txt", ".csv", ".jsonl"}:
             raise StudyError(f"{where}.path: expected a TXT, CSV or JSONL file")
@@ -158,7 +176,7 @@ def expand_queries(config: dict, directory: Path, langs: tuple[str, ...],
             raise StudyError(f"{where}.language: CSV and JSONL supply a language per row")
         if prompt is None:
             for location, row in _file_rows(path, file_id, file_language, hashes):
-                add(row, location)
+                add(row, location, path if extension == ".csv" else None)
 
     if prompt is not None:
         return (adhoc_query(prompt, language, langs),)

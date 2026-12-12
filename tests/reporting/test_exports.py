@@ -59,6 +59,10 @@ ui_reasoning_shown repetition observed_at observed_at_offset observer new_chat t
 custom_instructions account_context observer_outcome answer_text ui_message notes evidence_files input_sha256 input_format
 imported_at source_row observation_id observation_revision_id supersedes revision_number current_revision_id
 current_revision_number is_current_revision coverage_state manual_campaign_count planned_search planned_reasoning
+query_provenance_id draft_snapshot_id draft_source_url draft_source_passage draft_claim draft_attribution
+draft_template_version draft_template_sha256 draft_schema_version draft_schema_sha256 draft_original_text
+draft_original_text_sha256 drafting_provider drafting_model draft_time draft_job_id draft_receipt_sha256
+drafting_model_matches_requested drafting_model_matches_returned
 """.split()
 
 
@@ -110,7 +114,7 @@ class ExportTests(StudyCase):
             self.assertNotIn(marker, str(rows))
             for row, raw in zip(rows, expected):
                 attempt_id = row["attempt_id"] if row["attempt_id"] != CSV_NULL else None
-                self.assertEqual(int(row["schema_version"]), 9)
+                self.assertEqual(int(row["schema_version"]), 10)
                 self.assertEqual(raw["schema_version"], 1)
                 self.assertEqual(row["run_id"], raw["run_id"])
                 self.assertEqual((attempt_id, row["status"]), (raw["attempt_id"], raw["status"]))

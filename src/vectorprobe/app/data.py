@@ -14,7 +14,7 @@ import streamlit as st
 from ..auth.schema import AuthError
 from ..evidence.provider_errors import ERROR_FIELDS, ERROR_VALUES
 from ..reporting.export_schema import (
-    COLUMNS_BY_VERSION, COLUMNS_V4, EXPORT_SCHEMA_VERSION, MANUAL_COLUMNS, PLANNED_COLUMNS,
+    COLUMNS_BY_VERSION, COLUMNS_V4, EXPORT_SCHEMA_VERSION, MANUAL_COLUMNS, PLANNED_COLUMNS, PROVENANCE_COLUMNS,
 )
 from ..reporting.manual_projection import prompt_hash
 from .export_files import ExportError, ExportPair, Take, discover_exports
@@ -169,6 +169,8 @@ def _load(fingerprint):
                 cell.update(row_kind="api_cell", prompt_sha256=prompt_hash(cell.get("prompt")))
             elif cell["schema_version"] == 8:
                 cell.update(dict.fromkeys(c.name for c in PLANNED_COLUMNS))
+            if cell["schema_version"] < 10:
+                cell.update(dict.fromkeys(c.name for c in PROVENANCE_COLUMNS))
             kind = cell["row_kind"]
             if (cell["schema_version"] >= 8 and kind != "manual_coverage"
                     and cell["prompt_sha256"] != prompt_hash(cell.get("prompt"))):

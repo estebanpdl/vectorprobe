@@ -32,12 +32,19 @@ def decode_cell(data: str) -> Cell:
     coord = fields["coordinate"]
     fields["coordinate"] = planner.coordinate(**coord)
     fields["tags"] = tuple(fields["tags"])
-    return Cell(Admission(**fields), value["request"], value["endpoint_explicit"])
+    admission_type = planner.SourcedAdmission if "provenance_id" in fields else Admission
+    return Cell(admission_type(**fields), value["request"], value["endpoint_explicit"])
 
 
 def verify_cell(cell: Cell, *, active: bool):
     admission, request = cell.admission, cell.request
     coord = admission.coordinate
+    if isinstance(admission, planner.SourcedAdmission):
+        source = admission.provenance
+        if (not isinstance(source, dict) or coord.query_id != f"q-{admission.provenance_id}" or
+                planner.digest("draft-provenance", source) != admission.provenance_id or
+                (admission.language, admission.variant) != (source.get("language"), source.get("variant"))):
+            raise StudyError(f"Saved query provenance mismatch for {admission.job_id}")
     if (research_digest(request) != admission.request_digest or
         (coord.provider, coord.requested_model, coord.search_requested) !=
         (request["provider"], request["model"], request["web_search"]) or
@@ -214,7 +221,7 @@ def _check_location_growth(retained, additions):
                              "Use a new run.key to admit the new search location wire.")
 
 
-def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
+def compare(plan: Plan, campaign: Campaign, db=None, *, budget=None) -> Preview:
     mode = campaign.manifest.get("transport_mode", plan.study.transport or "fake")
     if mode not in ("fake", "direct") or (plan.study.transport is not None and plan.study.transport != mode):
         raise StudyError("A change of transport requires a new run key or output directory")
@@ -265,7 +272,7 @@ def compare(plan: Plan, campaign: Campaign, db=None) -> Preview:
     _check_location_growth(active.values(), additions)
     previous = campaign.manifest.get("policy", {}).get("budget", {})
     return Preview(comparison, additions, upgrades, [*active.values(), *additions], mode,
-                   previous.get("max_usd"), proposed_budget(plan, previous), balance(db))
+                   previous.get("max_usd"), proposed_budget(plan, previous) if budget is None else budget, balance(db))
 
 
 def preview(plan: Plan) -> Preview:
@@ -290,6 +297,8 @@ def _manifest(plan, campaign, view):
     changes = view.additions + view.upgrades
     if not campaign.revision:
         version = EXPORT_SCHEMA_VERSION
+    elif any(isinstance(c.admission, planner.SourcedAdmission) for c in changes):
+        version = max(version, 10)
     elif any("search_location" in c.request for c in changes):
         version = max(version, 6)
     elif any("gateway_pool" in c.request for c in changes):
@@ -301,8 +310,8 @@ def _manifest(plan, campaign, view):
             "input_hashes": plan.study.input_hashes, "cells": [asdict(c) for c in view.cells]}
 
 
-def admit(db, plan, campaign, view, now, fault):
-    require_dispatch(db)
+def admit(db, plan, campaign, view, now, fault, *, drafting=False):
+    require_dispatch(db, drafting=drafting)
     if view.transport == "direct" and view.budget.get("max_usd") is not None:
         for cell in view.upgrades:
             if snapshot(view.budget["catalog"], cell.request)["entry"] is None:

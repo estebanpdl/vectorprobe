@@ -67,13 +67,31 @@ A study-directory export also includes surfaces declared in `[gui]`, even before
 
 Use scheduled API cells for API coverage and the distinct manual coverage rows for each GUI surface. The GUI procedure has no scheduled cells or API budget.
 
+## Approved query provenance
+
+Schema 10 carries the following nullable fields on each API cell and manual observation imported from a reviewed draft. The values come from the journal. Ordinary questions, coverage rows and historical records without saved provenance have nulls throughout. Answer citations and GUI sources continue to use the companion sources table.
+
+| Fields | Meaning |
+| --- | --- |
+| `query_provenance_id`, `draft_snapshot_id` | SHA-256 identifiers for the verified candidate record and immutable source snapshot. The provenance ID indexes the paired review manifest. |
+| `draft_source_url`, `draft_source_passage` | The operator-named URL and exact passage used to produce the candidate. |
+| `draft_claim`, `draft_attribution` | The claim extracted from that passage and its speaker or source when recorded. |
+| `draft_template_version`, `draft_template_sha256`, `draft_schema_version`, `draft_schema_sha256` | Version and digest of Vectorprobe’s drafting prompt template and its output schema. The schema version is an integer. |
+| `draft_original_text`, `draft_original_text_sha256` | Candidate wording before human review and SHA-256 of its UTF-8 bytes. Compare with `prompt` and `prompt_sha256` for the effective study wording. |
+| `drafting_provider`, `drafting_model`, `draft_time` | Provider and literal model ID selected for drafting, and the UTC receipt time. |
+| `draft_job_id`, `draft_receipt_sha256` | Identifiers for the original drafting job and its sealed receipt. |
+| `drafting_model_matches_requested` | Whether the API cell requests the same provider and model as the drafter. Can be known before dispatch. |
+| `drafting_model_matches_returned` | Whether the selected receipt reports the drafting model. A full ID in the version field can establish a match. A differing version string alone leaves this flag null. |
+
+For both flags, `true` means the recorded identifiers match and `false` means comparable identifiers differ. Missing identities, manual display labels and gateway model names without a vendor prefix yield null. Comparisons ignore casing and recognize a vendor-qualified OpenRouter ID and its native provider spelling. Model families, dated variants and aliases are never expanded. Filter either flag for `true` to find overlap after the study model set changes.
+
 ## Researcher view
 
 The following sections describe API receipts. Export schema version 4 adds the OpenRouter search settings from the saved request and the engines reported in the receipt. Source counts and ordered lists follow the conditions and outcome. CSV, XLSX and Parquet use the same ordered fields and retain the campaign’s original admission order.
 
 Later schema 4 writers append `listed_route_precision` after `attempts`. It records a recognized precision suffix on the preferred OpenRouter endpoint in the dated snapshot. Earlier schema 4 tables omit this column.
 
-Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. Schema 8 adds manual observations and coverage. Schema 9 adds instructed GUI settings to the cell table. New campaigns, manual exports and combined study exports use schema 9. Single dispatch campaigns retain their saved schema by default, including historical schemas 4 through 8. Pass `--latest-schema` to project those journals into the current columns. A compatible addition with search location advances older admissions to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
+Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. Schema 8 adds manual observations and coverage. Schema 9 adds instructed GUI settings. Schema 10 appends approved query provenance. New campaigns, manual exports and combined study exports use schema 10. Single dispatch campaigns retain their saved schema by default, including schemas 4 through 9. Pass `--latest-schema` to project those journals into the current columns. Admitting a new sourced cell advances an older campaign to schema 10. A compatible addition with search location advances it to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
 
 | Schema 6 column | Interpretation |
 | --- | --- |

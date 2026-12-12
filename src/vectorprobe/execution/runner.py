@@ -29,7 +29,7 @@ def no_fault(point):
     pass
 
 
-def _record_call(directory, attempt_id, transport, wire, clock, fault, handoff):
+def _record_call(directory, attempt_id, transport, wire, clock, fault, handoff, journal_filename="journal.sqlite"):
     try:
         started, start = clock.now(), clock.monotonic()
     except BaseException as exc:
@@ -43,7 +43,7 @@ def _record_call(directory, attempt_id, transport, wire, clock, fault, handoff):
     # transaction on BUSY (including BUSY_SNAPSHOT) without replaying transport.
     while True:
         try:
-            with connect(directory) as db:
+            with connect(directory, filename=journal_filename) as db:
                 attempts.receive(db, attempt_id, observed, received, latency, started)
             break
         except sqlite3.OperationalError as exc:
@@ -54,7 +54,8 @@ def _record_call(directory, attempt_id, transport, wire, clock, fault, handoff):
 
 
 class Scheduler:
-    def __init__(self, db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials):
+    def __init__(self, db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
+                 *, journal_filename="journal.sqlite"):
         self.db, self.campaign, self.transport = db, campaign, transport
         self.directory = directory
         self.clock, self.fault = clock, fault
@@ -63,6 +64,7 @@ class Scheduler:
         self.mode = campaign.manifest["transport_mode"]
         self.dispatch, self.on_stop = dispatch, on_stop
         self.credentials = credentials
+        self.journal_filename = journal_filename
         self.maximum = self.policy["operations"]["max_in_flight"]
         self.deadline = clock.monotonic() + self.policy["operations"]["retry_window_seconds"]
         self.active = Counter()
@@ -127,7 +129,8 @@ class Scheduler:
         attempts.mark_dispatched(self.db, attempt_id, now, max(0, self.clock.monotonic() - queued))
         self.fault("after_dispatch_marker")
         handoff = Future()
-        future = pool.submit(_record_call, self.directory, attempt_id, transport, wire, self.clock, self.fault, handoff)
+        future = pool.submit(_record_call, self.directory, attempt_id, transport, wire, self.clock, self.fault,
+                             handoff, self.journal_filename)
         self.starts[job.provider].append(handoff.result())
         self.running[future] = (job, work)
         self.active[job.provider] += 1

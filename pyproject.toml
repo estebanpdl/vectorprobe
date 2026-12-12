@@ -22,6 +22,17 @@ dependencies = [
     "pyarrow==26.0.1",
     "XlsxWriter==3.3.4",
     "openpyxl==3.1.5",
+    "jsonschema==4.26.0",
+    "trafilatura==2.4.0",
+    "playwright==1.66.0",
+    "courlan==1.5.0",
+    "dateparser==1.5.1",
+    "greenlet==3.5.6",
+    "htmldate==1.11.0",
+    "lxml==6.2.1",
+    "pytz==2026.6",
+    "regex==2026.12.10",
+    "tzlocal==5.4.5",
     "tzdata; sys_platform == 'win32'",
 ]
 
@@ -35,5 +46,6 @@ app = ["streamlit==1.66.1", "pandas==3.0.6"]
 where = ["src"]
 
 [tool.setuptools.package-data]
+"vectorprobe.blueprint" = ["templates/*.toml", "templates/*.schema.json"]
 "vectorprobe.resources" = ["pricing/*.json", "openrouter/*.json"]
 "vectorprobe.app.streamlit_app" = [".streamlit/config.toml", "theme/*.css", "static/fonts/*.woff2", "static/fonts/LICENSES/*.txt"]

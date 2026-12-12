@@ -182,6 +182,8 @@ def validate_record(values: dict[str, str], queries: dict[str, dict], number: in
     # Missing instructions stay absent from the content fingerprint of historical records.
     row = {name: values[name] or None for name in REQUIRED_FIELDS}
     row.update(assignments)
+    if query and "provenance_id" in query:
+        row.update(provenance_id=query["provenance_id"], provenance=query["provenance"])
     row["prompt_sha256"] = values["prompt_sha256"].lower()
     if values["verbatim_paste_attested"].lower() not in {"yes", "true"}:
         error("verbatim_paste_attested", "confirm the verbatim paste with yes")

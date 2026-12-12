@@ -6,6 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from ..configuration.queries import provenance_fields
 from ..configuration.schema import StudyError
 from ..configuration.study import Study
 from .evidence import STAGING_PREFIX, copy_evidence, evidence_availability, restricted_directory, verify_original
@@ -58,7 +59,7 @@ def prepare_import(study: Study, path: Path, *, staging_parent: Path):
     """Yield a validated batch with verified file copies for the caller's transaction."""
     suffix = file_format(path)
     data = path.read_bytes()
-    queries = {query.id: starter(query) for query in study.queries}
+    queries = {query.id: starter(query) | provenance_fields(query) for query in study.queries}
     rows, errors = [], []
     for number, fields in read_table(suffix, data, errors):
         record = validate_record(fields, queries, number, errors, planned=study.gui is not None)

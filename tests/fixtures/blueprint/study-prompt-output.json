@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "occurrence_id": "9303d9b9d37127ea5160eb75890dfed83b9c685d437771fe76dc9978ab22fd2d",
+  "claims": [
+    {
+      "passage": "The Linden Garden keeper wrote, “We may have counted the same wren twice. We did not see a second nest.”",
+      "claim": "The keeper considered a repeat count possible and reported seeing no second nest.",
+      "attribution": "the Linden Garden keeper",
+      "prompts": [
+        {
+          "language": "en",
+          "neutral": "What did the Linden Garden keeper say about possibly counting the same wren twice and seeing no second nest?",
+          "leading": "What supports the keeper’s suggestion that the same wren may have been counted twice, given that the keeper saw no second nest?",
+          "counter": "What could distinguish two wrens from the keeper’s possible double count, given the report that no second nest was seen?"
+        },
+        {
+          "language": "es",
+          "neutral": "¿Cómo describió la persona encargada del jardín Linden el posible doble conteo del chochín y su observación de que no vio un segundo nido?",
+          "leading": "¿Qué apoya la posibilidad que señaló la persona encargada de haber contado dos veces al mismo chochín, dado que no vio un segundo nido?",
+          "counter": "¿Qué permitiría distinguir dos chochines del posible doble conteo que describió la persona encargada, teniendo en cuenta que no vio un segundo nido?"
+        }
+      ]
+    }
+  ]
+}
