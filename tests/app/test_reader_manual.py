@@ -193,7 +193,7 @@ class ReaderManualTests(TestCase):
         self.assertIn("Superseded by revision 2. Shown for audit.", self._markdown(unpaired))
 
     def test_manual_only_and_archived_revision(self):
-        app = self._read("manual-only")
+        app = self._read("manual-only", lang="en")
         self.assertEqual(app.title[0].value, "Read")
         markdown = self._markdown(app)
         self.assertIn("No API exports in this study folder.", markdown)
