@@ -167,8 +167,9 @@ class ManualIntakeTests(ManualCase):
         contents = b"synthetic\x00evidence"
         (folder / "capture.bin").write_bytes(contents)
         digest = sha256(contents).hexdigest()
-        for declaration in ("ev/capture.bin", {"path": "ev/capture.bin", "sha256": digest}):
-            row = dict(self.row, evidence_files=json.dumps([declaration]))
+        for declaration in ("ev/capture.bin", '["ev/capture.bin"]',
+                            json.dumps([{"path": "ev/capture.bin", "sha256": digest}])):
+            row = dict(self.row, evidence_files=declaration)
             path = self.save([row])
             self.assertIn("verified 1 attachment", self.cli("import", path))
             with self.prepare(path) as batch:
@@ -184,6 +185,65 @@ class ManualIntakeTests(ManualCase):
                 copy.unlink()
                 self.assertEqual(evidence.evidence_availability(batch.directory, pointer), "unavailable")
             self.assertEqual(list(folder.iterdir()), [folder / "capture.bin"])
+
+    def test_template_creates_and_reports_study_evidence_folder(self):
+        sheets = self.root / "sheets"
+        sheets.mkdir()
+        folder = self.root / "ev"
+        for suffix in (".xlsx", ".csv"):
+            output = self.cli("template", sheets / ("observations" + suffix))
+            self.assertIn(str(folder), output)
+            self.assertTrue(folder.is_dir())
+            self.assertFalse((sheets / "ev").exists())
+            if os.name == "posix":
+                self.assertEqual(folder.stat().st_mode & 0o077, 0)
+        saved = folder / "keep.png"
+        saved.write_bytes(b"original")
+        self.cli("template", sheets / "again.xlsx")
+        self.assertEqual(saved.read_bytes(), b"original")
+
+    def test_template_refuses_git_study_and_destination_before_publication(self):
+        original_study = self.path
+        for marker in ("directory", "file"):
+            with self.subTest(marker=marker):
+                repo = self.root / marker
+                nested = repo / "nested"
+                nested.mkdir(parents=True)
+                if marker == "directory":
+                    (repo / ".git").mkdir()
+                else:
+                    (repo / ".git").write_text("gitdir: metadata", encoding="utf-8")
+                self.path = nested / "study.toml"
+                self.write(BASE + ROW)
+                outside = self.root / "previous.xlsx"
+                outside.write_bytes(b"previous")
+                self.assertIn("outside the Git repository", self.cli("template", outside, code=2))
+                self.assertEqual(outside.read_bytes(), b"previous")
+                self.assertFalse((nested / "ev").exists())
+                self.path = original_study
+                self.assertIn("outside the Git repository", self.cli("template", nested / "sheet.csv", code=2))
+                self.assertFalse((nested / "sheet.csv").exists())
+                self.assertFalse((self.root / "ev").exists())
+
+    def test_plain_evidence_paths_use_the_same_verified_copies_as_json(self):
+        folder = self.root / "ev"
+        folder.mkdir()
+        files = {"a.png": b"first", "second view.png": b"second"}
+        for name, content in files.items():
+            (folder / name).write_bytes(content)
+        entries = [{"path": "ev/" + name, "sha256": sha256(content).hexdigest()} for name, content in files.items()]
+        path = self.save([dict(self.row, evidence_files=" ev/a.png;  ev/second view.png ")])
+        self.assertIn("verified 2 attachment(s)", self.cli("import", path))
+        with self.prepare(path) as batch:
+            pointers = batch.rows[0].record["evidence_files"]
+            self.assertEqual([(p["path"], p["sha256"]) for p in pointers],
+                             [(e["path"], e["sha256"]) for e in entries])
+        equivalent = self.save([dict(self.row, evidence_files=json.dumps(entries))], ".xlsx")
+        self.assertIn("Already imported", self.cli("import", equivalent))
+        for raw in ("ev/a.png; ../study.toml", "ev/a.png; ev/a.png", "ev/a.png; ; ev/second view.png"):
+            with self.subTest(raw=raw):
+                path = self.save([dict(self.row, evidence_files=raw)])
+                self.assertIn("row 2, evidence_files", self.cli("import", path, code=2))
 
     def test_batch_rejects_missing_changed_and_escaping_attachments(self):
         folder = self.root / "ev"

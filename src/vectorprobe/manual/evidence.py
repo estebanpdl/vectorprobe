@@ -24,12 +24,24 @@ def _direct_path(path: Path):
     return info
 
 
-def restricted_directory(path: Path) -> Path:
-    path = path.absolute()
-    if not stat.S_ISDIR(_direct_path(path).st_mode):
-        raise StudyError("expected an existing restricted evidence directory")
+def require_outside_git(path: Path) -> None:
     if any((parent / ".git").exists() for parent in (path, *path.parents)):
-        raise StudyError("keep manual evidence outside the Git repository")
+        raise StudyError(f"keep manual collection files outside the Git repository: {path}")
+
+
+def restricted_directory(path: Path, *, create: bool = False) -> Path:
+    path = path.absolute()
+    try:
+        info = _direct_path(path)
+    except FileNotFoundError:
+        if not create:
+            raise
+        require_outside_git(path.parent)
+        path.mkdir(mode=0o700, exist_ok=True)
+        info = _direct_path(path)
+    if not stat.S_ISDIR(info.st_mode):
+        raise StudyError("expected an existing restricted evidence directory")
+    require_outside_git(path)
     return path
 
 

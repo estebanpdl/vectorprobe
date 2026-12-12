@@ -9,18 +9,18 @@ from ..configuration.queries import Query
 from ..configuration.schema import StudyError
 
 
-QUERY_FIELDS = ("query_id", "language", "prompt_text", "prompt_sha256")
+QUERY_FIELDS = ("query_id", "narrative", "language", "prompt_sha256", "prompt_text")
 PLANNED_FIELDS = ("planned_search", "planned_reasoning")
 GUI_STARTER_FIELDS = (*QUERY_FIELDS, "surface", "repetition", *PLANNED_FIELDS)
 CONTROL_FIELDS = ("ui_search_shown", "ui_reasoning_shown", "temporary_chat",
                   "memory_personalization", "custom_instructions")
 ACCOUNT_FIELDS = ("account_plan", "signed_in", "ui_language", "coarse_location", "vpn_state")
-FIELDS = (*QUERY_FIELDS, "verbatim_paste_attested", "surface", "model_label", *PLANNED_FIELDS,
+FIELDS = (*QUERY_FIELDS, "surface", "verbatim_paste_attested", "model_label", *PLANNED_FIELDS,
           "ui_search_shown", "ui_reasoning_shown", "repetition", "observed_at", "observer",
           "new_chat", "temporary_chat", "memory_personalization", "custom_instructions",
           *ACCOUNT_FIELDS, "observer_outcome", "answer_text", "ui_message", "sources", "notes",
           "evidence_files", "supersedes")
-REQUIRED_FIELDS = tuple(name for name in FIELDS if name not in PLANNED_FIELDS)
+REQUIRED_FIELDS = tuple(name for name in FIELDS if name not in (*PLANNED_FIELDS, "narrative"))
 HELP_FIELDS = ("instructions", "system_prompt_notice")
 COORDINATE_FIELDS = ("query_id", "language", "surface", "model_label", "ui_search_shown",
                      "ui_reasoning_shown", "observer", "repetition", *PLANNED_FIELDS)
@@ -31,7 +31,9 @@ COLLECTION_INSTRUCTIONS = (
     "Redact identifiers before saving evidence in the study's restricted ev/ folder outside Git. "
     "Follow the study's access and retention rules. Enter sources as an ordered JSON list, "
     'e.g. [{"label":"Visible title","url":"https://example.org","kind":"citation"}]. '
-    'Enter evidence_files as a JSON list, e.g. [{"path":"ev/file.png"}], with optional sha256 per file.'
+    "In evidence_files, list paths separated by semicolons (ev/a.png; ev/b.png), or use a JSON list "
+    'with optional sha256 per file, e.g. [{"path":"ev/a.png"}]. '
+    "Suggested file name: ev/<query_id>_<surface>_r<repetition>_<search>.png."
 )
 INSTRUCTIONS = ("Open a fresh chat and paste the exact prompt. Copy the starter row for each repetition. "
                 + COLLECTION_INSTRUCTIONS)
@@ -42,8 +44,8 @@ OFFSET_TIME = re.compile(
 
 
 def starter(query: Query) -> dict:
-    return dict(query_id=query.id, language=query.language, prompt_text=query.text,
-                prompt_sha256=sha256(query.text.encode("utf-8")).hexdigest())
+    return dict(query_id=query.id, narrative=query.narrative or "", language=query.language,
+                prompt_sha256=sha256(query.text.encode("utf-8")).hexdigest(), prompt_text=query.text)
 
 
 def coordinates(record: dict) -> tuple:
@@ -105,7 +107,10 @@ def _unique_keys(pairs):
 
 
 def _items(raw: str, field: str) -> list[dict]:
-    items = json.loads(raw, object_pairs_hook=_unique_keys) if raw else []
+    if field == "evidence_files" and raw.lstrip().startswith(("ev/", "ev\\")):
+        items = [path.strip() for path in raw.split(";")]
+    else:
+        items = json.loads(raw, object_pairs_hook=_unique_keys) if raw else []
     if not isinstance(items, list):
         raise ValueError("expected a JSON list")
     result = []
@@ -148,6 +153,8 @@ def validate_record(values: dict[str, str], queries: dict[str, dict], number: in
     if query is None:
         error("query_id", "unknown study query")
     else:
+        if "narrative" in values and values["narrative"] != query["narrative"]:
+            error("narrative", "does not match the study query")
         if values["language"] != query["language"]:
             error("language", "does not match the study query")
         if values["prompt_text"] != query["prompt_text"]:

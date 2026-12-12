@@ -10,11 +10,12 @@ from zipfile import BadZipFile, ZipFile
 from ..configuration.queries import csv_field_capacity
 from ..configuration.schema import StudyError
 from ..reporting.export_xlsx import MAX_ROWS, MAX_TEXT_UNITS
-from .records import FIELDS, HELP_FIELDS, NOTICE, REQUIRED_FIELDS, starter, template_instructions
+from .evidence import require_outside_git, restricted_directory
+from .records import FIELDS, HELP_FIELDS, NOTICE, PLANNED_FIELDS, REQUIRED_FIELDS, starter, template_instructions
+from .template_xlsx import SHEET, write_xlsx
 
 
 HEADERS = (*FIELDS, *HELP_FIELDS)
-SHEET = "Observations"
 
 
 def file_format(path):
@@ -22,24 +23,6 @@ def file_format(path):
     if suffix not in {".csv", ".xlsx"}:
         raise StudyError("manual observations require a UTF-8 .csv or .xlsx file")
     return suffix
-
-
-def _xlsx_template(stream, headers, rows):
-    import xlsxwriter
-
-    with xlsxwriter.Workbook(stream, {"in_memory": True, "strings_to_urls": False,
-                                      "strings_to_formulas": False}) as book:
-        sheet = book.add_worksheet(SHEET)
-        style = book.add_format({"num_format": "@"})
-        sheet.set_column(0, len(headers) - 1, 22, style)
-        sheet.freeze_panes(1, 2)
-        for number, values in enumerate(rows):
-            for column, value in enumerate(values):
-                if not value:
-                    continue
-                if len(value.encode("utf-16-le")) > 2 * MAX_TEXT_UNITS:
-                    raise StudyError(f"row {number + 1}, {headers[column]}: exceeds Excel's cell limit; use CSV")
-                sheet.write_string(number, column, value)
 
 
 def _starter_rows(study):
@@ -62,10 +45,11 @@ def write_template(study, path: Path) -> int:
     if suffix == ".xlsx" and count >= MAX_ROWS:
         raise StudyError("the study exceeds the Excel row limit; use CSV")
     instructions = template_instructions(count if study.gui is not None else None)
-    headers = HEADERS if study.gui is not None else (*REQUIRED_FIELDS, *HELP_FIELDS)
+    headers = HEADERS if study.gui is not None else tuple(name for name in HEADERS if name not in PLANNED_FIELDS)
+    require_outside_git(path.parent.resolve())
+    restricted_directory(study.source_path.parent / "ev", create=True)
 
     def rows():
-        yield headers
         for row in _starter_rows(study):
             row["instructions"] = instructions
             row["system_prompt_notice"] = NOTICE if study.system_prompt is not None else ""
@@ -76,10 +60,12 @@ def write_template(study, path: Path) -> int:
     try:
         if suffix == ".csv":
             with temporary.open("w", encoding="utf-8", newline="") as stream:
-                csv.writer(stream).writerows(rows())
+                writer = csv.writer(stream)
+                writer.writerow(headers)
+                writer.writerows(rows())
         else:
             with temporary.open("wb") as stream:
-                _xlsx_template(stream, headers, rows())
+                write_xlsx(stream, headers, rows())
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
