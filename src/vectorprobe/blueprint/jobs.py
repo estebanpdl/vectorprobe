@@ -81,7 +81,8 @@ def capture_job(recipe, collector):
     receipts = _new_directory(root / "receipts")
     entries = []
     seen = {}
-    for index, url in enumerate(recipe.urls, 1):
+    for index, source in enumerate(recipe.sources, 1):
+        url = source.url
         if url not in seen:
             receipt, snapshot = collector.collect(url)
             if snapshot:
@@ -92,7 +93,7 @@ def capture_job(recipe, collector):
             protection.sync_directory(receipts)
             seen[url] = dict(named_url=url, receipt=filename, receipt_sha256=digest,
                              outcome=receipt["outcome"], snapshot_id=receipt.get("snapshot_id"))
-        entries.append(dict(entry=index, **seen[url]))
+        entries.append(dict(entry=index, **seen[url], languages=list(source.languages), narrative=source.narrative))
     manifest = dict(version=1, recipe=recipe.preview(), completed_at=utc_now(), entries=entries)
     digest = _write(root / "job.json", _bytes(manifest))
     # This seal is written last. A stopped job can never be mistaken for a complete replay.
@@ -128,13 +129,16 @@ def verified_job(recipe, *, keep_text=False):
             raise StudyError("saved job does not match this recipe")
         _read(root / "recipe.toml", recipe.preview()["recipe_sha256"])
         entries = manifest.get("entries")
-        if not isinstance(entries, list) or len(entries) != len(recipe.urls):
+        if not isinstance(entries, list) or len(entries) != len(recipe.sources):
             raise StudyError("incomplete named URL receipt list")
         seen = {}
         sources = {}
-        for index, (url, entry) in enumerate(zip(recipe.urls, entries), 1):
+        for index, (source, entry) in enumerate(zip(recipe.sources, entries), 1):
+            url = source.url
             if not isinstance(entry, dict) or entry.get("entry") != index or entry.get("named_url") != url:
                 raise StudyError("named URL receipt order differs from the recipe")
+            if entry.get("languages") != list(source.languages) or entry.get("narrative") != source.narrative:
+                raise StudyError("named URL metadata differs from the recipe")
             reference = {k: entry.get(k) for k in ("receipt", "receipt_sha256", "outcome", "snapshot_id")}
             if url in seen:
                 if reference != seen[url]:
@@ -151,7 +155,7 @@ def verified_job(recipe, *, keep_text=False):
                 identity = receipt.get("snapshot_id")
                 _, narrative = read_snapshot(root, identity, url)
                 if keep_text:
-                    sources[identity] = narrative
+                    sources[identity] = (narrative, source.languages)
             elif receipt.get("snapshot_id") is not None:
                 raise StudyError("unsuccessful URL receipt points to a snapshot")
             seen[url] = reference
@@ -163,6 +167,12 @@ def verified_job(recipe, *, keep_text=False):
 def replay_job(recipe):
     manifest, _ = verified_job(recipe)
     return manifest
+
+
+def draft_inputs(recipe, template):
+    manifest, sources = verified_job(recipe, keep_text=True)
+    prompts = [template.render(identity, body, tags) for identity, (body, tags) in sources.items()]
+    return manifest, prompts
 
 
 def run(path, *, capture=False, saved=False, template_path=None):
@@ -181,10 +191,8 @@ def run(path, *, capture=False, saved=False, template_path=None):
             manifest = replay_job(recipe)
         else:
             template = load_template(template_path)
-            manifest, sources = verified_job(recipe, keep_text=True)
-            extra = dict(draft_template=template.identity(), draft_inputs=[
-                template.render(identity, narrative, recipe.languages).preview()
-                for identity, narrative in sources.items()])
+            manifest, prompts = draft_inputs(recipe, template)
+            extra = dict(draft_template=template.identity(), draft_inputs=[prompt.preview() for prompt in prompts])
     else:
         template = load_template(template_path)
         preview = dict(**recipe.preview(), draft_template=dict(**template.identity(), system=template.system,

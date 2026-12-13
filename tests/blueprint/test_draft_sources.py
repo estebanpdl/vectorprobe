@@ -1,11 +1,17 @@
 import json
+from dataclasses import replace
 from shutil import copyfile
 
+from tests.support import forbid_provider_key_reads
 from tests.support.blueprint_models import DRAFT_STUDY
 from vectorprobe.blueprint.draft_plan import propose
+from vectorprobe.blueprint.jobs import capture_job, replay_job
+from vectorprobe.blueprint.recipe import load_recipe
 from vectorprobe.configuration.schema import StudyError
 from vectorprobe.configuration.study import load_study
-from vectorprobe.planning.planner import digest
+from vectorprobe.execution.campaign import verify_cell
+from vectorprobe.planning.planner import compile_plan, digest
+from .fixtures import ARTICLE, PAGE, WORDS, result as page_result
 from .test_draft import DraftCase, response, sdk
 
 
@@ -16,8 +22,78 @@ class DraftSourceTests(DraftCase):
         copyfile(result["draft_csv"], self.approved)
         copyfile(result["manifest"], self.manifest)
         self.study = self.folder / "study.toml"
-        self.study.write_text(DRAFT_STUDY + '\n[[queries.files]]\nid="reviewed"\npath="selected.csv"\n', "utf-8")
+        config = DRAFT_STUDY.replace('["en", "es"]', '["en", "es", "ru"]')
+        self.study.write_text(config + '\n[[queries.files]]\nid="reviewed"\npath="selected.csv"\n', "utf-8")
         return load_study(self.study)
+
+    def test_source_languages_and_local_narrative_survive_the_review_round_trip(self):
+        label = "Flower counts, весна"
+        tagged = f'{{url="{PAGE}", languages=["en","ru"], narrative="{label}"}}'
+        self.path.write_text(f'version=1\njob="garden"\nlanguages=["es"]\n'
+                             f'urls=[{tagged}, "{PAGE}/two", {tagged}]\n', "utf-8")
+        recipe = load_recipe(self.path)
+        for url in recipe.urls:
+            self.wire.responses[url] = page_result(ARTICLE)
+        capture_job(recipe, self.collector(recipe))
+        self.assertEqual(self.wire.counts[PAGE], 1)
+        self.assertEqual(recipe.preview()["urls"][0]["narrative"], label)
+        for old, new in ((label, "Another label"), ('"ru"', '"fr"')):
+            self.path.write_bytes(recipe.source.replace(old.encode(), new.encode()))
+            edited = load_recipe(self.path)
+            self.assertNotEqual(edited.preview()["recipe_sha256"], recipe.preview()["recipe_sha256"])
+            with self.assertRaisesRegex(StudyError, "does not match"):
+                replay_job(edited)
+        self.path.write_bytes(recipe.source)
+        template = self.folder / "paired.toml"
+        template.write_text('''version="two"
+schema_version=1
+variants=["neutral","leading"]
+system="Write a neutral and a leading question."
+message="$narrative"
+''', "utf-8")
+        with forbid_provider_key_reads():
+            code, stdout, error = self.cli("--saved-snapshots", "--template", template)
+            self.assertEqual(code, 0, error)
+            preview = json.loads(stdout)
+            proposal = propose(recipe, self.settings, template)
+        self.assertEqual(preview["draft_inputs"], proposal.preview()["messages"])
+        self.assertEqual([m["languages"] for m in preview["draft_inputs"]], [["en", "ru"], ["es"]])
+        self.assertEqual(proposal.scope["planned_calls"], 2)
+        self.approve(proposal)
+
+        def dispatch(req, credential, **kwargs):
+            self.assertNotIn(label, req["system_prompt"] + req["prompt"])
+            self.assertEqual(json.loads(req["prompt"]), WORDS)
+            answer = json.loads(response(req))
+            for group in answer["claims"][0]["prompts"]:
+                group.pop("counter")
+            return sdk(json.dumps(answer), req)
+
+        result = self.run_draft(proposal, dispatch)
+        study = self.import_pair(result)
+        self.assertEqual([(q.language, q.narrative, q.variant) for q in study.queries],
+                         [(lang, name, variant) for lang, name in (("en", label), ("ru", label), ("es", None))
+                          for variant in ("neutral", "leading")])
+        manifest = json.loads(self.manifest.read_bytes())
+        self.assertEqual([s["narrative"] for s in manifest["sources"]], [label, None, label])
+        for query in study.queries:
+            self.assertEqual(manifest["provenance"][query.provenance_id]["narrative"], query.narrative)
+        cell = compile_plan(study).cells[0]
+        verify_cell(cell, active=True)
+        with self.assertRaisesRegex(StudyError, "provenance mismatch"):
+            verify_cell(replace(cell, admission=replace(cell.admission, narrative="Other")), active=False)
+        self.approved.write_text(self.approved.read_text("utf-8").replace(label, "Changed"), "utf-8")
+        with self.assertRaisesRegex(StudyError, "mismatched source row"):
+            load_study(self.study)
+
+    def test_url_tables_validate_overrides_and_conflicting_repeats(self):
+        for entry in ('{}', '{url=2}', '{url="a", unexpected=1}', '{url="a", narrative=" "}',
+                      '{url="a", languages=[]}', '{url="a", languages=["en","EN"]}',
+                      '{url="a", languages=["invalid@"]}', '{url="a", narrative="First"}, "a"'):
+            self.path.write_text(f'version=1\njob="garden"\nlanguages=["en"]\nurls=[{entry}]', "utf-8")
+            with self.subTest(entry=entry), self.assertRaisesRegex(StudyError, "urls"):
+                load_recipe(self.path)
+        self.assertEqual(self.wire.calls, [])
 
     def test_custom_variant_survives_review_and_must_match_the_manifest(self):
         template = self.folder / "single.toml"

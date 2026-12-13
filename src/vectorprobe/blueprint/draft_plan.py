@@ -11,7 +11,7 @@ from ..configuration.schema import StudyError, integer, table, text
 from ..configuration.settings import generation_settings, resolve_targets
 from ..configuration.study import Budget, Operations, Study, read_toml
 from ..planning.planner import Plan, compile_plan, digest
-from .jobs import verified_job
+from .jobs import draft_inputs
 from .prompt_template import DraftPrompt, load_template
 
 
@@ -54,17 +54,15 @@ class DraftProposal:
 def propose(recipe, settings_path, template_path=None):
     settings_path = Path(settings_path).absolute()
     targets, budget, calls, operations, settings_sha = _settings(settings_path)
-    capture, narratives = verified_job(recipe, keep_text=True)
     template = load_template(template_path)
-    prompts = {}
-    for snapshot_id, narrative in narratives.items():
-        prompt = template.render(snapshot_id, narrative, recipe.languages)
-        prompts[prompt.occurrence_id] = prompt
+    capture, rendered = draft_inputs(recipe, template)
+    prompts = {prompt.occurrence_id: prompt for prompt in rendered}
     destination = recipe.path.parent / "blueprint-drafts"
     ids = dict(recipe_sha256=capture["recipe"]["recipe_sha256"], settings_sha256=settings_sha,
                **template.identity(), occurrences=list(prompts))
     queries = tuple(Query(p.occurrence_id, p.message, p.languages[0]) for p in prompts.values())
-    study = Study("blueprint-" + recipe.job, digest("draft-inputs", ids), recipe.languages, None, queries,
+    tags = tuple(dict.fromkeys(tag for p in rendered for tag in p.languages)) or recipe.languages
+    study = Study("blueprint-" + recipe.job, digest("draft-inputs", ids), tags, None, queries,
                   targets, (False,), 1, destination, operations, budget, ids, "direct", settings_path)
     plan = compile_plan(study, system_prompts={p.occurrence_id: p.system for p in prompts.values()})
     frozen_budget = proposed_budget(plan, {})
@@ -85,6 +83,7 @@ def propose(recipe, settings_path, template_path=None):
         estimates.append(None if estimate.missing else estimate.subtotal)
         bounds.append(estimate.bound)
         terms.append(dict(**prompt.provenance(), source_text_sha256=sha256(prompt.narrative.encode()).hexdigest(),
+                          source_characters=len(prompt.narrative), languages=list(prompt.languages),
                           job_id=fact.job_id, request_sha256=fact.request_digest, route=cell.request.get("route"),
                           generation_policy=cell.request["generation_policy"],
                           timeout=cell.request.get("request_timeout"), price_snapshot=prices,

@@ -43,6 +43,7 @@ def verify_cell(cell: Cell, *, active: bool):
         source = admission.provenance
         if (not isinstance(source, dict) or coord.query_id != f"q-{admission.provenance_id}" or
                 planner.digest("draft-provenance", source) != admission.provenance_id or
+                ("narrative" in source and admission.narrative != source["narrative"]) or
                 (admission.language, admission.variant) != (source.get("language"), source.get("variant"))):
             raise StudyError(f"Saved query provenance mismatch for {admission.job_id}")
     if (research_digest(request) != admission.request_digest or

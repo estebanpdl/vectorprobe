@@ -90,7 +90,7 @@ def _classify(db, job, prompt, proposal):
 
 
 def _collect(db, proposal, campaign, approval, stops, completed):
-    sources = {e["snapshot_id"]: e["named_url"] for e in proposal.scope["entries"] if e["outcome"] == "captured"}
+    sources = {e["snapshot_id"]: e for e in proposal.scope["entries"] if e["outcome"] == "captured"}
     outcomes, records = [], []
     for term in proposal.scope["inputs"]:
         prompt = proposal.prompts[term["occurrence_id"]]
@@ -99,7 +99,9 @@ def _collect(db, proposal, campaign, approval, stops, completed):
         if receipt["status"] == "pending":
             receipt["reason"] = stops.get(job.id, "call has not been sent")
         outcomes.append(dict(snapshot_id=prompt.snapshot_id, occurrence_id=prompt.occurrence_id, **receipt))
-        records.extend(candidate_records(term, sources[prompt.snapshot_id], receipt, candidates))
+        source = sources[prompt.snapshot_id]
+        records.extend(candidate_records(term, source["named_url"], receipt, candidates,
+                                         narrative=source["narrative"]))
     return publish_review(proposal, approval, outcomes, records)
 
 
