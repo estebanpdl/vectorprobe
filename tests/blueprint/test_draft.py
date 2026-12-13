@@ -188,6 +188,22 @@ class DraftTests(DraftCase):
         with self.assertRaisesRegex(StudyError, "no dated output maximum"):
             propose(recipe, self.settings)
 
+    def test_adapters_with_optional_limits_send_no_implicit_output_controls(self):
+        recipe = self.captured()
+        write_draft_route(self.settings)
+        for provider in ("gemini", "xai", "mistral", "openrouter"):
+            with self.subTest(provider=provider), forbid_provider_key_reads():
+                settings = SETTINGS.partition("max_calls")[0].replace("openai", provider)
+                self.settings.write_text(settings.replace(DRAFT_MODEL, MODELS[provider]), "utf-8")
+                proposal = propose(recipe, self.settings)
+                self.assertEqual(proposal.issues, [])
+                request = proposal.plan.cells[0].request
+                self.assertEqual(request["generation_policy"]["origins"]["max_output_tokens"], "omitted")
+                self.assertNotRegex(json.dumps(request["wire"]), r'"(max_output_tokens|max_tokens|maxOutputTokens)"')
+                if provider == "openrouter":
+                    self.assertIsNone(proposal.scope["upper_usd"])
+                    self.assertTrue(proposal.scope["inputs"][0]["pricing_limits"])
+
     def test_uncapped_preview_discloses_unavailable_prices(self):
         recipe = self.captured()
         self.settings.write_text(SETTINGS.partition("price_catalog")[0], "utf-8")
@@ -196,6 +212,11 @@ class DraftTests(DraftCase):
         self.assertIsNone(proposal.scope["upper_usd"])
         self.assertIsNone(proposal.scope["expected_usd"])
         self.assertIn("missing output price", proposal.scope["inputs"][0]["pricing_limits"])
+        self.approve(proposal)
+        result = self.run_draft(proposal, lambda r, c, **kw: sdk(response(r, empty=True), r))
+        outcome, = result["outcomes"]
+        self.assertIsNone(outcome["reserved_usd"])
+        self.assertEqual(outcome["cost_usd"], "0.021")
 
     def test_explicit_limits_still_require_positive_values(self):
         recipe = self.captured()
