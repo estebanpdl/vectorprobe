@@ -68,7 +68,7 @@ class AuthTests(TestCase):
             self.assertEqual(self.cli("status", "xai"), (0, "xai: store\n"))
 
     def test_masked_prompt_refuses_echo_cancellation_and_secret_arguments(self):
-        with mock.patch("vectorprobe.auth.commands._terminal", return_value=True):
+        with mock.patch("vectorprobe.auth.commands.is_terminal", return_value=True):
             with mock.patch("getpass.getpass", return_value=SECRET) as masked:
                 self.assertEqual(self.cli("set", "openai"), (0, "openai: saved\n"))
                 masked.assert_called_once()
@@ -80,7 +80,7 @@ class AuthTests(TestCase):
             code, output = self.cli(*args)
             self.assertEqual(code, 2)
             self.assertNotIn(SECRET, output)
-        with mock.patch("vectorprobe.auth.commands._terminal", return_value=False), mock.patch("getpass.getpass") as masked:
+        with mock.patch("vectorprobe.auth.commands.is_terminal", return_value=False), mock.patch("getpass.getpass") as masked:
             self.assertEqual(self.cli("set", "openai")[0], 2)
             masked.assert_not_called()
 

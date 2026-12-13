@@ -12,6 +12,7 @@ from ..execution import attempts
 from ..execution.campaign import admit, compare, read_campaign, verify_cell
 from ..execution.journal import DRAFT_JOURNAL, connect, encode, encode_receipt, timestamp, writer_lock
 from ..execution.runner import Clock, Scheduler, no_fault
+from .approval import confirm
 from .draft_plan import check_approval, propose
 from .draft_review import candidate_records, publish_review
 from .prompt_output import checked_candidates
@@ -151,9 +152,11 @@ def execute(proposal, approval_path, *, dispatch=None, clock=None, fault=no_faul
             return _collect(db, proposal, campaign, approval, stops, completed)
 
 
-def run(path, settings_path, template_path, approval_path, *, dispatch=None):
+def run(path, settings_path, template_path, approval_path, *, approve=False, approved_by=None, dispatch=None):
     proposal = propose(load_recipe(path), settings_path, template_path)
-    if approval_path is None:
+    if approve:
+        approval_path = confirm(proposal, approved_by)
+    elif approval_path is None:
         print(json.dumps(proposal.preview(), ensure_ascii=False, indent=2))
         return int(bool(proposal.issues))
     result = execute(proposal, approval_path, dispatch=dispatch)

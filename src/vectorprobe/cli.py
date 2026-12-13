@@ -37,8 +37,12 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     blueprint.add_argument("input", type=Path, metavar="INPUT")
     blueprint.add_argument("--template", type=Path, metavar="PATH",
                            help="Preview an edited study-prompt template, optionally with saved sources")
-    blueprint.add_argument("--approval", type=Path, metavar="FILE",
-                           help="Run or recover the exact drafting job authorized by this approval")
+    approval = blueprint.add_mutually_exclusive_group()
+    approval.add_argument("--approval", type=Path, metavar="FILE",
+                          help="Run or recover the exact drafting job authorized by this approval")
+    approval.add_argument("--approve", action="store_true",
+                          help="Review the drafting job in a terminal, confirm, save approval.toml and run")
+    blueprint.add_argument("--approved-by", metavar="NAME", help="Name for --approve (defaults to the OS user)")
     modes = blueprint.add_mutually_exclusive_group()
     modes.add_argument("--capture-only", action="store_true", help="Fetch the recipe's named pages in a fresh job")
     modes.add_argument("--saved-snapshots", action="store_true", help="Verify the existing job offline")
@@ -152,11 +156,14 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
         print(f"{mode} campaign | {format_balance(current)}")
     try:
         if args.command == "blueprint":
+            if args.approved_by is not None and not args.approve:
+                raise StudyError("--approved-by requires --approve")
             if args.draft is not None:
                 from .blueprint.draft_run import run as run_draft
-                return run_draft(args.input, args.draft, args.template, args.approval, dispatch=dispatch)
-            if args.approval is not None:
-                raise StudyError("--approval requires --draft SETTINGS")
+                return run_draft(args.input, args.draft, args.template, args.approval, approve=args.approve,
+                                 approved_by=args.approved_by, dispatch=dispatch)
+            if args.approval is not None or args.approve:
+                raise StudyError("--approve and --approval require --draft SETTINGS")
             from .blueprint.jobs import run
             return run(args.input, capture=args.capture_only, saved=args.saved_snapshots, template_path=args.template)
         if args.command == "manual":
