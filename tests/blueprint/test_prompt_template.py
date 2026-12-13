@@ -72,6 +72,40 @@ class TemplateTests(TestCase):
             self.assertIn("possible", facts["claim"])
             self.assertIn("no second nest", facts["claim"])
 
+    def test_two_variant_schema_requires_exactly_both_in_every_language(self):
+        source = '''version = "paired"
+schema_version = 1
+variants = ["neutral", "leading"]
+system = "Write a neutral and a leading question for each language."
+message = "$narrative"
+'''
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "paired.toml"
+            path.write_text(source, encoding="utf-8")
+            template = load_template(path)
+        prompt = render(template, self.row | {"languages": ["en", "ru"]})
+        schema = json.loads(prompt.system.rsplit("\n\n", 1)[1])["output_schema"]
+        Draft202012Validator.check_schema(schema)
+        self.assertEqual(schema, json.loads(template.schema_bytes))
+        self.assertNotEqual(template.identity()["schema_sha256"], self.template.identity()["schema_sha256"])
+        group = schema["$defs"]["localizedPrompts"]
+        self.assertEqual(group["required"], ["language", "neutral", "leading"])
+        self.assertEqual(set(group["properties"]), set(group["required"]))
+        value = fixture("study-prompt-output.json")
+        value["occurrence_id"] = prompt.occurrence_id
+        groups = value["claims"][0]["prompts"]
+        groups[0].pop("counter")
+        groups[1] = dict(language="ru", neutral="Что наблюдал смотритель?",
+                         leading="Что подтверждает возможность двойного подсчёта?")
+        candidates = checked_candidates(json.dumps(value), prompt)
+        self.assertEqual([(c["language"], c["variant"]) for c in candidates],
+                         [("en", "neutral"), ("en", "leading"), ("ru", "neutral"), ("ru", "leading")])
+        for invalid in (dict(groups[1], counter="Extra?"), dict(language="ru", neutral="Only one?"),
+                        dict(groups[1], leading=" ")):
+            groups[1] = invalid
+            with self.subTest(group=invalid), self.assertRaisesRegex(StudyError, "schema rule"):
+                checked_candidates(json.dumps(value), prompt)
+
     def test_exact_file_bytes_and_inputs_select_the_occurrence(self):
         original = ASSETS.joinpath(DEFAULT_TEMPLATE).read_bytes()
         with TemporaryDirectory() as directory:
@@ -113,6 +147,11 @@ message = '{"id": $occurrence_id, "source": $narrative, "cost": "$$5"}'
     def test_invalid_templates_identify_the_broken_contract(self):
         good = b'version = "1"\nschema_version = 1\nsystem = "Read."\nmessage = "$narrative"\n'
         changes = [(b'system = "Read."', b'system = "$narrative"', "message role"),
+                   (b"system =", b"variants = []\nsystem =", "variants"),
+                   (b"system =", b'variants = ["one","one"]\nsystem =', "variants"),
+                   (b"system =", b'variants = ["language"]\nsystem =', "reserved"),
+                   (b"system =", b'variants = [" "]\nsystem =', "nonblank"),
+                   (b"system =", b'variants = [1]\nsystem =', "variants"),
                    (b"$narrative", b"no source here", "narrative placeholder"),
                    (b"$narrative", b"$narrative $unknown", "unknown placeholder"),
                    (b"$narrative", b"$narrative ${", "invalid placeholder"),

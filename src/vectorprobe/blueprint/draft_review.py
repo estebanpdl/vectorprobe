@@ -13,6 +13,7 @@ from ..auth import protection
 from ..configuration.schema import StudyError, unique_json_object
 from ..planning.planner import digest
 from .jobs import _bytes, _new_directory, _read, _write
+from .prompt_template import variant_names
 
 
 COLUMNS = ("id", "text", "language", "variant", "provenance_id")
@@ -70,7 +71,7 @@ def publish_review(proposal, approval, outcomes, records):
                 manifest=str(destination / MANIFEST), candidates=len(rows), outcomes=outcomes)
 
 
-def _valid_record(key, record, job):
+def _valid_record(key, record, job, variants):
     hashes = ("draft_job", "occurrence_id", "snapshot_id", "source_text_sha256", "original_text_sha256",
               "template_sha256", "schema_sha256", "receipt_sha256", "response_sha256", "attempt_id")
     fields = ("language", "named_url", "source_passage", "claim", "original_text", "provider", "model",
@@ -78,7 +79,7 @@ def _valid_record(key, record, job):
     return (isinstance(record, dict) and record.get("draft_job") == job
             and all(isinstance(record.get(k), str) and SHA256.fullmatch(record[k]) for k in hashes)
             and all(isinstance(record.get(k), str) and record[k].strip() for k in fields)
-            and record.get("variant") in ("neutral", "leading", "counter")
+            and record.get("variant") in variants and variant_names(record) == variants
             and type(record.get("schema_version")) is int and record["schema_version"] == 1
             and (record.get("attribution") is None or isinstance(record["attribution"], str))
             and key == digest("draft-provenance", record)
@@ -97,8 +98,12 @@ def load_provenance(csv_path):
         facts = data["provenance"]
         if not isinstance(facts, dict):
             raise StudyError("expected a provenance index")
+        template = data.get("template", {})
+        if not isinstance(template, dict):
+            raise StudyError("expected a draft template record")
+        variants = variant_names(template)
         for key, record in facts.items():
-            if not _valid_record(key, record, data.get("draft_job")):
+            if not _valid_record(key, record, data.get("draft_job"), variants):
                 raise StudyError("invalid provenance record or original text digest")
             if datetime.fromisoformat(record["draft_time"]).utcoffset() != timedelta(0):
                 raise StudyError("expected a UTC timestamp for draft_time")
