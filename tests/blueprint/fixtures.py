@@ -99,7 +99,7 @@ class CaptureCase(TestCase):
     def recipe(self, urls=(PAGE,), *, job="spring", extra=""):
         self.path.write_text(
             f'version = 1\njob = "{job}"\nurls = {json.dumps(urls)}\nlanguages = ["en","es"]\n'
-            'study_models = ["example/research-model"]\n' + extra, encoding="utf-8")
+            + extra, encoding="utf-8")
         return load_recipe(self.path)
 
     def client(self, recipe, **overrides):

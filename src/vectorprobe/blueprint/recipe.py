@@ -80,16 +80,58 @@ class Limits:
 
 
 @dataclass(frozen=True)
+class Source:
+    url: str
+    languages: tuple[str, ...]
+    narrative: str | None = None
+
+    def preview(self, defaults):
+        if self.languages == defaults and self.narrative is None:
+            return self.url
+        entry = dict(url=self.url, languages=list(self.languages))
+        if self.narrative is not None:
+            entry["narrative"] = self.narrative
+        return entry
+
+
+def _sources(values, defaults):
+    if not isinstance(values, list) or not values:
+        raise StudyError("urls must be a nonempty array of URL strings or tables")
+    sources, seen = [], {}
+    for index, value in enumerate(values, 1):
+        where = f"urls[{index}]"
+        if isinstance(value, str):
+            source = Source(value, defaults)
+        else:
+            entry = table(value, where, {"url", "languages", "narrative"})
+            if not isinstance(entry.get("url"), str):
+                raise StudyError(f"{where}.url: expected a URL string")
+            try:
+                tags = languages(entry["languages"]) if "languages" in entry else defaults
+            except StudyError as exc:
+                raise StudyError(f"{where}: {exc}") from exc
+            label = text(entry["narrative"], f"{where}.narrative") if "narrative" in entry else None
+            source = Source(entry["url"], tags, label)
+        if seen.setdefault(source.url, source) != source:
+            raise StudyError(f"{where}: repeated URL has conflicting languages or narrative")
+        sources.append(source)
+    return tuple(sources)
+
+
+@dataclass(frozen=True)
 class Recipe:
     path: Path
     source: bytes
     job: str
-    urls: tuple[str, ...]
+    sources: tuple[Source, ...]
     languages: tuple[str, ...]
-    study_models: tuple[str, ...]
     redirect_origins: tuple[str, ...]
     terms_urls: dict[str, str]
     limits: Limits
+
+    @property
+    def urls(self):
+        return tuple(source.url for source in self.sources)
 
     @property
     def directory(self):
@@ -97,7 +139,7 @@ class Recipe:
 
     def preview(self):
         return dict(version=1, job=self.job, recipe_sha256=sha256(self.source).hexdigest(),
-                    urls=list(self.urls), languages=list(self.languages), study_models=list(self.study_models),
+                    urls=[s.preview(self.languages) for s in self.sources], languages=list(self.languages),
                     redirect_origins=list(self.redirect_origins), archive_origins=[ARCHIVE_API, ARCHIVE_REPLAY],
                     terms_urls=self.terms_urls, limits=asdict(self.limits))
 
@@ -108,7 +150,7 @@ def load_recipe(path: Path) -> Recipe:
     if path.is_symlink() or not path.is_file() or path.resolve() != path:
         raise StudyError("expected a regular recipe in the private study directory")
     raw = path.read_bytes()
-    keys = {"version", "job", "urls", "languages", "study_models", "redirect_origins",
+    keys = {"version", "job", "urls", "languages", "redirect_origins",
             "archive_origins", "terms_urls", "limits"}
     try:
         data = table(tomllib.loads(raw.decode("utf-8-sig")), "blueprint", keys)
@@ -118,9 +160,8 @@ def load_recipe(path: Path) -> Recipe:
         reserved = ntpath.isreserved(job) if hasattr(ntpath, "isreserved") else PureWindowsPath(job).is_reserved()
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", job) or job.endswith(".") or reserved:
             raise StudyError("job must be a portable directory name")
-        urls = data.get("urls")
-        if not isinstance(urls, list) or not urls or not all(isinstance(url, str) for url in urls):
-            raise StudyError("urls must be a nonempty array of named URL strings")
+        defaults = languages(data.get("languages"))
+        sources = _sources(data.get("urls"), defaults)
         redirects = tuple(_origin(v) for v in strings(data.get("redirect_origins", []), "redirect_origins"))
         archive = [_origin(v) for v in strings(data.get("archive_origins", [ARCHIVE_API, ARCHIVE_REPLAY]),
                                                "archive_origins", distinct=True)]
@@ -132,8 +173,6 @@ def load_recipe(path: Path) -> Recipe:
         terms = {_origin(site): web_url(text(url, "terms_urls")) for site, url in terms.items()}
         if any(origin(url) not in {site, *redirects} for site, url in terms.items()):
             raise StudyError("terms URLs must use their site's origin or an approved redirect origin")
-        return Recipe(path, raw, job, tuple(urls), languages(data.get("languages")),
-                      strings(data.get("study_models"), "study_models", distinct=True),
-                      redirects, terms, Limits.read(data.get("limits", {})))
+        return Recipe(path, raw, job, sources, defaults, redirects, terms, Limits.read(data.get("limits", {})))
     except (ValueError, UnicodeError) as exc:
         raise StudyError(f"{path.name}: {exc}") from exc

@@ -40,7 +40,7 @@ def checked_candidates(raw: str | bytes, prompt: DraftPrompt) -> list[dict]:
             if not group["language"].isascii() or tag not in requested or tag in seen:
                 raise StudyError(f"claim {index} contains an unrequested or repeated language")
             seen.add(tag)
-            for variant in ("neutral", "leading", "counter"):
+            for variant in prompt.template.variants:
                 candidates.append(dict(text=group[variant], language=requested[tag], variant=variant,
                                        provenance=facts.copy()))
         if seen != requested.keys():

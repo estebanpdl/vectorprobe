@@ -43,6 +43,7 @@ def verify_cell(cell: Cell, *, active: bool):
         source = admission.provenance
         if (not isinstance(source, dict) or coord.query_id != f"q-{admission.provenance_id}" or
                 planner.digest("draft-provenance", source) != admission.provenance_id or
+                ("narrative" in source and admission.narrative != source["narrative"]) or
                 (admission.language, admission.variant) != (source.get("language"), source.get("variant"))):
             raise StudyError(f"Saved query provenance mismatch for {admission.job_id}")
     if (research_digest(request) != admission.request_digest or
@@ -298,7 +299,7 @@ def _manifest(plan, campaign, view):
     if not campaign.revision:
         version = EXPORT_SCHEMA_VERSION
     elif any(isinstance(c.admission, planner.SourcedAdmission) for c in changes):
-        version = max(version, 10)
+        version = max(version, EXPORT_SCHEMA_VERSION)
     elif any("search_location" in c.request for c in changes):
         version = max(version, 6)
     elif any("gateway_pool" in c.request for c in changes):

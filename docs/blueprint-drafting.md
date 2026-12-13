@@ -1,35 +1,64 @@
-# Draft study questions from a saved capture
+# Draft study questions from source pages
 
-Start with a completed source capture and keep its recipe and evidence in the private study directory. Specific source text will be sent to the selected drafting provider only when you run the job with an approval file. [Capture and prompt templates](blueprint-capture.md)
+## Quick start
 
-## Preview the proposed job
+Keep both files in a private study directory outside Git. Replace the example URL with a public page and `example-drafting-model` with a model ID supported by the selected adapter. The drafting model can also participate in the study.
 
-Save the following example as `draft.toml`. Replace the placeholder `example-drafting-model` with a model supported by your selected provider before pricing the job. Choose a model outside the full studied set in the capture recipe. The preview uses Vectorprobe’s native adapter and dated pricing to estimate the cost for your sources.
+**`sources.toml`**
+
+```toml
+version = 1
+job = "spring"
+languages = ["en"]
+urls = ["https://garden.example/notes/spring"]
+```
+
+**`draft.toml`**
 
 ```toml
 version = 1
 provider = "openai"
 model = "example-drafting-model"
-max_calls = 3
-max_usd = "10.00"
-
-[generation]
-max_output_tokens = 1200
 ```
+
+```sh
+vectorprobe blueprint sources.toml --capture-only
+vectorprobe blueprint sources.toml --draft draft.toml --approve
+```
+
+The first command fetches the page. The second shows the exact messages, URL outcomes, model, route, call count, estimated and worst-case costs, any caps and the job digest. **Typing `yes` authorizes sending the captured text to the provider and can incur charges.** Any other answer cancels. Vectorprobe saves `blueprint-drafts/<job digest>/approval.toml` beside the job journal, then runs the job. The approval records your OS username unless you supply `--approved-by "Study reviewer"`.
+
+The result points to `queries.draft.csv` and `queries.manifest.json`. Review the questions before adding them to a study.
+
+## Choose the questions and limits
+
+A plain URL uses the recipe’s languages. For a page with its own languages or narrative label, use an entry such as `{ url = "https://garden.example/notes/spring", languages = ["en", "ru"], narrative = "First blossoms" }`. The label follows the questions into the CSV and manifest. Only the rendered system and user messages go to the model. Drafting uses no search tools.
+
+To request two variants, copy the [bundled template](../src/vectorprobe/blueprint/templates/study-prompts-v1.toml), set `variants = ["neutral", "leading"]` and describe those variants in the instructions. Supply `--template my-prompts.toml` when previewing or approving. Each supported claim must include exactly the selected variants in every requested language. [Capture and template reference](blueprint-capture.md)
+
+Only `version`, `provider` and `model` are required in `draft.toml`. The following settings are optional.
+
+| Setting | Behavior |
+| --- | --- |
+| `max_calls` | Defaults to one call per distinct captured page. Exact repeats share a call. Failed captures use none. A positive integer below the planned count blocks the job before dispatch. |
+| `max_usd` | Defaults to **uncapped**. Use a quoted positive decimal such as `"10.00"` to require a priced upper bound. The journal counts settled and outstanding charges against the cap before each call. |
+| `generation.max_output_tokens` | Omit to leave the limit unset. When the API requires a number, Anthropic Messages uses the dated model maximum and records its origin in `generation_policy`. A model with no documented maximum for a required field needs an explicit value. |
+| `generation` | Other [generation settings](study-reference.md#generation-settings) supported by the selected adapter. |
+| `timeout_seconds` | Positive timeout in seconds. Omission uses the study planner’s generation estimate. |
+| `route` | Exact OpenRouter endpoint tag. |
+| `price_catalog` | Dated USD catalog path relative to `draft.toml`. Omission uses the bundled catalog. |
+
+For an **offline preview**, omit the approval options. Vectorprobe verifies the saved capture and prints the full messages. Keep this output private.
 
 ```sh
 vectorprobe blueprint sources.toml --draft draft.toml
 ```
 
-The preview works offline. It verifies the captured bytes, lists every URL outcome and shows the full system and user messages for each distinct successful snapshot. It also shows the selected route, per-call estimate and upper bound, total estimated exposure, physical call limit, USD cap and the exact job digest. Include `--template my-prompts.toml` in both preview and execution to use an edited template.
+`expected_usd` is an estimate. `upper_usd` is the worst-case cost when the price catalog and adapter establish a bound. A null value means unknown. Check each input’s `pricing_limits` for missing prices or unbounded charges, including some reasoning and gateway costs. An uncapped job can proceed with unknown exposure. A capped job requires a verified bound.
 
-The settings require a positive `max_calls`, a finite positive USD amount as a quoted decimal and an explicit `generation.max_output_tokens`. You can supply other generation settings supported by the selected adapter, an optional `timeout_seconds`, an OpenRouter `route`, or a dated `price_catalog` path relative to the settings file. The request uses the two rendered messages. Search tools and study-level search and reasoning conditions are excluded.
+## Scripted approval and recovery
 
-Model names are freely selectable within the native adapters. A paid job needs a defensible bound from the selected price catalog and adapter. The preview lists the reason when it cannot establish one. Examples include unknown model prices, unbounded reasoning tokens or an OpenRouter endpoint with possible external billing. A custom catalog can supply dated prices and limits for an additional model. The job uses one attempt per source. If the number of source calls exceeds `max_calls`, review a new proposal before sending.
-
-## Run an approved job
-
-Review the exact URLs, onward text, model, generation bounds, maximum physical calls and exposure. Tools and assistants may prepare and share the preview. Only the human study operator writes `approval.toml`, recording their name and the digest of the specific job they approve in a separate UTF-8 file.
+`--approve` requires a terminal for input and output. For an unattended run, use `--approval FILE` with the path printed by the interactive command. You can also supply a separately prepared UTF-8 file such as `approval.toml` in the current directory.
 
 ```toml
 version = 1
@@ -41,19 +70,15 @@ approved_job_sha256 = "<64 hexadecimal characters from the reviewed preview>"
 vectorprobe blueprint sources.toml --draft draft.toml --approval approval.toml
 ```
 
-This command can make paid calls. Vectorprobe checks the approval against the current proposal before opening credentials or dispatching. The approval binds the study directory, inputs, template, request settings and prices. The journal reserves the priced upper bound before each dispatch and counts outstanding exposure against the cap. A blocked source appears in the results with a reason.
+The approval binds the study directory, recipe, captured text, template, settings, requests, prices and limits. Vectorprobe verifies the digest before opening provider credentials. Changing any of those inputs requires a new preview and approval.
 
-Run the same command to recover an interrupted job. A durable received response can be validated locally. A dispatch with no durable receipt remains `outcome_unknown` and retains its exposure. A response with malformed JSON, a mismatched occurrence or an inexact quoted passage is recorded as `rejected`. One bad claim rejects the whole response. The job retains the raw provider response, receipt, cost evidence and reason. Completed, rejected and uncertain attempts are never automatically sent again.
-
-A failed or throttled drafting call has no automatic retry, and sending that source again requires a new proposal and a new human approval.
-
-The result names a review directory inside `blueprint-drafts/<job digest>/reviews/`. It contains `queries.draft.csv` and `queries.manifest.json`. The job’s `draft.sqlite` retains its approval, requests, receipts, validation decisions and spending records. The manifest lists the source outcomes, including valid empty responses. Each candidate links its original text and digest to the source snapshot, exact quoted passage, attributed claim, template and schema versions, drafting provider and model, time and receipt.
+Use the same approval to recover interrupted work. The job’s `draft.sqlite` records the approval, requests, receipts, validation decisions and spending. A received response can be validated locally. A dispatch without a durable receipt remains `outcome_unknown`. Malformed JSON, a mismatched occurrence or an inexact passage rejects the whole response. The journal retains the raw response, cost evidence and reason. Completed, rejected and uncertain attempts are never automatically sent again. A failed or throttled call needs a new proposal and approval before another send.
 
 ## Approve questions for a study
 
-1. Read each candidate alongside its source passage and attribution. Check meaning, negation, uncertainty and translation. Remove unwanted rows and edit the question text as needed.
-2. Save the selected rows under an ordinary CSV name such as `garden.csv`. Keep the original `id`, `language`, `variant` and `provenance_id` on each retained row. Copy `queries.manifest.json` alongside the approved CSV as `garden.manifest.json`.
-3. Add the approved file explicitly to the study TOML.
+1. Open the review directory under `blueprint-drafts/<job digest>/reviews/`. Read each candidate alongside its source passage and attribution in the manifest. Check meaning, negation, uncertainty and translation. Remove unwanted rows and edit the question text as needed.
+2. Save the selected rows as `garden.csv`. Preserve each row’s `id`, `language`, `narrative`, `variant` and `provenance_id`. Copy `queries.manifest.json` alongside it as `garden.manifest.json`.
+3. Declare the retained languages in the study and add the approved file.
 
 ```toml
 [[queries.files]]
@@ -61,6 +86,6 @@ id = "garden"
 path = "garden.csv"
 ```
 
-The loader refuses the `.draft.csv` suffix. For approved rows that declare provenance it checks the paired manifest, original text digest, row identity, language and variant. It uses the edited text as the study question and retains the link to the original wording. Ordinary query files continue to use their existing format. [Study file reference](study-reference.md)
+The [study loader](study-reference.md#reviewed-questions-from-source-pages) refuses the `.draft.csv` suffix. For rows with provenance it verifies the paired manifest, original text digest and row metadata. It uses the edited text as the study question and keeps the link to its original wording.
 
-The study journal freezes the approved prompt and source record when it admits an API cell or imports a manual observation. After a study’s model set changes, inspect `drafting_model_matches_requested` for overlap with the assignment and `drafting_model_matches_returned` for overlap supported by a receipt. Either flag can be null when the identity is unknown. Keep the original capture and draft journal for the life of the study so the exported snapshot and receipt digests can be followed back to evidence. [Query provenance fields](export-data-dictionary.md#approved-query-provenance)
+The journal freezes the source and effective prompt with each API admission or manual observation. The [exported provenance](export-data-dictionary.md#approved-query-provenance) includes the drafting provider and model, source snapshot, passage, claim, template and receipt identifiers. Keep the original capture and draft journal for the life of the study.

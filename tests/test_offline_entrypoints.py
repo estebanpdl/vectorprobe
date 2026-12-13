@@ -137,7 +137,7 @@ print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for na
         self.assertIn("16 cells", both(["validate", str(example)]))
         recipe = self.root / "sources.toml"
         recipe.write_text('version=1\njob="spring"\nurls=["https://source.test/notes"]\n'
-                          'languages=["en"]\nstudy_models=["example/study"]\n', encoding="utf-8")
+                          'languages=["en"]\n', encoding="utf-8")
         preview = json.loads(both(["blueprint", str(recipe)]))
         self.assertEqual(preview["job"], "spring")
         self.assertEqual(preview["draft_template"]["template_sha256"], expected[PROMPT_ASSETS[0]])
@@ -153,11 +153,12 @@ print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for na
         self.child([str(console), "blueprint", str(recipe), "--capture-only"], env, code=1)
         drafting = self.root / "draft.toml"
         write_draft_prices(self.root)
-        drafting.write_text(f'version=1\nprovider="openai"\nmodel="{DRAFT_MODEL}"\nmax_calls=1\nmax_usd="5"\n'
-                            'price_catalog="prices.json"\n'
-                            '[generation]\nmax_output_tokens=128\n', "utf-8")
+        drafting.write_text(f'version=1\nprovider="openai"\nmodel="{DRAFT_MODEL}"\n'
+                            'price_catalog="prices.json"\n', "utf-8")
         preview = json.loads(both(["blueprint", str(recipe), "--draft", str(drafting)]))
         self.assertEqual(preview["planned_calls"], 0)
+        self.assertEqual(preview["max_calls"], 0)
+        self.assertIsNone(preview["max_usd"])
         approval = self.root / "approval.toml"
         approval.write_text(f'version=1\napproved_by="Fixture"\napproved_job_sha256="{preview["job_sha256"]}"\n', "utf-8")
         outcome = json.loads(both(["blueprint", str(recipe), "--draft", str(drafting), "--approval", str(approval)], code=1))

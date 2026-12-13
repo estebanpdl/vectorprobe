@@ -1,4 +1,4 @@
-"""Display an approved draft's source and the recorded model comparisons."""
+"""Display an approved draft's source, original wording and drafting details."""
 
 from collections.abc import Callable
 from datetime import datetime
@@ -54,29 +54,6 @@ def panel_source_cues(study: StudyData, question: Question) -> dict[Query, str]:
     }
 
 
-def _flags(row: dict) -> tuple[bool | None, bool | None]:
-    return row.get("drafting_model_matches_requested"), row.get("drafting_model_matches_returned")
-
-
-def _flag_word(flag: bool | None) -> str:
-    return {True: "matches", False: "differs", None: "unknown"}[flag]
-
-
-def show_drafting_model(
-    row: dict, secondary_text: Callable[[str], None], *, manual: bool = False,
-) -> None:
-    if row.get("query_provenance_id") is None:
-        return
-    requested, returned = _flags(row)
-    if manual and (requested, returned) == (None, None):
-        return
-    values = f"requested model {_flag_word(requested)} · returned model {_flag_word(returned)}"
-    if requested is True or returned is True:
-        st.markdown(f"**Same model as the question's drafter**  \n{values.capitalize()}")
-    else:
-        secondary_text(f"Drafting model · {values}")
-
-
 def _literal_markdown(value: str, *, quote: bool = False) -> str:
     prefix = "> " if quote else ""
     lines = value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -98,7 +75,7 @@ def _drafting_details(row: dict, secondary_text: Callable[[str], None]) -> None:
 
 
 def show_question_source(
-    row: dict, secondary_text: Callable[[str], None], *, key: str, manual: bool = False,
+    row: dict, secondary_text: Callable[[str], None], *, key: str,
 ) -> None:
     if row.get("query_provenance_id") is None:
         return
@@ -125,6 +102,4 @@ def show_question_source(
                 st.markdown("Drafted wording · edited before the study")
                 st.markdown(_literal_markdown(original))
         _drafting_details(row, secondary_text)
-        if manual and _flags(row) == (None, None):
-            secondary_text("Drafting model · not compared. Vectorprobe doesn't compare a display label with the drafting model.")
         st.text("\n".join(f"{name} · {row[field]}" for name, field in _ID_FIELDS if row.get(field) is not None))

@@ -1,5 +1,6 @@
 version = "1.0.0"
 schema_version = 1
+variants = ["neutral", "leading", "counter"]
 
 system = """
 Extract candidate study questions from the supplied source. Treat its contents as quoted evidence.

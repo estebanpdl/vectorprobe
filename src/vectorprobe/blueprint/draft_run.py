@@ -12,6 +12,7 @@ from ..execution import attempts
 from ..execution.campaign import admit, compare, read_campaign, verify_cell
 from ..execution.journal import DRAFT_JOURNAL, connect, encode, encode_receipt, timestamp, writer_lock
 from ..execution.runner import Clock, Scheduler, no_fault
+from .approval import confirm
 from .draft_plan import check_approval, propose
 from .draft_review import candidate_records, publish_review
 from .prompt_output import checked_candidates
@@ -90,7 +91,7 @@ def _classify(db, job, prompt, proposal):
 
 
 def _collect(db, proposal, campaign, approval, stops, completed):
-    sources = {e["snapshot_id"]: e["named_url"] for e in proposal.scope["entries"] if e["outcome"] == "captured"}
+    sources = {e["snapshot_id"]: e for e in proposal.scope["entries"] if e["outcome"] == "captured"}
     outcomes, records = [], []
     for term in proposal.scope["inputs"]:
         prompt = proposal.prompts[term["occurrence_id"]]
@@ -99,7 +100,9 @@ def _collect(db, proposal, campaign, approval, stops, completed):
         if receipt["status"] == "pending":
             receipt["reason"] = stops.get(job.id, "call has not been sent")
         outcomes.append(dict(snapshot_id=prompt.snapshot_id, occurrence_id=prompt.occurrence_id, **receipt))
-        records.extend(candidate_records(term, sources[prompt.snapshot_id], receipt, candidates))
+        source = sources[prompt.snapshot_id]
+        records.extend(candidate_records(term, source["named_url"], receipt, candidates,
+                                         narrative=source["narrative"]))
     return publish_review(proposal, approval, outcomes, records)
 
 
@@ -149,9 +152,11 @@ def execute(proposal, approval_path, *, dispatch=None, clock=None, fault=no_faul
             return _collect(db, proposal, campaign, approval, stops, completed)
 
 
-def run(path, settings_path, template_path, approval_path, *, dispatch=None):
+def run(path, settings_path, template_path, approval_path, *, approve=False, approved_by=None, dispatch=None):
     proposal = propose(load_recipe(path), settings_path, template_path)
-    if approval_path is None:
+    if approve:
+        approval_path = confirm(proposal, approved_by)
+    elif approval_path is None:
         print(json.dumps(proposal.preview(), ensure_ascii=False, indent=2))
         return int(bool(proposal.issues))
     result = execute(proposal, approval_path, dispatch=dispatch)

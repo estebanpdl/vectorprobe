@@ -16,9 +16,7 @@ from .provenance_fixtures import (
 )
 
 
-LEAD = "**Same model as the question's drafter**"
 CUE = "drafted from garden.test"
-NOT_COMPARED = "Drafting model · not compared. Vectorprobe doesn't compare a display label with the drafting model."
 
 
 def _markdown(block):
@@ -60,16 +58,15 @@ class ReaderProvenanceTests(TestCase):
     def _drafted(self, query_id=None, **params):
         return self._read(question=f"neutral · EN {query_id or self.edited}", **params)
 
-    def test_model_flags_preserve_each_recorded_value(self):
-        for model, reported in ((OTHER, "differs"), (UNKNOWN, "unknown")):
+    def test_drafting_identity_is_shown_without_comparisons(self):
+        for model in (OTHER, UNKNOWN):
             with self.subTest(model=model):
                 app = self._drafted(axis="model", model=f"openai:{DRAFTER}", vs=f"openai:{model}")
-                lines = [item.value for item in app.markdown if "requested model " in item.value.lower()]
-                self.assertEqual(lines, [
-                    f"{LEAD}  \nRequested model matches · returned model matches",
-                    f":small[:gray[Drafting model · requested model differs · returned model {reported}]]",
-                ])
-                self.assertEqual(_markdown(app).count(CUE), 1)
+                markdown = _markdown(app)
+                self.assertNotIn("Same model as", markdown)
+                self.assertNotIn("requested model ", markdown.lower())
+                self.assertEqual(markdown.count(f"Drafting model · openai / {DRAFTER}"), 2)
+                self.assertEqual(markdown.count(CUE), 1)
 
     def test_cue_falls_back_for_unparseable_or_conflicting_hosts(self):
         from vectorprobe.app.coordinates import Query, Question
@@ -86,11 +83,11 @@ class ReaderProvenanceTests(TestCase):
                 study = StudyData("fixture", ("fixture",), {key: takes}, {})
                 self.assertEqual(panel_source_cues(study, question), {query: " · drafted from a source"})
 
-    def test_gap_uses_the_known_requested_model(self):
+    def test_pending_cell_shows_source_details(self):
         app = self._read("pending", question=f"neutral · EN {self.edited}")
         markdown = _markdown(app)
-        line = f"{LEAD}  \nRequested model matches · returned model unknown"
-        self.assertLess(markdown.index(line), markdown.index("**○ Other outcome · pending**"))
+        self.assertIn("**○ Other outcome · pending**", markdown)
+        self.assertIn(f"Drafting model · openai / {DRAFTER}", markdown)
         self.assertEqual(len(_source_cards(app)), 1)
 
     def test_source_renders_literal_content_and_full_identifiers(self):
@@ -142,9 +139,10 @@ class ReaderProvenanceTests(TestCase):
         markdown = _markdown(app)
         self.assertIn(f"{DRAFTER} · UI search off", markdown)
         self.assertIn("An observation from the browser.", markdown)
-        self.assertEqual(markdown.lower().count("requested model "), 1)
-        self.assertNotIn(NOT_COMPARED, _markdown(api))
-        self.assertIn(NOT_COMPARED, _markdown(manual))
+        self.assertNotIn("requested model ", markdown.lower())
+        self.assertNotIn("not compared", markdown)
+        for source in (api, manual):
+            self.assertIn(f"Drafting model · openai / {DRAFTER}", _markdown(source))
         self.assertEqual(manual.text[0].value, SOURCE_URL)
         self.assertEqual(manual.text[1].value, api.text[1].value)
 
@@ -152,7 +150,7 @@ class ReaderProvenanceTests(TestCase):
         self.assertIn(CUE, _markdown(manual_only))
         self.assertNotIn("requested model ", _markdown(manual_only).lower())
         source, = _source_cards(manual_only)
-        self.assertIn(NOT_COMPARED, _markdown(source))
+        self.assertIn(f"Drafting model · openai / {DRAFTER}", _markdown(source))
 
     def test_handwritten_question_and_legacy_study_have_no_provenance_elements(self):
         for study in ("mixed", "legacy"):

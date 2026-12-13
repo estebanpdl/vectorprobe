@@ -9,7 +9,7 @@ import re
 from string import Template
 import tomllib
 
-from ..configuration.schema import StudyError, languages, table, text
+from ..configuration.schema import StudyError, languages, strings, table, text
 from ..execution.journal import encode
 from ..planning.planner import digest
 
@@ -17,6 +17,28 @@ from ..planning.planner import digest
 DEFAULT_TEMPLATE = "study-prompts-v1.toml"
 OUTPUT_SCHEMA = "study-prompts-v1.schema.json"
 SCHEMA_VERSION = 1
+LEGACY_VARIANTS = ("neutral", "leading", "counter")
+
+
+def variant_names(template):
+    """Version 1 templates and manifests originally implied three phrasings."""
+    if "variants" not in template:
+        return LEGACY_VARIANTS
+    names = strings(template["variants"], "template.variants", distinct=True)
+    if "language" in names:
+        raise StudyError("template.variants: language is reserved for the language tag")
+    return names
+
+
+def _output_schema(raw, variants):
+    schema = json.loads(raw)
+    group = schema["$defs"]["localizedPrompts"]
+    required = ["language", *variants]
+    if group["required"] == required:
+        return raw
+    group["required"] = required
+    group["properties"] = {name: {"$ref": "#/$defs/text"} for name in required}
+    return encode(schema).encode("utf-8")
 
 
 @dataclass(frozen=True)
@@ -43,11 +65,12 @@ class PromptTemplate:
     sha256: str
     system: str
     message: str
+    variants: tuple[str, ...]
     schema_bytes: bytes
 
     def identity(self):
         return dict(template_version=self.version, template_sha256=self.sha256, schema_version=SCHEMA_VERSION,
-                    schema_sha256=sha256(self.schema_bytes).hexdigest())
+                    schema_sha256=sha256(self.schema_bytes).hexdigest(), variants=list(self.variants))
 
     def render(self, snapshot_id: str, narrative: str, target_languages: tuple[str, ...]) -> DraftPrompt:
         if not isinstance(snapshot_id, str) or not re.fullmatch("[0-9a-f]{64}", snapshot_id):
@@ -73,8 +96,9 @@ def load_template(path: Path | None = None) -> PromptTemplate:
     raw = source.read_bytes()
     try:
         data = table(tomllib.loads(raw.decode("utf-8-sig")), "template",
-                     {"version", "schema_version", "system", "message"})
+                     {"version", "schema_version", "variants", "system", "message"})
         version = text(data.get("version"), "template.version")
+        variants = variant_names(data)
         if type(data.get("schema_version")) is not int or data["schema_version"] != SCHEMA_VERSION:
             raise StudyError(f"expected template schema_version {SCHEMA_VERSION}")
         for role in ("system", "message"):
@@ -91,5 +115,5 @@ def load_template(path: Path | None = None) -> PromptTemplate:
                 raise StudyError("template.message must include the narrative placeholder")
     except ValueError as exc:
         raise StudyError(f"{source.name}: {exc}") from exc
-    return PromptTemplate(version, sha256(raw).hexdigest(), data["system"], data["message"],
-                          assets.joinpath(OUTPUT_SCHEMA).read_bytes())
+    return PromptTemplate(version, sha256(raw).hexdigest(), data["system"], data["message"], variants,
+                          _output_schema(assets.joinpath(OUTPUT_SCHEMA).read_bytes(), variants))
