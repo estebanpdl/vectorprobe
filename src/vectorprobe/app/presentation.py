@@ -8,6 +8,7 @@ import streamlit as st
 
 from .coordinates import Question, language_name
 from .data import StudyData, Take
+from .question_source import panel_source_cues
 from .text import inline_text, neutralize_markdown
 
 
@@ -87,7 +88,8 @@ def counts_line(study: StudyData | None, hidden: int = 0, *, key: str = "study-c
         secondary_text(f"{hidden:,} {noun} hidden by this filter.")
 
 
-def question_panel(question: Question) -> None:
+def question_panel(question: Question, *, study: StudyData | None = None) -> None:
+    cues = panel_source_cues(study, question) if study is not None else {}
     with st.container(border=True, key="study-question"):
         labels = ["**Study question**", *(inline_text(value) for value in (question.narrative, question.variant) if value)]
         st.markdown(" · ".join(labels))
@@ -97,7 +99,7 @@ def question_panel(question: Question) -> None:
             for column, (query, prompt) in zip(columns, prompts[start:start + 2]):
                 with column:
                     language = inline_text(language_name(query.language))
-                    heading = f"**{language}** · {inline_text(query.query_id)}"
+                    heading = f"**{language}** · {inline_text(query.query_id)}{cues.get(query, '')}"
                     text = neutralize_markdown(prompt) if prompt else "Prompt text was not exported."
                     st.markdown(f"{heading}\n\n{text}")
 

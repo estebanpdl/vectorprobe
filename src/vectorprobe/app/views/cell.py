@@ -12,6 +12,7 @@ from ..data import Coordinate, StudyData, Take
 from ..presentation import (
     NOT_SENT, OTHER_OUTCOME, OUTCOMES, SOURCE_CAVEAT, SOURCE_MARKS, is_visible, recorded_prompt, secondary_text,
 )
+from ..question_source import show_drafting_model, show_question_source
 from ..text import inline_text, neutralize_markdown
 
 
@@ -232,6 +233,8 @@ def show_cell(
             parts.append(note)
     with header:
         secondary_text(" · ".join(map(inline_text, parts)))
+        if selected is not None:
+            show_drafting_model(selected.cell, secondary_text)
 
     if selected is None:
         with st.container(border=True, key=f"gap-{key}"):
@@ -256,6 +259,7 @@ def show_cell(
     _reasoning(cell, key)
     sources = study.sources.get((selected.campaign, cell["job_id"]), ())
     _sources(sources, key)
+    show_question_source(cell, secondary_text, key=key)
     _details(cell)
     return selected, sources
 
