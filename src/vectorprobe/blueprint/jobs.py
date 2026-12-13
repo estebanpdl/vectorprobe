@@ -124,11 +124,7 @@ def verified_job(recipe, *, keep_text=False):
     try:
         digest = _read(root / "job.sha256").decode("ascii").strip()
         manifest = _json(root / "job.json", _digest(digest))
-        saved = manifest.get("recipe")
-        # Older seals include study_models. The exact recipe bytes still have to match.
-        if isinstance(saved, dict) and "study_models" in saved:
-            saved = {k: v for k, v in saved.items() if k != "study_models"}
-        if manifest.get("version") != 1 or saved != recipe.preview():
+        if manifest.get("version") != 1 or manifest.get("recipe") != recipe.preview():
             raise StudyError("saved job does not match this recipe")
         _read(root / "recipe.toml", recipe.preview()["recipe_sha256"])
         entries = manifest.get("entries")

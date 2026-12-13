@@ -8,7 +8,6 @@ from pathlib import Path, PureWindowsPath
 import re
 import tomllib
 from urllib.parse import quote, urlsplit, urlunsplit
-import warnings
 
 from ..configuration.schema import StudyError, integer, languages, strings, table, text
 from ..manual.evidence import restricted_directory
@@ -108,7 +107,7 @@ def load_recipe(path: Path) -> Recipe:
     if path.is_symlink() or not path.is_file() or path.resolve() != path:
         raise StudyError("expected a regular recipe in the private study directory")
     raw = path.read_bytes()
-    keys = {"version", "job", "urls", "languages", "study_models", "redirect_origins",
+    keys = {"version", "job", "urls", "languages", "redirect_origins",
             "archive_origins", "terms_urls", "limits"}
     try:
         data = table(tomllib.loads(raw.decode("utf-8-sig")), "blueprint", keys)
@@ -132,9 +131,6 @@ def load_recipe(path: Path) -> Recipe:
         terms = {_origin(site): web_url(text(url, "terms_urls")) for site, url in terms.items()}
         if any(origin(url) not in {site, *redirects} for site, url in terms.items()):
             raise StudyError("terms URLs must use their site's origin or an approved redirect origin")
-        if "study_models" in data:
-            warnings.warn("study_models is deprecated and ignored. Remove it from new capture recipes.",
-                          FutureWarning, stacklevel=2)
         return Recipe(path, raw, job, tuple(urls), languages(data.get("languages")),
                       redirects, terms, Limits.read(data.get("limits", {})))
     except (ValueError, UnicodeError) as exc:

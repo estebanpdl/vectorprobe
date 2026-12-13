@@ -6,8 +6,6 @@ import json
 import os
 
 from ..auth.protection import sync_directory
-from ..model_metadata.identity import drafting_model_matches
-from ..planning.planner import SourcedAdmission
 from .journal import encode, timestamp
 from ..evidence.evidence import response_metadata
 from ..evidence.location_evidence import location_record
@@ -171,13 +169,8 @@ def _result(campaign, job, attempts, revisions, exposures, version):
         location = ({k: v for k, v in selected.items() if k.startswith("search_location_")}
                     if selected else location_record(request, None, None, None, search,
                                                      legacy_campaign=campaign.manifest.get("cell_export_schema", 4) < 6))
-    matches = {}
-    if version >= 10 and isinstance(first, SourcedAdmission):
-        requested, returned = drafting_model_matches(first.provenance, job.provider, first.coordinate.requested_model,
-                                                     metadata.get("returned_model"), metadata.get("returned_model_version"))
-        matches = {"drafting_model_matches_requested": requested, "drafting_model_matches_returned": returned}
     return {
-        "schema_version": 1, "transport_mode": mode, "study_id": campaign.manifest["study_id"], **matches,
+        "schema_version": 1, "transport_mode": mode, "study_id": campaign.manifest["study_id"],
         **first.identity_fields(), "plan_revision": job.admitted_revision, "spec_digest": revisions[job.admitted_revision],
         "active_revision": job.active_revision, "active_spec_digest": revisions[job.active_revision],
         "active_request_digest": active.request_digest, "admission_capability": first.capability,

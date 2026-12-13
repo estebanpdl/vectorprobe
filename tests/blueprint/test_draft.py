@@ -14,7 +14,6 @@ from tests.support.blueprint_models import DRAFT_MODEL, DRAFT_STUDY, MODELS, wri
 from vectorprobe.blueprint.draft_plan import propose
 from vectorprobe.blueprint.draft_run import execute
 from vectorprobe.blueprint.jobs import capture_job
-from vectorprobe.blueprint.recipe import Recipe
 from vectorprobe.cli import main
 from vectorprobe.configuration.schema import StudyError
 from vectorprobe.configuration.study import load_study
@@ -145,13 +144,10 @@ class DraftTests(DraftCase):
                     self.assertTrue(proposal.issues)
                     self.assertIsNone(proposal.scope["upper_usd"])
 
-    def test_legacy_capture_can_draft_with_the_studied_model(self):
-        models = [DRAFT_MODEL, f"openai/{DRAFT_MODEL}", f"openrouter/openai/{DRAFT_MODEL}"]
-        with self.assertWarnsRegex(FutureWarning, "study_models is deprecated"):
-            recipe = self.recipe(extra=f"study_models = {json.dumps(models)}\n")
-        self.wire.responses[PAGE] = result(ARTICLE)
-        with patch.object(Recipe, "preview", return_value=recipe.preview() | {"study_models": models}):
-            capture_job(recipe, self.collector(recipe))
+    def test_capture_has_no_study_model_list(self):
+        with self.assertRaisesRegex(StudyError, r"unknown key\(s\): study_models"):
+            self.recipe(extra=f'study_models = ["openai/{DRAFT_MODEL}"]\n')
+        recipe = self.captured()
         self.assertNotIn("study_models", recipe.preview())
         proposal = propose(recipe, self.settings)
         self.assertEqual(proposal.issues, [])
@@ -370,7 +366,9 @@ class DraftTests(DraftCase):
             load_study(study)
         paired = approved.with_suffix(".manifest.json")
         copyfile(manifest, paired)
-        query, = load_study(study).queries
+        loaded = load_study(study)
+        query, = loaded.queries
+        self.assertEqual(query.provenance["model"], loaded.targets[0].model)
         self.assertEqual(query.text, "What blossomed?")
         self.assertEqual(query.provenance["original_text"], "Which flowers opened?")
         bad = selected.rsplit(",", 1)[0] + "," + "0" * 64

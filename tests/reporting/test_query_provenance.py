@@ -3,7 +3,7 @@ from dataclasses import replace
 from hashlib import sha256
 from importlib.util import find_spec
 import json
-from unittest import TestCase, skipUnless
+from unittest import skipUnless
 from unittest.mock import patch
 
 import pyarrow as pa
@@ -21,7 +21,6 @@ from vectorprobe.execution.campaign import preview, verify_cell
 from vectorprobe.execution.runner import publish, resume
 from vectorprobe.manual.publication import import_observations
 from vectorprobe.manual.records import starter
-from vectorprobe.model_metadata.identity import drafting_model_matches
 from vectorprobe.planning.planner import compile_plan, digest
 from vectorprobe.reporting.export_schema import COLUMNS_BY_VERSION, PROVENANCE_COLUMNS
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign, sources_path
@@ -53,27 +52,6 @@ def reviewed_pair(root, *, when=TIME):
     return original["id"], key, fact
 
 
-class IdentityTests(TestCase):
-    def test_requested_and_received_identifiers_are_independent_and_literal(self):
-        fact = dict(provider="mistral", model="example-01")
-        cases = (
-            ("mistral", "EXAMPLE-01", None, None, (True, None)),
-            ("mistral", "example", "example-01", None, (False, True)),
-            ("mistral", "example-01", "example-01-latest", None, (True, False)),
-            ("openrouter", "mistralai/example-01", "example-01", None, (True, None)),
-            ("openrouter", "mistralai/example-01", "other/example-01", None, (True, False)),
-            ("openrouter", "other/example-01", "MistralAI/example-01", None, (False, True)),
-            ("mistral", "example-01", None, "build-012", (True, None)),
-            ("mistral", "example-01", None, "example-01", (True, True)),
-            ("mistral", "", "unknown", None, (None, None)),
-            (None, "example-01", "example-01", None, (None, None)),
-        )
-        for provider, requested, returned, version, expected in cases:
-            with self.subTest(provider=provider, requested=requested, returned=returned, version=version):
-                self.assertEqual(drafting_model_matches(fact, provider, requested, returned, version), expected)
-        self.assertEqual(drafting_model_matches({}, "mistral", "example-01", "example-01", None), (None, None))
-
-
 class QueryJournalTests(StudyCase):
     def test_pending_and_received_rows_retain_source_after_inputs_are_gone(self):
         query_id, key, fact = reviewed_pair(self.root)
@@ -85,8 +63,8 @@ class QueryJournalTests(StudyCase):
         pending = self.root / "pending.csv"
         export_campaign(directory, pending)
         waiting = next(r for r in csv_rows(pending) if r["query_id"] == query_id)
-        self.assertEqual((waiting["drafting_model_matches_requested"], waiting["drafting_model_matches_returned"]),
-                         ("true", CSV_NULL))
+        self.assertEqual((waiting["drafting_provider"], waiting["drafting_model"]), ("openai", DRAFT_MODEL))
+        self.assertEqual(waiting["requested_model"], DRAFT_MODEL)
 
         def respond(wire):
             self.assertNotIn(fact["source_passage"], json.dumps(wire))
@@ -115,12 +93,12 @@ class QueryJournalTests(StudyCase):
                 self.assertEqual(sourced["draft_snapshot_id"], fact["snapshot_id"])
                 self.assertEqual(sourced["draft_source_passage"], fact["source_passage"])
                 self.assertEqual(sourced["draft_time"].isoformat() if suffix == "parquet" else sourced["draft_time"], TIME)
-                expected = ("true", "false") if suffix == "csv" else (True, False)
-                self.assertEqual((sourced["drafting_model_matches_requested"], sourced["drafting_model_matches_returned"]), expected)
+                self.assertEqual((sourced["drafting_provider"], sourced["drafting_model"]), ("openai", DRAFT_MODEL))
+                self.assertEqual(sourced["returned_model"], "different-returned-id")
+                self.assertFalse(any(k.startswith("drafting_model_matches_") for k in sourced))
                 self.assertEqual(read(sources_path(path)), [])
         schema = pq.read_schema(self.root / "cells.parquet")
         self.assertEqual(schema.field("draft_time").type, pa.timestamp("us", tz="UTC"))
-        self.assertEqual(schema.field("drafting_model_matches_returned").type, pa.bool_())
 
     def test_overlap_cannot_gain_or_lose_provenance_and_disjoint_growth_upgrades(self):
         query_id, key, _ = reviewed_pair(self.root)
@@ -140,8 +118,8 @@ class QueryJournalTests(StudyCase):
         export_campaign(directory, path)
         old, new = csv_rows(path)
         self.assertEqual((old["schema_version"], old["job_id"], old["query_provenance_id"]),
-                         ("10", historical["job_id"], CSV_NULL))
-        self.assertEqual((new["schema_version"], new["query_provenance_id"]), ("10", key))
+                         ("11", historical["job_id"], CSV_NULL))
+        self.assertEqual((new["schema_version"], new["query_provenance_id"]), ("11", key))
 
     def test_review_requires_a_utc_draft_time(self):
         for malformed in ("not a date", "2025-04-03T11:00:00"):
@@ -155,6 +133,32 @@ class QueryJournalTests(StudyCase):
         altered = cell.admission.provenance | {"claim": "Different claim"}
         with self.assertRaisesRegex(StudyError, "Saved query provenance mismatch"):
             verify_cell(replace(cell, admission=replace(cell.admission, provenance=altered)), active=False)
+
+    @skipUnless(find_spec("streamlit"), "requires the app extra")
+    def test_reader_keeps_schema_ten_provenance_and_reexport_omits_comparisons(self):
+        from vectorprobe.app.data import load_study
+
+        _, key, _ = reviewed_pair(self.root)
+        plan = compile_plan(self.study(DRAFT_STUDY + FILE))
+        with patch("vectorprobe.execution.campaign.EXPORT_SCHEMA_VERSION", 10):
+            publish(plan, fake_transport, silent)
+        folder = self.root / "exports"
+        folder.mkdir()
+        path = folder / "previous.parquet"
+        export_campaign(plan.study.output / plan.run_id, path)
+        current = pq.read_table(path)
+        self.assertEqual(current.column("schema_version").to_pylist(), [11])
+        self.assertEqual(current.column_names, [c.name for c in COLUMNS_BY_VERSION[11]])
+        previous = current.set_column(0, current.schema.field(0), pa.array([10], type=pa.int64()))
+        for name in ("drafting_model_matches_requested", "drafting_model_matches_returned"):
+            self.assertNotIn(name, current.column_names)
+            previous = previous.append_column(name, pa.array([True]))
+        self.assertEqual(previous.column_names, [c.name for c in COLUMNS_BY_VERSION[10]])
+        pq.write_table(previous, path)
+        take, = next(iter(load_study(self.root).takes.values()))
+        self.assertEqual(take.cell["schema_version"], 10)
+        self.assertEqual(take.cell["query_provenance_id"], key)
+        self.assertEqual(take.cell["drafting_model"], DRAFT_MODEL)
 
     @skipUnless(find_spec("streamlit"), "requires the app extra")
     def test_reader_and_latest_export_leave_historical_schemas_unknown(self):
@@ -181,7 +185,7 @@ class QueryJournalTests(StudyCase):
 
 class ManualQueryTests(ManualCase):
     @skipUnless(find_spec("streamlit"), "requires the app extra")
-    def test_manual_import_freezes_the_source_and_reader_keeps_screen_model_unknown(self):
+    def test_manual_import_keeps_the_source_and_screen_model(self):
         from vectorprobe.app.data import load_study
 
         _, key, fact = reviewed_pair(self.root)
@@ -199,7 +203,7 @@ class ManualQueryTests(ManualCase):
         export_campaign(imported.directory, path)
         row = load_study(self.root).manual.current[revision.observation_id].cell
         self.assertEqual((row["query_provenance_id"], row["draft_source_url"]), (key, fact["named_url"]))
-        self.assertEqual((row["model_label"], row["drafting_model_matches_requested"], row["drafting_model_matches_returned"]),
-                         (fact["model"], None, None))
+        self.assertEqual((row["model_label"], row["drafting_model"]), (fact["model"], fact["model"]))
+        self.assertFalse(any(k.startswith("drafting_model_matches_") for k in row))
         coverage, = [r for r in pq.read_table(path).to_pylist() if r["row_kind"] == "manual_coverage"]
         self.assertTrue(all(coverage[c.name] is None for c in PROVENANCE_COLUMNS))

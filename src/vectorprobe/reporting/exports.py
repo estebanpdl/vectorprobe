@@ -299,5 +299,7 @@ def export_campaign(locator, output, *, latest_schema=False):
             return _write_pair(output, rows, EXPORT_SCHEMA_VERSION)
     directory, expected_run = selected
     with _snapshot(directory, expected_run) as (db, campaign):
-        version = EXPORT_SCHEMA_VERSION if latest_schema else campaign.manifest.get("cell_export_schema", 4)
+        version = campaign.manifest.get("cell_export_schema", 4)
+        if latest_schema or version == 10:
+            version = EXPORT_SCHEMA_VERSION
         return _write_pair(output, _api_rows(db, campaign, version), version)

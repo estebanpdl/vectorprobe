@@ -9,7 +9,7 @@ from ..coordinates import Query, Question
 from ..data import Take
 from ..manual_data import ManualData
 from ..presentation import OBSERVER_OUTCOMES, recorded_prompt, secondary_text
-from ..question_source import show_drafting_model, show_question_source, utc_time
+from ..question_source import show_question_source, utc_time
 from ..text import inline_text, neutralize_markdown
 
 
@@ -200,7 +200,6 @@ def _card(data: ManualData, take: Take, shown: Take, shown_prompt: str | None) -
             if instructions:
                 secondary_text(" · ".join(instructions))
         secondary_text(" · ".join(f"{label} {row[field]}" for label, field in CONVERSATION_FIELDS))
-        show_drafting_model(row, secondary_text, manual=True)
         _revision_picker(data, take)
         st.markdown(f"Observer outcome · {outcome}")
         recorded_prompt(row.get("prompt"), shown_prompt)
@@ -218,7 +217,7 @@ def _card(data: ManualData, take: Take, shown: Take, shown_prompt: str | None) -
             secondary_text("No UI message recorded.")
         _sources(data.sources.get(key, ()))
         _evidence(files)
-        show_question_source(row, secondary_text, key=f"manual-{key}", manual=True)
+        show_question_source(row, secondary_text, key=f"manual-{key}")
         _details(row, files)
 
 

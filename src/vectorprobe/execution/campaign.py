@@ -298,7 +298,7 @@ def _manifest(plan, campaign, view):
     if not campaign.revision:
         version = EXPORT_SCHEMA_VERSION
     elif any(isinstance(c.admission, planner.SourcedAdmission) for c in changes):
-        version = max(version, 10)
+        version = max(version, EXPORT_SCHEMA_VERSION)
     elif any("search_location" in c.request for c in changes):
         version = max(version, 6)
     elif any("gateway_pool" in c.request for c in changes):
