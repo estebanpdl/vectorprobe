@@ -1,13 +1,15 @@
 # Capture and replay public source pages
 
-Keep `sources.toml` in a private study directory outside Git. A recipe names the pages, their intended study models and languages, and the origins approved for redirects. This example uses a reserved source domain.
+Keep `sources.toml` in a private study directory outside Git. It names the pages, target languages and any origins approved for redirects. Choose the drafting model separately in [draft.toml](blueprint-drafting.md). This example uses a reserved source domain.
 
 ```toml
 version = 1
 job = "spring-notebook"
-urls = ["https://garden.example/notes/spring"]
 languages = ["en", "es"]
-study_models = ["provider/study-model"]
+urls = [
+  { url = "https://garden.example/notes/spring", languages = ["en", "ru"], narrative = "First blossoms" },
+  "https://garden.example/notes/autumn",
+]
 redirect_origins = ["https://www.garden.example"]
 
 [terms_urls]
@@ -20,6 +22,8 @@ max_redirects = 4
 max_subresources = 16
 interval_seconds = 1
 ```
+
+The spring page gets questions in English and Russian with the label `First blossoms`. The autumn page uses the global English and Spanish settings and has no label. The recipe digest covers the exact file, including the per-page fields. Repeated URLs share one capture and must agree on languages and narrative.
 
 **Preview** the exact list, scope, limits and recipe digest locally.
 
@@ -53,9 +57,11 @@ vectorprobe blueprint sources.toml --saved-snapshots --template my-prompts.toml
 
 The first preview shows the selected wording and its hashes. The saved-snapshot preview verifies the entire capture before printing one pair of messages per distinct successful snapshot in `draft_inputs`. The user message includes the **full extracted source text**, so keep redirected output with the private study. Both commands work offline. The list of URL outcomes and the replay exit codes still apply.
 
-Templates are UTF-8 TOML with `version`, `schema_version = 1`, `system` and `message`. Use `${narrative}` in the user message. You can also use `${languages}` and `${occurrence_id}` in either role. Each replacement is a complete JSON value, including its own quotes or brackets. Write `$$` for a literal dollar sign. Source text is inserted once, so placeholder-like text inside a source stays literal. The system message carries the requested languages, occurrence ID and local output schema.
+Templates are UTF-8 TOML with `version`, `schema_version = 1`, `variants`, `system` and `message`. For two questions per claim in each language, set `variants = ["neutral", "leading"]` and describe those two phrasings in `system`. Choose distinct nonblank names. The output uses `language` for the tag, so that name is reserved. The bundled template and older version 1 templates that omit the list use `neutral`, `leading` and `counter`.
 
-Each candidate records the source snapshot, exact passage, attributed claim, occurrence ID, and template and schema identities. Editing even a comment or a line ending changes the template digest and the occurrence ID. A response must match that occurrence, quote its passage verbatim and supply neutral, leading and counter questions for every requested language. A source without a supported claim can return an empty `claims` array. A reviewer still checks whether each question preserves the source’s meaning, attribution and uncertainty.
+Use `${narrative}` in the user message for the **extracted page text**. The optional URL field `narrative` is a local study label and stays out of the messages. You can also use `${languages}` and `${occurrence_id}` in either role. Each replacement is a complete JSON value, including its own quotes or brackets. Write `$$` for a literal dollar sign. Source text is inserted once, so placeholder-like text inside a source stays literal. The system message carries the page’s requested languages, occurrence ID and the output schema generated for the selected variants.
+
+Each candidate records the source snapshot, exact passage, attributed claim, occurrence ID, and template and schema identities. Editing even a comment or a line ending changes the template digest and the occurrence ID. A response must match that occurrence, quote its passage verbatim and supply exactly the declared variants for every requested language. A source without a supported claim can return an empty `claims` array. A reviewer still checks whether each question preserves the source’s meaning, attribution and uncertainty.
 
 To price a drafting job, review the exact text transfer and produce a CSV for human review, use the saved recipe with a separate drafting settings file. [Draft study questions from a saved capture](blueprint-drafting.md)
 
@@ -65,9 +71,8 @@ To price a drafting job, review the exact text transfer and produce a CSV for hu
 | --- | --- |
 | `version` | Required. Use integer `1`. |
 | `job` | Required. A fresh directory name of up to 96 ASCII letters, digits, periods, underscores or hyphens, starting with a letter or digit. Windows reserved names and a trailing period are rejected. |
-| `urls` | Required nonempty array of exact URLs. Invalid or private destinations receive a failure entry. |
-| `languages` | Required nonempty array of distinct study language tags. |
-| `study_models` | Required nonempty array of distinct intended model identifiers. Before the pilot, list **every** model in the planned study, including gateway targets. Replace placeholders such as `openai/example-study-model` and `openrouter/example/example-study-model` with your provider/model identifiers. The draft preview checks this list. |
+| `urls` | Required nonempty array. Mix URL strings and tables with a required `url` string, optional `languages` override and optional nonblank `narrative` label. Invalid or private destinations receive a failure entry. |
+| `languages` | Required nonempty array of distinct language tags. A page’s own list replaces the global list for that page. |
 | `redirect_origins` | Optional list of additional HTTP(S) origins. Each source starts with its own origin. An origin contains a scheme, hostname and optional port. |
 | `archive_origins` | Defaults to `https://archive.org` for availability lookup and `https://web.archive.org` for timestamped replay. |
 | `terms_urls` | Optional mapping from site origin to its terms page. Otherwise capture looks for a terms link on the page. |

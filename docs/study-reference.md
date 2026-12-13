@@ -176,7 +176,13 @@ The same fields apply to each CSV or JSONL row.
 
 TXT uses one prompt per nonblank physical line and generates IDs such as `survey:3` from the file ID and line number. Append lines to preserve existing IDs. CSV requires a header with unique, known column names and uses a JSON array in the `tags` field. JSONL requires one object per line with unique keys.
 
-Reviewed drafting output can include a CSV-only `provenance_id`. For `garden.csv`, place the original manifest beside it as `garden.manifest.json`. Keep each retained row’s ID, language, variant and provenance ID when editing its text. The loader verifies the reference and original text digest. A file ending in `.draft.csv` must first be reviewed and saved under an approved name. [Drafting and review](blueprint-drafting.md)
+### Reviewed questions from source pages
+
+Use a separate `sources.toml` for the pages and a `draft.toml` for the provider and model. You can select any model supported by the adapter, including one in the study. The recipe can override languages and assign a narrative to each URL. The prompt template determines the variants. Include every retained language in `study.languages`. [Short example and approval steps](blueprint-drafting.md#quick-start)
+
+After capture, `vectorprobe blueprint sources.toml --draft draft.toml --approve` previews the transfer and waits for `yes` before paid drafting. Output and USD caps are optional. For scripted runs use `--approval FILE` with the exact approved digest.
+
+Reviewed drafting output includes a CSV-only `provenance_id`. For `garden.csv`, place the original manifest beside it as `garden.manifest.json`. Keep each retained row’s ID, language, narrative, variant and provenance ID when editing its text. The loader verifies the reference and original text digest. A file ending in `.draft.csv` must first be reviewed and saved under an approved name.
 
 The existing `[[queries.files]]` declaration also covers reviewed questions. An admitted API cell or imported manual observation keeps the verified source record with its effective prompt. Re-export it from the saved journal even if the CSV has moved. For an already admitted API coordinate, changing the prompt or adding or removing its source record requires a new `run.key`.
 
