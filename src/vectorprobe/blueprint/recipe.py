@@ -8,6 +8,7 @@ from pathlib import Path, PureWindowsPath
 import re
 import tomllib
 from urllib.parse import quote, urlsplit, urlunsplit
+import warnings
 
 from ..configuration.schema import StudyError, integer, languages, strings, table, text
 from ..manual.evidence import restricted_directory
@@ -86,7 +87,6 @@ class Recipe:
     job: str
     urls: tuple[str, ...]
     languages: tuple[str, ...]
-    study_models: tuple[str, ...]
     redirect_origins: tuple[str, ...]
     terms_urls: dict[str, str]
     limits: Limits
@@ -97,7 +97,7 @@ class Recipe:
 
     def preview(self):
         return dict(version=1, job=self.job, recipe_sha256=sha256(self.source).hexdigest(),
-                    urls=list(self.urls), languages=list(self.languages), study_models=list(self.study_models),
+                    urls=list(self.urls), languages=list(self.languages),
                     redirect_origins=list(self.redirect_origins), archive_origins=[ARCHIVE_API, ARCHIVE_REPLAY],
                     terms_urls=self.terms_urls, limits=asdict(self.limits))
 
@@ -132,8 +132,10 @@ def load_recipe(path: Path) -> Recipe:
         terms = {_origin(site): web_url(text(url, "terms_urls")) for site, url in terms.items()}
         if any(origin(url) not in {site, *redirects} for site, url in terms.items()):
             raise StudyError("terms URLs must use their site's origin or an approved redirect origin")
+        if "study_models" in data:
+            warnings.warn("study_models is deprecated and ignored. Remove it from new capture recipes.",
+                          FutureWarning, stacklevel=2)
         return Recipe(path, raw, job, tuple(urls), languages(data.get("languages")),
-                      strings(data.get("study_models"), "study_models", distinct=True),
                       redirects, terms, Limits.read(data.get("limits", {})))
     except (ValueError, UnicodeError) as exc:
         raise StudyError(f"{path.name}: {exc}") from exc

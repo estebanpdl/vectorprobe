@@ -1,6 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
-from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
 from io import StringIO
@@ -15,11 +14,12 @@ from tests.support.blueprint_models import DRAFT_MODEL, DRAFT_STUDY, MODELS, wri
 from vectorprobe.blueprint.draft_plan import propose
 from vectorprobe.blueprint.draft_run import execute
 from vectorprobe.blueprint.jobs import capture_job
-from vectorprobe.blueprint.recipe import load_recipe
+from vectorprobe.blueprint.recipe import Recipe
 from vectorprobe.cli import main
 from vectorprobe.configuration.schema import StudyError
 from vectorprobe.configuration.study import load_study
 from vectorprobe.execution.journal import DRAFT_JOURNAL as JOURNAL, connect
+from vectorprobe.planning.request_policy import REQUIRED
 from .fixtures import ARTICLE, PAGE, WORDS, CaptureCase, result
 
 
@@ -52,7 +52,7 @@ def response(req, *, empty=False, wrong=False):
     return json.dumps(dict(schema_version=1, occurrence_id=controls["occurrence_id"], claims=[] if empty else [claim]))
 
 
-class DraftTests(CaptureCase):
+class DraftCase(CaptureCase):
     def setUp(self):
         super().setUp()
         write_draft_prices(self.folder)
@@ -81,6 +81,8 @@ class DraftTests(CaptureCase):
             code = main(["blueprint", str(self.path), *map(str, args)], dispatch=dispatch)
         return code, out.getvalue(), err.getvalue()
 
+
+class DraftTests(DraftCase):
     def test_preview_and_mismatched_approval_are_offline(self):
         recipe = self.captured((PAGE, PAGE))
         with forbid_provider_key_reads():
@@ -104,7 +106,7 @@ class DraftTests(CaptureCase):
             self.assertFalse((self.folder / "blueprint-drafts").exists())
             self.assertEqual(self.cli("--approval", self.approval)[0], 2)
 
-    def test_free_model_selection_requires_pricing_and_excludes_studied_identity(self):
+    def test_custom_model_requires_pricing_for_a_finite_cap(self):
         recipe = self.captured()
         custom = "orchard-model-v8"
         self.settings.write_text(SETTINGS.replace(DRAFT_MODEL, custom), "utf-8")
@@ -115,9 +117,6 @@ class DraftTests(CaptureCase):
             execute(unknown, self.approve(unknown))
         write_draft_prices(self.folder, openai_model=custom)
         self.assertEqual(propose(recipe, self.settings).issues, [])
-        for model in (custom, "openai/" + custom, "openrouter/openai/" + custom):
-            with self.subTest(model=model), self.assertRaisesRegex(StudyError, "studied model"):
-                propose(replace(recipe, study_models=(model,)), self.settings)
         proposal = propose(recipe, self.settings)
         self.approve(proposal)
         (self.folder / "prices.json").write_text("{}", "utf-8")
@@ -146,14 +145,68 @@ class DraftTests(CaptureCase):
                     self.assertTrue(proposal.issues)
                     self.assertIsNone(proposal.scope["upper_usd"])
 
-    def test_distinct_providers_can_have_the_same_literal_model_name(self):
-        self.recipe()
-        self.path.write_text(self.path.read_text("utf-8").replace("example/research-model", f"example/{DRAFT_MODEL}"),
-                             "utf-8")
-        recipe = load_recipe(self.path)
+    def test_legacy_capture_can_draft_with_the_studied_model(self):
+        models = [DRAFT_MODEL, f"openai/{DRAFT_MODEL}", f"openrouter/openai/{DRAFT_MODEL}"]
+        with self.assertWarnsRegex(FutureWarning, "study_models is deprecated"):
+            recipe = self.recipe(extra=f"study_models = {json.dumps(models)}\n")
         self.wire.responses[PAGE] = result(ARTICLE)
-        capture_job(recipe, self.collector(recipe))
-        self.assertEqual(propose(recipe, self.settings).issues, [])
+        with patch.object(Recipe, "preview", return_value=recipe.preview() | {"study_models": models}):
+            capture_job(recipe, self.collector(recipe))
+        self.assertNotIn("study_models", recipe.preview())
+        proposal = propose(recipe, self.settings)
+        self.assertEqual(proposal.issues, [])
+        self.assertNotIn("studied_models", proposal.scope)
+        self.approve(proposal)
+        self.assertEqual(self.run_draft(proposal, lambda r, c, **kw: sdk(response(r), r))["candidates"], 6)
+
+    def test_omitted_limits_use_provider_defaults_and_one_call_per_captured_page(self):
+        recipe = self.captured((PAGE, PAGE, "file:///failed", PAGE + "/two"))
+        self.settings.write_text(SETTINGS.partition("max_calls")[0], "utf-8")
+        proposal = propose(recipe, self.settings)
+        preview = proposal.preview()
+        self.assertEqual((preview["planned_calls"], preview["max_calls"]), (2, 2))
+        self.assertIsNone(preview["max_usd"])
+        self.assertEqual(Decimal(preview["upper_usd"]), 2 * Decimal(preview["inputs"][0]["upper_usd"]))
+        self.assertEqual(preview["inputs"][0]["generation_policy"]["origins"]["max_output_tokens"], "omitted")
+        self.approve(proposal)
+        sent = []
+        def dispatch(req, cred, **kwargs):
+            sent.append(req["wire"])
+            return sdk(response(req, empty=True), req)
+        self.assertEqual(len(self.run_draft(proposal, dispatch)["outcomes"]), 2)
+        self.assertEqual(len(sent), 2)
+        for wire in sent:
+            self.assertNotIn("max_output_tokens", wire)
+
+    def test_required_output_uses_dated_maximum_and_records_its_origin(self):
+        recipe = self.captured()
+        settings = SETTINGS.partition("max_calls")[0].replace("openai", "anthropic")
+        settings = settings.replace(DRAFT_MODEL, MODELS["anthropic"])
+        self.settings.write_text(settings, "utf-8")
+        proposal = propose(recipe, self.settings)
+        self.assertEqual(proposal.plan.cells[0].request["wire"]["max_tokens"], 2048)
+        policy = proposal.scope["inputs"][0]["generation_policy"]
+        self.assertEqual(policy["effective"]["max_output_tokens"], 2048)
+        self.assertEqual(policy["origins"]["max_output_tokens"], REQUIRED)
+        self.settings.write_text(settings.replace(MODELS["anthropic"], "unlisted"), "utf-8")
+        with self.assertRaisesRegex(StudyError, "no dated output maximum"):
+            propose(recipe, self.settings)
+
+    def test_uncapped_preview_discloses_unavailable_prices(self):
+        recipe = self.captured()
+        self.settings.write_text(SETTINGS.partition("price_catalog")[0], "utf-8")
+        proposal = propose(recipe, self.settings)
+        self.assertEqual(proposal.issues, [])
+        self.assertIsNone(proposal.scope["upper_usd"])
+        self.assertIsNone(proposal.scope["expected_usd"])
+        self.assertIn("missing output price", proposal.scope["inputs"][0]["pricing_limits"])
+
+    def test_explicit_limits_still_require_positive_values(self):
+        recipe = self.captured()
+        for value in ("max_calls=0", 'max_usd="0"', "max_usd=1", "generation.max_output_tokens=0"):
+            self.settings.write_text(SETTINGS.partition("max_calls")[0] + value, "utf-8")
+            with self.subTest(value=value), self.assertRaises(StudyError):
+                propose(recipe, self.settings)
 
     def test_accepted_empty_and_rejected_responses_keep_receipts_cost_and_identity(self):
         recipe = self.captured((PAGE, PAGE + "/two", PAGE + "/three", PAGE))
