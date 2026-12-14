@@ -11,7 +11,7 @@ from ..configuration.schema import StudyError, integer, table, text
 from ..configuration.settings import generation_settings, resolve_targets
 from ..configuration.study import Budget, Operations, Study, read_toml
 from ..planning.planner import Plan, compile_plan, digest
-from .jobs import draft_inputs
+from .jobs import draft_material
 from .prompt_template import DraftPrompt, load_template
 
 
@@ -45,6 +45,7 @@ class DraftProposal:
     identity: str
     directory: Path
     issues: list[str]
+    titles: dict[str, str | None]
 
     def preview(self):
         return dict(job_sha256=self.identity, **self.scope, blockers=self.issues,
@@ -55,7 +56,7 @@ def propose(recipe, settings_path, template_path=None):
     settings_path = Path(settings_path).absolute()
     targets, budget, calls, operations, settings_sha = _settings(settings_path)
     template = load_template(template_path)
-    capture, rendered = draft_inputs(recipe, template)
+    capture, rendered, titles = draft_material(recipe, template)
     prompts = {prompt.occurrence_id: prompt for prompt in rendered}
     destination = recipe.path.parent / "blueprint-drafts"
     ids = dict(recipe_sha256=capture["recipe"]["recipe_sha256"], settings_sha256=settings_sha,
@@ -103,7 +104,7 @@ def propose(recipe, settings_path, template_path=None):
                  upper_usd=usd(total_usd(bounds)) if all(b is not None for b in bounds) else None)
     identity = digest("draft-approval", scope)
     return DraftProposal(plan, frozen_budget, prompts, scope, identity, destination / identity,
-                         list(dict.fromkeys(issues)))
+                         list(dict.fromkeys(issues)), titles)
 
 
 def check_approval(path, proposal):

@@ -13,6 +13,7 @@ from ..cli_output import display_path, json_text, one_line, progress, summary
 from ..configuration.schema import StudyError
 from ..execution.journal import DRAFT_JOURNAL, writer_lock
 from .jobs import _read, _write
+from .review_workbook import WORKBOOK
 
 
 def _preview(root, name, payload, *, identity=None, messages=None):
@@ -171,8 +172,14 @@ def show_result(proposal, result, approval):
         attention.append(("Call", f"{url} - {status}" + (f" ({reason})" if reason else "")))
     if result["candidates"]:
         attention.append(("Next", "Review the questions and save the selected rows under a new name."))
-    files = [("Review", display_path(Path(result["directory"]))),
-             ("Files", f"{Path(result['draft_csv']).name}, {Path(result['manifest']).name}"),
+    directory = Path(result["directory"])
+    names = [Path(result["draft_csv"]).name, Path(result["manifest"]).name]
+    if (directory / WORKBOOK).is_file():
+        names.insert(1, WORKBOOK)
+    else:
+        attention.append(("Workbook", "Review exceeds Excel limits. Use the complete CSV and manifest."))
+    files = [("Review", display_path(directory)),
+             ("Files", ", ".join(names)),
              ("Journal", display_path(proposal.directory / DRAFT_JOURNAL)),
              ("Approval", display_path(approval))]
     if outcomes:

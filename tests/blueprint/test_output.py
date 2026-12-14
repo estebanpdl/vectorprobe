@@ -212,7 +212,7 @@ class BlueprintOutputTests(DraftCase):
   Next        Review the questions and save the selected rows under a new name.
 
   Review      {result["directory"]}
-  Files       queries.draft.csv, queries.manifest.json
+  Files       queries.draft.csv, queries.draft.xlsx, queries.manifest.json
   Journal     {proposal.directory / "draft.sqlite"}
   Approval    {self.approval}
 """)

@@ -159,9 +159,9 @@ def verified_job(recipe, *, keep_text=False):
                 raise StudyError("capture receipt identity differs from its entry")
             if receipt.get("outcome") == "captured":
                 identity = receipt.get("snapshot_id")
-                _, narrative = read_snapshot(root, identity, url)
+                metadata, narrative = read_snapshot(root, identity, url)
                 if keep_text:
-                    sources[identity] = (narrative, source.languages)
+                    sources[identity] = (narrative, source.languages, metadata.get("title"))
             elif receipt.get("snapshot_id") is not None:
                 raise StudyError("unsuccessful URL receipt points to a snapshot")
             seen[url] = reference
@@ -176,6 +176,13 @@ def replay_job(recipe):
 
 
 def draft_inputs(recipe, template):
-    manifest, sources = verified_job(recipe, keep_text=True)
-    prompts = [template.render(identity, body, tags) for identity, (body, tags) in sources.items()]
+    manifest, prompts, _ = draft_material(recipe, template)
     return manifest, prompts
+
+
+def draft_material(recipe, template):
+    """Keep local display titles out of provider messages and the approval identity."""
+    manifest, sources = verified_job(recipe, keep_text=True)
+    prompts = [template.render(identity, body, tags) for identity, (body, tags, _) in sources.items()]
+    titles = {identity: title for identity, (_, _, title) in sources.items()}
+    return manifest, prompts, titles

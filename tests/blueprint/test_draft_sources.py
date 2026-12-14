@@ -1,5 +1,6 @@
 import json
 from dataclasses import replace
+from pathlib import Path
 from shutil import copyfile
 
 from tests.support import forbid_provider_key_reads
@@ -76,6 +77,12 @@ message="$narrative"
                           for variant in ("neutral", "leading")])
         manifest = json.loads(self.manifest.read_bytes())
         self.assertEqual([s["narrative"] for s in manifest["sources"]], [label, None, label])
+        selected = self.approved.with_suffix(".xlsx")
+        copyfile(Path(result["directory"]) / "queries.draft.xlsx", selected)
+        config = self.study.read_text("utf-8")
+        self.study.write_text(config.replace("selected.csv", "selected.xlsx"), "utf-8")
+        self.assertEqual(load_study(self.study).queries, study.queries)
+        self.study.write_text(config, "utf-8")
         for query in study.queries:
             self.assertEqual(manifest["provenance"][query.provenance_id]["narrative"], query.narrative)
         cell = compile_plan(study).cells[0]
