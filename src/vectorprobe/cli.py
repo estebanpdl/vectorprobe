@@ -4,19 +4,14 @@ import argparse
 import sqlite3
 import sys
 import warnings
-from collections import Counter
 from pathlib import Path
 
 from .execution.adapter import Transport, fake_transport
 from .auth.commands import manage
 from .auth.schema import AuthError
-from .execution.campaign import Preview, preview
 from .reporting.exports import export_campaign, reproject_campaign, sources_path
-from .planning.planner import Plan, compile_plan
-from .preflight import format_balance, proposal_costs, resume_costs, show_fixture_spend, show_gateway_pools
+from .preflight import format_balance
 from .accounting.reconcile import reconcile
-from .execution.results import results_path
-from .execution.runner import publish, resume
 from .configuration.schema import StudyError
 from .configuration.settings import ENDPOINTS
 from .configuration.study import load_study
@@ -55,6 +50,7 @@ def _parser(auth=False) -> argparse.ArgumentParser:
                        ("run", "Admit new work and run the study's configured transport")):
         cmd = commands.add_parser(name, help=desc, description=desc, allow_abbrev=False)
         cmd.add_argument("study", type=Path, metavar="STUDY.toml")
+        cmd.add_argument("--json", action="store_true", help="Print the complete JSON report without progress")
         cmd.add_argument("--runs", type=int, metavar="N", help="Override the repetition count")
         cmd.add_argument("--query", metavar="TEXT", help="Replace query inputs with one exact prompt")
         cmd.add_argument("--language", metavar="TAG", help="Select a language for a multilingual ad-hoc query")
@@ -77,6 +73,7 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     project.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     recovery = commands.add_parser("resume", help="Recover a campaign using its saved policy", allow_abbrev=False)
     recovery.add_argument("campaign", type=Path, metavar="CAMPAIGN")
+    recovery.add_argument("--json", action="store_true", help="Print the complete JSON report without progress")
     recovery.add_argument("--resend-unknown", action="store_true",
                           help="Allow one linked replacement for each eligible uncertain attempt")
     receipts = commands.add_parser("reconcile", help="Recalculate search evidence and price saved receipts offline", allow_abbrev=False)
@@ -91,61 +88,6 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     return parser
 
 
-def _preflight(plan: Plan, view: Preview) -> None:
-    print(f"Study {plan.study.id} | campaign {plan.run_id}")
-    print(f"{len(plan.cells)} cells | {len(plan.study.queries)} queries | {len(plan.study.targets)} models"
-          f" | {len(plan.study.search)} search conditions | {plan.study.repetitions} repetitions"
-          f" | {len(plan.study.reasoning)} reasoning conditions")
-    print(f"Matched {view.comparison.matched} | kept {view.comparison.kept} | new {len(view.additions)}"
-          f" | adapter upgrades {len(view.upgrades)}")
-    coordinates = {cell.admission.coordinate for cell in plan.cells}
-    proposed = [cell for cell in view.cells if cell.admission.coordinate in coordinates]
-    show_gateway_pools(cell.request for cell in proposed)
-    coverage = Counter(c.admission.capability for c in proposed)
-    print("Offline capability: " + ", ".join(f"{s}={coverage[s]}" for s in ("supported", "unsupported", "unverified")))
-    if plan.study.search_location is not None:
-        profiles = Counter(((c.request.get("search_location") or {}).get("profile", "none") if c.request["web_search"]
-                            else None, c.admission.capability) for c in proposed)
-        for (profile, status), count in profiles.items():
-            exposure = "" if status == "supported" else " | zero dispatch and exposure"
-            print(f"  Search location {profile if profile is not None else '(search off)'} | {status}={count}{exposure}")
-    eligible = sum(c.admission.capability == "supported" for c in view.additions)
-    print(f"{view.transport} transport: {eligible} eligible new calls")
-    new_ids = {c.admission.job_id for c in view.additions}
-    existing = Counter(c.request["web_search"] for c in view.cells if c.admission.job_id not in new_ids)
-    print(f"Existing cells: search-off={existing[False]}, search-on={existing[True]}")
-    unavailable = Counter((c.admission.coordinate.provider, c.admission.coordinate.requested_model,
-                           (c.request.get("search_location") or {}).get("profile"),
-                           c.admission.capability, c.request.get("capability_reason", "No offline mapping"))
-                          for c in proposed if c.admission.capability != "supported")
-    for (provider, model, profile, capability, reason), count in unavailable.items():
-        label = f" location={profile}" if profile is not None else ""
-        print(f"  {provider}/{model}: {count} {capability}{label} ({reason})")
-    if view.upgrades:
-        print("Newly qualified mappings are eligible on resume.")
-    elif not view.additions:
-        print("All proposed cells are already present.")
-
-
-def _run_preflight(plan, view):
-    _preflight(plan, view)
-    proposal_costs(view)
-
-
-def _resume_preflight(campaign, counts, resend, outstanding):
-    print(f"Study {campaign.manifest['study_id']} | campaign {campaign.manifest['run_id']} | revision {campaign.revision}")
-    print(f"Eligible replacements: outcome_unknown={counts['resend_outcome_unknown']}, "
-          f"transient received_error={counts['resend_received_error']}")
-    selected = sum(counts.values()) if resend else 0
-    print(f"Selected replacements: {selected}. Transport: {campaign.manifest['transport_mode']}.")
-    show_fixture_spend(campaign.manifest["transport_mode"])
-    if selected:
-        print("A replacement can duplicate an earlier dispatch. Both attempts remain in attempts.jsonl.")
-    for row in outstanding:
-        amount = "unbounded" if row["upper_usd"] is None else row["upper_usd"]
-        print(f"Exposure {row['state']} | job {row['job_id']} | attempt {row['attempt_id']} | USD {amount}")
-
-
 def main(argv: list[str] | None = None, *, transport: Transport = fake_transport, dispatch=None) -> int:
     # The page extractor imports urllib3's optional SOCKS adapter even for direct requests.
     from urllib3.exceptions import DependencyWarning
@@ -158,13 +100,6 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
 def _dispatch(argv, transport, dispatch):
     argv = sys.argv[1:] if argv is None else argv
     args = _parser(auth=argv[:1] == ["auth"]).parse_args(argv)
-    def cap_stop(job_id, reason):
-        if reason.startswith("Route paused |"):
-            print(f"{reason} | job {job_id}", flush=True)
-        else:
-            print(f"Cap stop | job {job_id} | {reason}", flush=True)
-    def report_balance(mode, current):
-        print(f"{mode} campaign | {format_balance(current)}")
     try:
         if args.command == "blueprint":
             from .blueprint.commands import run
@@ -220,28 +155,8 @@ def _dispatch(argv, transport, dispatch):
             print(f"Reconciled {changed} changed attempt(s) from saved receipts | {format_balance(current)}")
             print(directory / "results.jsonl")
             return 0
-        if args.command == "resume":
-            path, counts = resume(args.campaign, transport, _resume_preflight, resend=args.resend_unknown,
-                                  dispatch=dispatch, on_stop=cap_stop, on_cost=resume_costs, on_balance=report_balance)
-        else:
-            if args.study.is_dir():
-                from .execution.journal import check_directory
-                check_directory(args.study)
-            study = load_study(args.study, runs=args.runs, query=args.query, language=args.language)
-            plan = compile_plan(study)
-            if args.command in ("validate", "estimate"):
-                view = preview(plan)
-                _preflight(plan, view)
-                if args.command == "estimate":
-                    proposal_costs(view)
-                return 0
-            path = results_path(plan)
-            counts = publish(plan, transport, _run_preflight, dispatch=dispatch, on_stop=cap_stop, on_balance=report_balance)
-        print("Results: " + ", ".join(f"{status}={count}" for status, count in sorted(counts.items())))
-        print(path)
-        incomplete = ("received_error", "outcome_unknown", "parse_error", "truncated", "incomplete",
-                      "pending", "prepared", "unsent", "tool_error", "route_mismatch")
-        return int(any(counts[status] for status in incomplete))
+        from .study_commands import run
+        return run(args, transport, dispatch)
     except KeyboardInterrupt:
         print("vectorprobe: interrupted", file=sys.stderr)
         if args.command in {"run", "resume"}:

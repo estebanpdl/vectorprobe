@@ -177,4 +177,4 @@ print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for na
                 self.assertEqual((self.root / name).read_bytes(), (study.parent / "expected" / name).read_bytes())
         resume(study, fake_transport, silent)
         for locator in (study, directory):
-            self.assertIn("outcome_unknown=1", both(["resume", str(locator)], code=1))
+            self.assertIn("1 unknown outcome", both(["resume", str(locator)], code=1))

@@ -111,9 +111,18 @@ engine="native"
             self.assertIs(req["wire"]["provider"]["zdr"], True)
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(main(["estimate", str(self.path)]), 0)
-        for phrase in ("A fallback may cost more", "precision fp6 (snapshot.quantization)", "completion 15",
-                       "no-zdr", "strict ZDR", "aggregate billing bound", "guardrails"):
-            self.assertIn(phrase, output.getvalue())
+        self.assertIn("A fallback may cost more", output.getvalue())
+        self.assertIn("guardrails", output.getvalue())
+        path, = self.root.rglob("*.estimate.summary.json")
+        details = json.loads(path.read_bytes())
+        pool = details["gateway_pools"][0]
+        candidates = {item["tag"]: item for item in pool["candidates"]}
+        self.assertEqual(candidates[ALTERNATE]["precision"], "fp6")
+        self.assertEqual(candidates[ALTERNATE]["precision_source"], "snapshot.quantization")
+        self.assertIn("strict ZDR", candidates["no-zdr"]["disposition"])
+        alternate = next(e for e in pool["endpoints"] if e["tag"] == ALTERNATE)
+        self.assertEqual(alternate["prices"]["completion"], "15")
+        self.assertIn("aggregate billing bound", json.dumps(details["pricing"]["selected"]["groups"]))
         self.rows[0]["context"] = 20
         self.save_listing()
         self.assertTrue(all(c.request["wire"] is None for c in compile_plan(self.study(config)).cells))

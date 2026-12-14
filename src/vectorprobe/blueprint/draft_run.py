@@ -152,7 +152,7 @@ def execute(proposal, approval_path, *, dispatch=None, clock=None, fault=no_faul
                         raise StudyError("draft price changed after approval. Preview the current proposal")
                 credentials = required_credentials({campaign.jobs[w.job_id].provider for w in work})
                 Scheduler(db, directory, campaign, None, clock, fault, dispatch, stops.__setitem__, credentials,
-                          journal_filename=DRAFT_JOURNAL, on_finish=classify).run(work)
+                          journal_filename=DRAFT_JOURNAL, on_finish=lambda job, status: classify(job)).run(work)
                 if on_call:
                     for item in work:
                         if item.job_id not in completed:

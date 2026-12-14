@@ -40,8 +40,8 @@ class LiveCampaignTests(StudyCase):
         directory = plan.study.output / plan.run_id
         sent = []
         def dispatch(req, credential, *, timeout):
-            self.assertIn("New work: 6 calls", self.output.getvalue())
-            self.assertIn("unbounded calls 3", self.output.getvalue())
+            self.assertRegex(self.output.getvalue(), r"New work +6 calls")
+            self.assertIn("Unbounded for 3 calls", self.output.getvalue())
             def http(request):
                 raw = json.loads(request.read())
                 with connect(directory, readonly=True) as db:
@@ -118,7 +118,9 @@ class LiveCampaignTests(StudyCase):
             return collect(req, credential.value, timeout, httpx2.MockTransport(lambda _: httpx2.Response(200, json=body)))
         self.assertEqual(self.cli("run", dispatch), 1)
         self.assertCountEqual(calls, [("openai", False), ("anthropic", False), ("anthropic", True), ("gemini", False)])
-        self.assertEqual(self.output.getvalue().count("Cap stop"), 2)
+        self.assertIn("Cap stop", self.output.getvalue())
+        path, = self.root.rglob("run.summary.json")
+        self.assertEqual(len(json.loads(path.read_text("utf-8"))["results"]["stops"]), 2)
         self.resolver.assert_called_once()
         self.write(cfg.replace('"4"', '"unlimited"'))
         self.assertEqual(self.cli("run", dispatch), 1)

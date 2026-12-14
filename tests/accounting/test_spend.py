@@ -93,8 +93,8 @@ class SpendTests(StudyCase):
         out = io.StringIO()
         with redirect_stdout(out), patch.object(CredentialStore, "read", side_effect=AssertionError):
             self.assertEqual(main(["estimate", str(self.path)], transport=calls), 0)
-        self.assertIn("New work: 0 calls", out.getvalue())
-        self.assertIn("Cap change USD 0.0001 -> ", out.getvalue())
+        self.assertRegex(out.getvalue(), r"New work +0 calls")
+        self.assertRegex(out.getvalue(), r"Cap change +USD 0\.0001 -> ")
         self.assertEqual(image(self.directory), before)
         self.run_plan(CONFIG + budget(self.bound), calls)
         calls.assert_not_called()
@@ -183,7 +183,7 @@ class SpendTests(StudyCase):
         resumed = io.StringIO()
         with redirect_stdout(resumed):
             self.assertEqual(main(["resume", str(self.path)], dispatch=dispatch_for(calls)), 0)
-        self.assertIn("configured zero rate:", resumed.getvalue())
+        self.assertIn("Zero rates", resumed.getvalue())
         calls.assert_called_once()
         first, = records(self.directory, "attempts.jsonl")
         self.assertEqual(Decimal(first["reservation_usd"]), 0)
@@ -201,15 +201,16 @@ class SpendTests(StudyCase):
         entry["usd_per_search"] = "0"
         (self.root / "zero.json").write_text(json.dumps(catalog), encoding="utf-8")
         self.write(CONFIG + budget("0.000001") + 'price_catalog="zero.json"\n')
-        marker = "openai/gpt-6-luna configured zero rate: "
+        marker = "openai/gpt-6-luna - "
         components = set(entry["usd_per_million"]) | {"search"}
         def diagnostics(text):
-            return [set(line.removeprefix(marker).split(", ")) for line in text.splitlines() if line.startswith(marker)]
+            return [set(line.partition(marker)[2].split(", ")) for line in text.splitlines()
+                    if line.lstrip().startswith("Zero rates") and marker in line]
         estimate = io.StringIO()
         with redirect_stdout(estimate):
             self.assertEqual(main(["estimate", str(self.path), "--runs", "5"]), 0)
         self.assertEqual(diagnostics(estimate.getvalue()), [components])
-        self.assertIn("upper USD 0", estimate.getvalue())
+        self.assertRegex(estimate.getvalue(), r"Upper bound +USD 0")
         seen = []
         run = io.StringIO()
         def respond(wire):
@@ -223,7 +224,7 @@ class SpendTests(StudyCase):
         estimate = io.StringIO()
         with redirect_stdout(estimate):
             self.assertEqual(main(["estimate", str(self.path), "--runs", "5"]), 0)
-        self.assertIn("New work: 0 calls", estimate.getvalue())
+        self.assertRegex(estimate.getvalue(), r"New work +0 calls")
         self.assertEqual(diagnostics(estimate.getvalue()), [components])
         never = Mock(side_effect=AssertionError)
         search_on = CONFIG + 'web_search=[true]\n' + budget("0.000001") + 'price_catalog="zero.json"\n'
@@ -329,6 +330,9 @@ class SpendTests(StudyCase):
         out = io.StringIO()
         with redirect_stdout(out), patch.object(CredentialStore, "read", side_effect=AssertionError):
             self.assertEqual(main(["estimate", str(self.path)]), 0)
-        self.assertIn("New work: 5 calls", out.getvalue())
-        self.assertIn("Later resume: 1 call", out.getvalue())
-        self.assertIn("upgrade anthropic/claude-haiku-4-5-20251001 search=off: 1", out.getvalue())
+        self.assertRegex(out.getvalue(), r"New work +5 calls")
+        self.assertRegex(out.getvalue(), r"Later resume +1 call")
+        path, = self.root.rglob("*.estimate.summary.json")
+        group, = json.loads(path.read_bytes())["pricing"]["later_resume"]["groups"]
+        self.assertEqual((group["reason"], group["provider"], group["model"], group["web_search"], group["calls"]),
+                         ("upgrade", "anthropic", "claude-haiku-4-5-20251001", False, 1))

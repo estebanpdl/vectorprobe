@@ -98,8 +98,8 @@ class SearchLocationTests(StudyCase):
         pair = spec.replace(f'["{model}"]', f'["gpt-6.2-sol","{model}"]')
         output = io.StringIO()
         with redirect_stdout(output):
-            self.assertEqual(main(["validate", str(self.write(pair))]), 0)
-        self.assertIn("supported=4, unsupported=0, unverified=0", output.getvalue())
+            self.assertEqual(main(["validate", str(self.write(pair)), "--json"]), 0)
+        self.assertEqual(json.loads(output.getvalue())["capabilities"], dict(supported=4, unsupported=0, unverified=0))
         for selection, fields in (("", {}), ('search_location=["none"]\n', {}), ('search_location=["city"]\n', CITY)):
             with self.subTest(selection=selection):
                 spec = configured("openai", model, 'transport="direct"\n' + selection)
@@ -160,7 +160,12 @@ class SearchLocationTests(StudyCase):
         output = io.StringIO()
         with redirect_stdout(output):
             self.assertEqual(main(["estimate", str(fresh)]), 0)
-        self.assertIn("city | unsupported=1 | zero dispatch and exposure", output.getvalue())
+        self.assertIn("1 unsupported", output.getvalue())
+        self.assertIn("(city)", output.getvalue())
+        path, = self.root.rglob("*.estimate.summary.json")
+        details = json.loads(path.read_bytes())
+        self.assertIn(dict(profile="city", status="unsupported", count=1), details["locations"])
+        self.assertEqual(details["pricing"]["selected"]["calls"], 2)
 
     def test_legacy_openai_disjoint_growth_and_resends_keep_the_admitted_wire(self):
         locator, directory = unpack_campaign("openai-pair", self.root / "legacy")

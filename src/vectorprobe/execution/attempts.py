@@ -208,6 +208,7 @@ def finish(db, job, attempt, jitter, mode):
         if minimum and not pressure and result.get("error_class") == "transient":
             db.execute("""INSERT INTO cooldowns VALUES (?, ?) ON CONFLICT(provider) DO UPDATE
                           SET until_time=max(until_time, excluded.until_time)""", (job.provider, now + minimum))
+    return result["status"]
 
 
 def recover(db, campaign, now, jitter):
