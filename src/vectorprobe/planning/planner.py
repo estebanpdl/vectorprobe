@@ -14,6 +14,7 @@ from ..providers import capabilities
 from ..providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess
 from ..providers.requests import OPERATIONS, fixture_wire
 from ..accounting.pricing import load_catalog, snapshot
+from .conditions import capability_error
 from .request_policy import admission_policy
 from ..configuration.schema import StudyError
 from ..configuration.study import Study
@@ -193,7 +194,9 @@ def _gateway_targets(study, admitted):
                                                         options=target.search, reasoning_settings=target.reasoning_settings)
             except StudyError as exc:
                 if study.reasoning == (None,) and not study.search_location:
-                    raise
+                    settings = dict(provider=target.provider, model=target.model, route=route, gateway_zdr=zdr,
+                                    generation=target.generation, web_search=any(study.search), search_options=target.search)
+                    raise capability_error(settings, "unverified", str(exc)) from exc
                 if study.search_location:
                     # Resolve the pin without the search tool so the search-off control
                     # can still run and qualification can account for each search cell.
@@ -252,7 +255,7 @@ def _qualify(request, study, assignment, catalogs, gateway, scoped):
             and (request["provider"] == "openrouter" or study.transport == "direct")):
         status, reason = capabilities.assess(request)
         if status != "supported":
-            raise StudyError(f"{request['provider']} {request['model']}: {reason}")
+            raise capability_error(request, status, reason)
     request.update(offline_mapping(request))
     status = "supported"
     if request["wire"] is None:
