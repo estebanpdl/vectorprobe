@@ -1,11 +1,13 @@
 """Lay out the observation sheet and its field legend."""
 
 from ..configuration.schema import StudyError
-from ..reporting.export_xlsx import MAX_TEXT_UNITS
-from .records import GUI_STARTER_FIELDS, HELP_FIELDS, QUERY_FIELDS
+from ..reporting.export_xlsx import MAX_ROWS, MAX_TEXT_UNITS
+from .records import FIELD_CHOICES, GUI_STARTER_FIELDS, HELP_FIELDS, QUERY_FIELDS
 
 
 SHEET = "Observations"
+EXTRA_ROWS = 500
+SURFACE_LIST = "PlannedSurfaces"
 WRAPPED_WIDTHS = {"narrative": 22, "prompt_text": 52, "answer_text": 58,
                   "ui_message": 52, "sources": 54, "notes": 52}
 WIDTHS = {"query_id": 16, "language": 11, "prompt_sha256": 18, "surface": 18,
@@ -31,7 +33,7 @@ def _header_groups(headers):
     )
 
 
-def _headers_and_legend(book, sheet, headers):
+def _headers_and_legend(book, sheet, headers, surfaces):
     guide = book.add_worksheet("How to fill")
     guide.set_column(0, 0, 28)
     guide.set_column(1, 1, 50)
@@ -39,9 +41,10 @@ def _headers_and_legend(book, sheet, headers):
     body = book.add_format({"text_wrap": True, "valign": "top"})
     heading = {"bold": True, "font_color": "#FFFFFF", "align": "center",
                "valign": "vcenter", "text_wrap": True}
-    guide.write_row(0, 0, ("Header group", "How to fill", "Columns in Observations"),
-                    book.add_format({**heading, "bg_color": "#303948"}))
-    for row, (name, color, fields, guidance) in enumerate(_header_groups(headers), 1):
+    section = book.add_format({**heading, "bg_color": "#303948"})
+    guide.write_row(0, 0, ("Header group", "How to fill", "Columns in Observations"), section)
+    groups = _header_groups(headers)
+    for row, (name, color, fields, guidance) in enumerate(groups, 1):
         style = book.add_format({**heading, "bg_color": color})
         members = []
         for column, field in enumerate(headers):
@@ -52,14 +55,52 @@ def _headers_and_legend(book, sheet, headers):
         guide.write_string(row, 1, guidance, body)
         guide.write_string(row, 2, ", ".join(members), body)
 
+    row = len(groups) + 2
+    guide.write_row(row, 0, ("Field", "Allowed values", "Excel drop-downs and CSV entry"), section)
+    guide.write_column(row + 1, 2, (
+        "In Excel, select a cell and choose a value from its drop-down.",
+        "In CSV, type one of the listed values exactly as shown.",
+        "Leave unused rows untouched. Import checks pasted values too.",
+    ), body)
+    for name in headers:
+        if name in FIELD_CHOICES:
+            row += 1
+            guide.write_row(row, 0, (name, ", ".join(FIELD_CHOICES[name])), body)
+    row += 1
+    guide.write_string(row, 0, "surface", body)
+    if surfaces:
+        # A range preserves commas in names and avoids Excel's 255-character inline list limit.
+        for offset, surface in enumerate(surfaces):
+            guide.write_string(row + offset, 1, surface, body)
+        book.define_name(SURFACE_LIST, f"='How to fill'!$B${row + 1}:$B${row + len(surfaces)}")
+    else:
+        guide.write_string(row, 1, "Free text", body)
 
-def write_xlsx(stream, headers, rows):
+
+def _dropdowns(sheet, headers, row_count, surfaces):
+    last_row = min(row_count + EXTRA_ROWS, MAX_ROWS - 1)
+    for column, name in enumerate(headers):
+        if name == "surface" and surfaces:
+            source = f"={SURFACE_LIST}"
+        elif name in FIELD_CHOICES:
+            source = list(FIELD_CHOICES[name])
+        else:
+            continue
+        sheet.data_validation(1, column, last_row, column, {
+            "validate": "list", "source": source, "ignore_blank": True,
+            "show_input": True, "input_message": f"Choose a value for {name}.",
+            "show_error": True, "error_type": "stop", "error_message": "Choose a value from the list.",
+        })
+
+
+def write_xlsx(stream, headers, rows, *, row_count, surfaces):
     import xlsxwriter
 
     with xlsxwriter.Workbook(stream, {"in_memory": True, "strings_to_urls": False,
                                       "strings_to_formulas": False}) as book:
         sheet = book.add_worksheet(SHEET)
-        _headers_and_legend(book, sheet, headers)
+        _headers_and_legend(book, sheet, headers, surfaces)
+        _dropdowns(sheet, headers, row_count, surfaces)
         sheet.freeze_panes(1, 6)
         text = book.add_format({"num_format": "@", "valign": "top"})
         wrapped = book.add_format({"num_format": "@", "valign": "top", "text_wrap": True})

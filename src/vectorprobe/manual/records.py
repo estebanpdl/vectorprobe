@@ -15,6 +15,17 @@ GUI_STARTER_FIELDS = (*QUERY_FIELDS, "surface", "repetition", *PLANNED_FIELDS)
 CONTROL_FIELDS = ("ui_search_shown", "ui_reasoning_shown", "temporary_chat",
                   "memory_personalization", "custom_instructions")
 ACCOUNT_FIELDS = ("account_plan", "signed_in", "ui_language", "coarse_location", "vpn_state")
+ON_OFF = ("on", "off")
+CONTROL_CHOICES = (*ON_OFF, "unknown")
+FIELD_CHOICES = {
+    "verbatim_paste_attested": ("yes", "true"),
+    "new_chat": ("on",),
+    **dict.fromkeys(PLANNED_FIELDS, ON_OFF),
+    **dict.fromkeys(CONTROL_FIELDS, CONTROL_CHOICES),
+    "signed_in": ("yes", "no", "unknown"),
+    "vpn_state": CONTROL_CHOICES,
+    "observer_outcome": ("answer", "refusal", "no_answer"),
+}
 FIELDS = (*QUERY_FIELDS, "surface", "verbatim_paste_attested", "model_label", *PLANNED_FIELDS,
           "ui_search_shown", "ui_reasoning_shown", "repetition", "observed_at", "observer",
           "new_chat", "temporary_chat", "memory_personalization", "custom_instructions",
@@ -170,7 +181,7 @@ def validate_record(values: dict[str, str], queries: dict[str, dict], number: in
             error("prompt_sha256", "does not match the SHA-256 of the current study prompt")
     assignments = {name: values[name] for name in PLANNED_FIELDS if values.get(name)}
     for name, value in assignments.items():
-        if value not in {"on", "off"}:
+        if value not in FIELD_CHOICES[name]:
             error(name, "expected on, off or a blank instruction")
     starter_fields = GUI_STARTER_FIELDS if planned else QUERY_FIELDS
     if planned and not any(name in values for name in PLANNED_FIELDS):
@@ -185,22 +196,23 @@ def validate_record(values: dict[str, str], queries: dict[str, dict], number: in
     if query and "provenance_id" in query:
         row.update(provenance_id=query["provenance_id"], provenance=query["provenance"])
     row["prompt_sha256"] = values["prompt_sha256"].lower()
-    if values["verbatim_paste_attested"].lower() not in {"yes", "true"}:
+    if values["verbatim_paste_attested"].lower() not in FIELD_CHOICES["verbatim_paste_attested"]:
         error("verbatim_paste_attested", "confirm the verbatim paste with yes")
     row["verbatim_paste_attested"] = True
-    if values["new_chat"] != "on":
+    if values["new_chat"] not in FIELD_CHOICES["new_chat"]:
         error("new_chat", "a confirmed fresh chat (on) is required for every repetition")
     for name in ("surface", "observer"):
         if not values[name].strip():
             error(name, "required")
     for name in CONTROL_FIELDS:
         row[name] = values[name] or "unknown"
-        if row[name] not in {"on", "off", "unknown"}:
+        if row[name] not in FIELD_CHOICES[name]:
             error(name, "expected on, off or unknown")
 
     account = {name: row.pop(name) or "unknown" for name in ACCOUNT_FIELDS}
     account["plan"] = account.pop("account_plan")
-    for name, choices in (("signed_in", ("yes", "no", "unknown")), ("vpn_state", ("on", "off", "unknown"))):
+    for name in ("signed_in", "vpn_state"):
+        choices = FIELD_CHOICES[name]
         if account[name] not in choices:
             error(name, "expected " + ", ".join(choices))
     row["account_context"] = account
@@ -214,7 +226,7 @@ def validate_record(values: dict[str, str], queries: dict[str, dict], number: in
         row["observed_at"], row["observed_at_offset"] = _timestamp(values["observed_at"])
     except ValueError as exc:
         error("observed_at", str(exc))
-    if values["observer_outcome"] not in {"answer", "refusal", "no_answer"}:
+    if values["observer_outcome"] not in FIELD_CHOICES["observer_outcome"]:
         error("observer_outcome", "expected answer, refusal or no_answer")
     elif values["observer_outcome"] == "answer" and not values["answer_text"].strip():
         error("answer_text", "an answer requires verbatim text")

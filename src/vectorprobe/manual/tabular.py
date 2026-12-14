@@ -65,7 +65,8 @@ def write_template(study, path: Path) -> int:
                 writer.writerows(rows())
         else:
             with temporary.open("wb") as stream:
-                write_xlsx(stream, headers, rows())
+                surfaces = tuple(study.gui.surfaces) if study.gui is not None else ()
+                write_xlsx(stream, headers, rows(), row_count=count, surfaces=surfaces)
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
