@@ -89,6 +89,16 @@ class ManualIntakeTests(ManualCase):
         self.assertIn("row 2, prompt_text: newline-only", message)
         self.assertIn("row 2, prompt_sha256", message)
 
+    def test_verbatim_paste_requires_exact_lowercase_yes(self):
+        rows = [dict(self.row, verbatim_paste_attested=value, repetition=str(i))
+                for i, value in enumerate(("", "true", "TRUE", "Yes", "YES", "yes ", "no", "1"), 1)]
+        for suffix in (".csv", ".xlsx"):
+            with self.subTest(suffix=suffix):
+                message = self.cli("import", self.save(rows, suffix), code=2)
+                for number in range(2, len(rows) + 2):
+                    self.assertIn(f"row {number}, verbatim_paste_attested: enter yes after pasting the prompt verbatim",
+                                  message)
+
     def test_required_fields_controls_structured_values_and_duplicate_rows(self):
         bad = dict(self.row, verbatim_paste_attested="", new_chat="unknown", observed_at="2025-04-05",
                    ui_search_shown="yes", memory_personalization="1", signed_in="maybe", vpn_state="maybe",

@@ -29,7 +29,9 @@ The rows are grouped by surface and query. The instructions give the total. Omit
 
 **Use XLSX in Excel.** The generated `Observations` sheet uses text cells to preserve prompt text and timestamps with offsets. Keep URLs as literal text and remove automatic hyperlinks. Formulas and external links anywhere in a workbook cause import to fail. The project’s core dependencies include the XLSX reader, `openpyxl==3.1.5`.
 
-Excel offers drop-downs for fixed values and any planned surfaces. In CSV, type the values listed below or on **How to fill**. Both `yes` and `true` confirm `verbatim_paste_attested`.
+Excel offers drop-downs for fixed values. In CSV, type those values exactly as shown below or on **How to fill**. In both formats, `verbatim_paste_attested` accepts only lowercase `yes`.
+
+With a GUI plan, Excel shows the prompt “surface: pick from the list, or type a new short app name.” For an unplanned app, copy a starter row to a new row, enter the name in `surface` and confirm Excel’s warning.
 
 For prompts, answers or messages longer than Excel’s 32,767 UTF-16-unit cell limit, use UTF-8 CSV. Edit the CSV as text or with a CSV-aware program configured to preserve strings. Excel can convert timestamp offsets and evaluate formula-like text when opening a CSV. Preserve embedded newlines, quote fields containing commas, quotes or line breaks, and double any embedded quote within a quoted field.
 
