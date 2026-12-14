@@ -1,5 +1,7 @@
 import csv
 from io import BytesIO
+import json
+from unittest.mock import patch
 
 from openpyxl import load_workbook
 
@@ -44,7 +46,7 @@ class ManualWorkbookTests(ManualCase):
                 self.assertTrue(all(dim.height is None for dim in sheet.row_dimensions.values()))
                 guide = book["How to fill"]
                 groups = {}
-                for cell, guidance, fields in list(guide.rows)[1:]:
+                for cell, guidance, fields in guide.iter_rows(min_row=2, max_row=5):
                     self.assertTrue(guidance.value)
                     groups[cell.value] = (cell.fill.fgColor.rgb, fields.value.split(", "))
                 self.assertEqual(set(groups), {"Pre-filled study values", "Required observer fields",
@@ -72,6 +74,99 @@ class ManualWorkbookTests(ManualCase):
                             self.assertTrue(entry.alignment.wrap_text)
                             self.assertEqual(entry.number_format, "@")
                 self.assertIn("0 observation(s)", self.cli("import", xlsx_path))
+
+    def test_dropdowns_match_fields_and_extend_past_the_starter_rows(self):
+        controls = ("on", "off", "unknown")
+        fixed = {
+            "verbatim_paste_attested": ("yes", "true"),
+            "new_chat": ("on",),
+            "ui_search_shown": controls, "ui_reasoning_shown": controls,
+            "temporary_chat": controls, "memory_personalization": controls,
+            "custom_instructions": controls, "vpn_state": controls,
+            "signed_in": ("yes", "no", "unknown"),
+            "observer_outcome": ("answer", "refusal", "no_answer"),
+        }
+        for surfaces in ((), ("z,web", '=literal "label"', "a" * 250)):
+            with self.subTest(planned=bool(surfaces)):
+                expected = fixed.copy()
+                config = BASE + ROW + SECOND
+                if surfaces:
+                    config += f"\n[gui]\nsurfaces={json.dumps(surfaces)}\nrepetitions=2\n"
+                    expected.update(surface=surfaces, planned_search=("on", "off"), planned_reasoning=("on", "off"))
+                self.write(config)
+                path = self.root / "template.xlsx"
+                self.cli("template", path)
+                book = load_workbook(BytesIO(path.read_bytes()))
+                self.addCleanup(book.close)
+                sheet = book["Observations"]
+                self.assertEqual(sheet.max_row, 13 if surfaces else 3)
+                guide = book["How to fill"]
+                self.assertIn("drop-down", guide["C7"].value)
+                self.assertIn("CSV", guide["C7"].value)
+                legend = {field: value for field, value, _ in guide.iter_rows(min_row=8, values_only=True) if field}
+                if not surfaces:
+                    self.assertEqual(legend["surface"], "Free text")
+                rules = sheet.data_validations.dataValidation
+                self.assertEqual(len(rules), len(expected))
+                seen = set()
+                for rule in rules:
+                    area, = rule.sqref.ranges
+                    header = sheet.cell(1, area.min_col)
+                    name, letter = header.value, header.column_letter
+                    seen.add(name)
+                    self.assertEqual(str(area), f"{letter}2:{letter}{sheet.max_row + 500}")
+                    self.assertEqual(rule.type, "list")
+                    self.assertTrue(rule.allowBlank)
+                    self.assertFalse(rule.showDropDown)  # True hides the Excel arrow.
+                    self.assertTrue(rule.showInputMessage)
+                    self.assertIn(name, rule.prompt)
+                    self.assertTrue(rule.showErrorMessage)
+                    self.assertIn(rule.errorStyle, (None, "stop"))  # Stop is the default.
+                    self.assertEqual(rule.error, "Choose a value from the list.")
+                    if name == "surface":
+                        (target, address), = book.defined_names[rule.formula1].destinations
+                        self.assertEqual(target, guide.title)
+                        cells = [cell for (cell,) in guide[address]]
+                        self.assertTrue(all(cell.data_type == "s" for cell in cells))
+                        self.assertEqual(tuple(cell.value for cell in cells), surfaces)
+                    else:
+                        self.assertEqual(rule.formula1, '"' + ",".join(expected[name]) + '"')
+                        self.assertEqual(legend[name], ", ".join(expected[name]))
+                self.assertEqual(seen, set(expected))
+                self.assertIn("0 observation(s)", self.cli("import", path))
+
+    def test_dropdown_margin_stops_at_the_worksheet_limit(self):
+        path = self.root / "limited.xlsx"
+        with patch("vectorprobe.manual.template_xlsx.MAX_ROWS", 100):
+            self.cli("template", path)
+        book = load_workbook(BytesIO(path.read_bytes()))
+        self.addCleanup(book.close)
+        for rule in book["Observations"].data_validations.dataValidation:
+            area, = rule.sqref.ranges
+            self.assertEqual(area.max_row, 100)
+
+    def test_filled_template_imports_and_pasted_invalid_values_still_fail(self):
+        self.write(BASE + ROW + SECOND + '\n[gui]\nsurfaces=["example-web"]\nweb_search=[false]\n')
+        path = self.root / "filled.xlsx"
+        self.cli("template", path)
+        book = load_workbook(BytesIO(path.read_bytes()))
+        self.addCleanup(book.close)
+        sheet = book["Observations"]
+        cells = {header.value: sheet.cell(2, header.column) for header in sheet[1]}
+        for name in ("new_chat", "observer", "observed_at", "ui_search_shown", "observer_outcome"):
+            cells[name].value = self.row[name]
+        cells["verbatim_paste_attested"].value = "true"
+        cells["answer_text"].value = "Leaves emerge from buds."
+        book.save(path)
+        result = import_observations(self.path, path)
+        revision, = result.revisions
+        self.assertEqual(revision.source_row, 2)
+        self.assertTrue(revision.record["verbatim_paste_attested"])
+        self.assertEqual(revision.record["planned_search"], "off")
+        self.assertEqual(revision.record["ui_search_shown"], "on")
+        cells["ui_search_shown"].value = "maybe"
+        book.save(path)
+        self.assertIn("row 2, ui_search_shown: expected on, off or unknown", self.cli("import", path, code=2))
 
     def test_narrative_must_match_and_never_enters_the_observation(self):
         self.write(BASE + ROW + 'narrative="Canopy"\n' + SECOND)
