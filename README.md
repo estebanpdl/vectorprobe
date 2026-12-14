@@ -17,14 +17,17 @@ For the optional reader, also run `python -m pip install -r app/requirements.loc
 
 ## Run the example
 
-From the repository root, validate the example, estimate its cost and run the offline campaign. The example writes its journal and projections to `examples/results/<run_id>/`.
+From the repository root, validate the example, estimate list prices and run the offline campaign. The example writes its journal and projections to `examples/results/<run_id>/`. Use `resume` to finish pending work.
 
 ```sh
 vectorprobe validate examples/study.toml
 vectorprobe estimate examples/study.toml
 vectorprobe validate examples/study.toml --runs 3
 vectorprobe run examples/study.toml
+vectorprobe resume examples/study.toml
 ```
+
+Each command shows a short summary and a `Details` file. For scripts, use `vectorprobe estimate examples/study.toml --json` or add `--json` to any of these four commands. See [terminal examples and JSON reports](docs/terminal-output.md) for the difference between campaign totals and calls made by one command.
 
 The paired example has 16 cells across two prompts, two models, two search conditions and two repetitions. Three repetitions produce 24 cells. Omit `run.web_search` for search-off only. Set `web_search = [false, true]` for both conditions. Search-on makes the tool available for automatic selection. The result records observed tool use separately.
 
@@ -93,7 +96,7 @@ Grok 4.3 defaults to low effort on new admissions. A campaign containing the ear
 
 Omit provider-wide and model-specific OpenRouter search settings to use gateway defaults. The standard policy chooses native search on supported endpoints and Exa elsewhere. Account settings can change that choice. OpenRouter documents five results per hosted search, Exa mode `auto`, no per-tool invocation limit and a shared budget of 30 server-tool steps. Set `engine = "native"` to require advertised native web search on the pin, or `engine = "exa"` to request Exa. Set `mode`, `max_results` (1–25), `max_uses` or `max_tool_calls` (1–30) explicitly as needed. Model-specific `search` tables override individual settings. Native engines ignore `max_results`, and only Anthropic native search honors `max_uses`. [OpenRouter server-tool guide](https://openrouter.ai/docs/guides/features/server-tools/web-search)
 
-Exa estimates use a dated search-on receipt sample for the model and requested route when available. For an unsampled route the built-in catalog uses the Exa sample with the most searches per call. The CLI identifies that fallback and prints its assumed search units, input floor and output estimate. The fee uses the configured result count, or five by default. Depending on mode, a search costs USD 0.007, 0.012 or 0.015, plus USD 0.001 per result above ten. Native estimates use the pinned endpoint's published search rate when available. A finite Exa search reservation requires an explicit Exa pin, invocation limit and result limit. Unverified upstream funding can still block capped gateway dispatch. Historical exports read the saved wire, including older one-use, one-result requests. To repeat those cells under new settings, choose a new run key and link the original query, model, search condition, reasoning condition and repetition. [OpenRouter search prices](https://openrouter.ai/tool/web-search/)
+Exa estimates use a dated search-on receipt sample for the model and requested route when available. For an unsampled route the built-in catalog uses the Exa sample with the most searches per call. The estimate report identifies that fallback and records its assumed search units, input floor and output estimate. The fee uses the configured result count, or five by default. Depending on mode, a search costs USD 0.007, 0.012 or 0.015, plus USD 0.001 per result above ten. Native estimates use the pinned endpoint's published search rate when available. A finite Exa search reservation requires an explicit Exa pin, invocation limit and result limit. Unverified upstream funding can still block capped gateway dispatch. Historical exports read the saved wire, including older one-use, one-result requests. To repeat those cells under new settings, choose a new run key and link the original query, model, search condition, reasoning condition and repetition. [OpenRouter search prices](https://openrouter.ai/tool/web-search/)
 
 The built-in catalog can bound these direct search-off routes with an explicit output limit and a disabled Grok reasoning mode. The direct search-on routes have no enforced limit on search invocations. Both OpenRouter conditions can incur an external upstream charge. An existing capped campaign needs a price catalog covering the new route before a placeholder can activate. Keep the campaign directory and set `[budget].price_catalog` to a dated catalog file to admit that policy change.
 
@@ -155,7 +158,7 @@ For a saved dispatch campaign, `vectorprobe export CAMPAIGN_DIRECTORY summary.pa
 
 Each dispatch campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. Offline attempts carry `cost_kind = "fixture"`.
 
-`run`, `resume` and `estimate` show settled spend, the known subtotal and outstanding exposure. The known subtotal includes the priced portions of open receipts. A Gemini search-on receipt can leave an unbounded charge even when it contains usage and zero visible queries.
+For direct campaigns, `run`, `resume` and `estimate` show settled spend, any outstanding exposure and the known subtotal when it differs from settled spend. The known subtotal includes the priced portions of open receipts. A Gemini search-on receipt can leave an unbounded charge even when it contains usage and zero visible queries.
 
 To update an existing campaign from saved receipts, run `vectorprobe reconcile CAMPAIGN_DIRECTORY` or `vectorprobe reconcile STUDY.toml`. The command recalculates derived search evidence, gateway classification and accounting locally, then rebuilds `results.jsonl`, `attempts.jsonl` and `study.snapshot.json`. Run `vectorprobe export` again for each CSV, XLSX or Parquet pair you want to refresh. When rehearsing on a copy, pass the copied campaign directory. A copied TOML with an absolute output path still points to its original campaign.
 

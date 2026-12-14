@@ -1,6 +1,6 @@
 # Study TOML reference
 
-A study describes which prompts to send, to which models, and under which conditions. Run `vectorprobe validate study.toml` to see which cells the adapters can send. Run `vectorprobe estimate study.toml` to preview the cost of newly eligible requests. Both commands work offline with local model and price data.
+A study describes which prompts to send, to which models, and under which conditions. Run `vectorprobe validate study.toml` to see which cells the adapters can send. Run `vectorprobe estimate study.toml` to preview the cost of newly eligible requests. Both commands work offline with local model and price data. Open the file on the `Details` line to inspect the full report. Add `--json` to read it on stdout. See [terminal output and JSON reports](terminal-output.md) for examples and file locations.
 
 [Study and campaign](#study-and-campaign) · [Queries](#queries) · [Providers](#providers-and-model-overrides) · [Generation](#generation-settings) · [Search](#search-tool-settings) · [Prices](#direct-model-prices) · [Worked example](#annotated-bilingual-study)
 
@@ -116,7 +116,7 @@ An omitted location selection and `["none"]` have the same coordinate and reques
 
 For direct OpenAI, Anthropic and xAI models, the CLI validates the profile against the provider's search tool. New literal model IDs use the same mapping. The receipt records whether that model accepted the request, including any provider error and the submitted profile. On OpenRouter, a supported neutral cell can run as a standalone control. Only a baseline with a qualified native endpoint pool can join a named gateway comparison. A returned tool configuration can echo a hint even when search never runs. Compare answers and sources within the same search engine and serving route where the receipt identifies them.
 
-`estimate` prices each supported profile separately. It first looks for saved search-on receipts for the model, requested route and search engine. The built-in catalog can also supply a provider fallback. It selects the comparable sample with the most searches per call, breaking ties by input and then output tokens. Direct providers use their own samples. OpenRouter can share Exa samples across routes, while native searches require an exact match. The CLI identifies the sample's model and route when using a fallback and prints its date, receipt count, input floor, output assumption and estimated search units. The sample values are rounded-up means. Enforced tool limits can reduce the estimated units. With no comparable sample, the estimate assumes one search. Prices and reservations still come from the requested model and route. Actual cache discounts, search counts and output length affect settlement.
+`estimate` prices each supported profile separately. It first looks for saved search-on receipts for the model, requested route and search engine. The built-in catalog can also supply a provider fallback. It selects the comparable sample with the most searches per call, breaking ties by input and then output tokens. Direct providers use their own samples. OpenRouter can share Exa samples across routes, while native searches require an exact match. The estimate report records the fallback model and route, sample date, receipt count, input floor, output assumption and estimated search units in `pricing.selected.groups`. The sample values are rounded-up means. Enforced tool limits can reduce the estimated units. With no comparable sample, the estimate assumes one search. Prices and reservations still come from the requested model and route. Actual cache discounts, search counts and output length affect settlement.
 
 ### `[output]`
 
@@ -275,7 +275,7 @@ route = "nebius/fp4"
 allow_fallbacks = false
 ```
 
-`validate` and `estimate` show the preferred endpoint and each candidate's eligibility, listed precision and rates. The wire prioritizes the preferred tag and permits only the saved pool for that cell. Gateway availability, account data policies and guardrails can narrow it further. Alternates can share capacity limits, use different precision, or use another search engine when the study leaves the engine at its default. A refusal remains a study outcome.
+In the `validate` and `estimate` reports, inspect `gateway_pools` for the preferred endpoint and each candidate's eligibility, listed precision and rates. The wire prioritizes the preferred tag and permits only the saved pool for that cell. Gateway availability, account data policies and guardrails can narrow it further. Alternates can share capacity limits, use different precision, or use another search engine when the study leaves the engine at its default. A refusal remains a study outcome.
 
 The estimate uses the preferred price. A fallback can cost more. A finite spend cap blocks dispatch while the gateway supplies no aggregate bound for its billed attempts. An uncapped study settles from the receipt's gateway-credit total when verified. Resume and resend reuse the saved pool. Changing the policy or pool for an overlapping cell requires a new `run.key`.
 
