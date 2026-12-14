@@ -70,7 +70,12 @@ class ManualJournalTests(ManualCase):
         self.assertEqual(replay.revisions, saved.revisions)
         self.assertEqual(journal.read_bytes(), original_bytes)
         self.assertEqual(len(self.campaigns()), 1)
-        self.assertIn(saved.revisions[0].revision_id, self.cli("import", path))
+        output = self.cli("import", path)
+        self.assertIn("import.summary.json", output)
+        self.assertNotIn(saved.revisions[0].revision_id, output)
+        detail = json.loads((admitted.directory / "import.summary.json").read_bytes())
+        self.assertEqual(detail["revisions"][0]["revision_id"], saved.revisions[0].revision_id)
+        self.assertTrue(detail["replay"])
 
     def test_corrections_follow_the_chain_and_preserve_each_evidence_copy(self):
         folder = self.root / "ev"

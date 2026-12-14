@@ -4,7 +4,7 @@ from collections import Counter
 from textwrap import shorten
 
 from .auth.schema import AuthError
-from .cli_output import display_path, json_text, one_line, progress, save_summary, summary
+from .cli_output import balance_rows, display_path, json_text, one_line, progress, save_summary, summary
 from .configuration.schema import StudyError
 from .configuration.study import load_study
 from .execution.campaign import preview
@@ -30,17 +30,6 @@ def _status(value, count=1):
     return name
 
 
-def _balance(current):
-    rows = [("Settled", "USD " + current["settled_usd"])]
-    if current["known_subtotal_usd"] != current["settled_usd"]:
-        rows.append(("Known subtotal", "USD " + current["known_subtotal_usd"]))
-    reserved = current["outstanding_bounded_usd"]
-    unknown = current["outstanding_unbounded"]
-    if reserved != "0" or unknown:
-        rows.append(("Outstanding", f"USD {reserved} bounded, {unknown} unbounded"))
-    return rows
-
-
 def _cost_rows(data, rows, attention):
     pricing = data["pricing"]
     costs = pricing["selected"]
@@ -63,7 +52,7 @@ def _cost_rows(data, rows, attention):
         rows.append(("Fixture spend", "USD 0"))
     else:
         rows.append(("Spend cap", "unlimited" if cap is None else "USD " + cap))
-        rows.extend(_balance(pricing["balance"]))
+        rows.extend(balance_rows(pricing["balance"]))
     previous = pricing.get("previous_cap_usd", cap)
     if previous != cap:
         attention.append(("Cap change", f"USD {previous or 'unlimited'} -> {cap or 'unlimited'}"))
@@ -137,7 +126,7 @@ def _result_summary(data, directory, detail, warning):
     if data["transport"] == "fake":
         rows.append(("Fixture spend", "USD 0"))
     else:
-        rows.extend(_balance(result["balance"]))
+        rows.extend(balance_rows(result["balance"]))
     attention = []
     stops = Counter(entry["reason"] for entry in result["stops"])
     for reason, count in stops.most_common(5):

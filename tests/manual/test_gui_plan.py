@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 import csv
 from io import StringIO
 
@@ -29,7 +29,8 @@ reasoning = []
 class GuiPlanTests(ManualCase):
     def template(self, suffix, count):
         path = self.root / ("planned" + suffix)
-        self.assertIn(f"Wrote {count} starter row(s)", self.cli("template", path))
+        expected = "1 starter row" if count == 1 else f"{count} starter rows"
+        self.assertIn(expected, self.cli("template", path))
         errors = []
         rows = [row for _, row in read_table(suffix, path.read_bytes(), errors)]
         self.assertEqual(errors, [])
@@ -56,7 +57,7 @@ class GuiPlanTests(ManualCase):
                                     == ("", "", "") for row in rows))
                 self.assertEqual(rows[0]["instructions"].splitlines()[0], "28 planned rows.")
                 self.assertIn("Record the display in ui_search_shown and ui_reasoning_shown", rows[0]["instructions"])
-                self.assertIn("0 observation(s)", self.cli("import", path))
+                self.assertIn("0 observations", self.cli("import", path))
                 self.assertFalse(list(self.root.rglob("journal.sqlite")))
 
     def test_partially_filled_sheet_validates_only_observations_that_were_started(self):
@@ -150,13 +151,13 @@ class GuiPlanTests(ManualCase):
         absent_control = dict(self.row, surface="reader", planned_search="on", ui_search_shown="off")
         extra = dict(self.row, surface="other")
         path = self.save([changed, absent_control, extra])
-        err = StringIO()
-        with redirect_stderr(err), redirect_stdout(StringIO()):
+        out = StringIO()
+        with redirect_stdout(out):
             self.assertEqual(main(["manual", "import", str(self.path), str(path)]), 0)
         for number, field in ((2, "repetition"), (2, "planned_search"), (2, "planned_reasoning"),
                               (3, "planned_search"), (4, "surface")):
-            self.assertIn(f"row {number}, {field}:", err.getvalue())
-        self.assertEqual(err.getvalue().count("not in [gui]"), 5)
+            self.assertIn(f"row {number}, {field}:", out.getvalue())
+        self.assertEqual(out.getvalue().count("not in [gui]"), 5)
         result = import_observations(self.path, self.save([extra, changed, absent_control]))
         self.assertTrue(result.replay)
         self.assertIn("row 2, surface: 'other' not in [gui]", result.plan_warnings)

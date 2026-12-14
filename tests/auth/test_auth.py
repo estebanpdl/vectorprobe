@@ -45,32 +45,32 @@ class AuthTests(TestCase):
     def test_store_only_status_for_every_provider_and_no_default_home_access(self):
         with mock.patch.object(Path, "home", side_effect=AssertionError("real home access")), forbid_provider_key_reads():
             for provider in ENDPOINTS:
-                self.assertEqual(self.cli("status", provider), (0, f"{provider}: missing\n"))
+                self.assertEqual(self.cli("status", provider), (0, f"Credential status | {provider}\n\n  Key   missing\n\n  Next  vectorprobe auth set {provider}\n"))
             self.assertFalse(self.home.exists())
             self.store.update("gemini", SECRET)
             self.store.update("openai", "stored-placeholder")
             self.assertEqual(resolve("openai").value, "stored-placeholder")
-            self.assertEqual(self.cli("status", "openai"), (0, "openai: store\n"))
-            self.assertEqual(self.cli("status", "gemini"), (0, "gemini: store\n"))
+            self.assertEqual(self.cli("status", "openai"), (0, "Credential status | openai\n\n  Key  saved locally\n"))
+            self.assertEqual(self.cli("status", "gemini"), (0, "Credential status | gemini\n\n  Key  saved locally\n"))
             self.assertNotIn(SECRET, repr(resolve("gemini")))
-            self.assertEqual(self.cli("remove", "gemini"), (0, "gemini: removed\n"))
-            self.assertEqual(self.cli("status", "gemini"), (0, "gemini: missing\n"))
-            self.assertEqual(self.cli("remove", "gemini"), (0, "gemini: absent\n"))
+            self.assertEqual(self.cli("remove", "gemini"), (0, "Credential remove | gemini\n\n  Key  removed\n"))
+            self.assertEqual(self.cli("status", "gemini"), (0, "Credential status | gemini\n\n  Key   missing\n\n  Next  vectorprobe auth set gemini\n"))
+            self.assertEqual(self.cli("remove", "gemini"), (0, "Credential remove | gemini\n\n  Key  already absent\n"))
             self.assertEqual(self.store.read(), {"version": 1, "openai": "stored-placeholder"})
 
     def test_default_store_resolves_inside_a_disposable_user_home(self):
         del self.env["VECTORPROBE_HOME"]
         with mock.patch.object(Path, "home", return_value=self.root):
-            self.assertEqual(self.cli("status", "xai"), (0, "xai: missing\n"))
+            self.assertEqual(self.cli("status", "xai"), (0, "Credential status | xai\n\n  Key   missing\n\n  Next  vectorprobe auth set xai\n"))
             self.assertFalse((self.root / ".vectorprobe").exists())
             self.store.update("xai", SECRET)
             self.assertTrue((self.root / ".vectorprobe" / "credentials.json").is_file())
-            self.assertEqual(self.cli("status", "xai"), (0, "xai: store\n"))
+            self.assertEqual(self.cli("status", "xai"), (0, "Credential status | xai\n\n  Key  saved locally\n"))
 
     def test_masked_prompt_refuses_echo_cancellation_and_secret_arguments(self):
         with mock.patch("vectorprobe.auth.commands.is_terminal", return_value=True):
             with mock.patch("getpass.getpass", return_value=SECRET) as masked:
-                self.assertEqual(self.cli("set", "openai"), (0, "openai: saved\n"))
+                self.assertEqual(self.cli("set", "openai"), (0, "Credential set | openai\n\n  Key  saved locally\n"))
                 masked.assert_called_once()
             for problem in (getpass.GetPassWarning(), EOFError(), KeyboardInterrupt()):
                 with mock.patch("getpass.getpass", side_effect=problem):

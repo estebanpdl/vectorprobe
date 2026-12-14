@@ -7,15 +7,9 @@ import warnings
 from pathlib import Path
 
 from .execution.adapter import Transport, fake_transport
-from .auth.commands import manage
 from .auth.schema import AuthError
-from .reporting.exports import export_campaign, reproject_campaign, sources_path
-from .preflight import format_balance
-from .accounting.reconcile import reconcile
 from .configuration.schema import StudyError
 from .configuration.settings import ENDPOINTS
-from .configuration.study import load_study
-from .providers.openrouter.catalog import refresh
 
 
 class _AuthParser(argparse.ArgumentParser):
@@ -55,10 +49,12 @@ def _parser(auth=False) -> argparse.ArgumentParser:
         cmd.add_argument("--query", metavar="TEXT", help="Replace query inputs with one exact prompt")
         cmd.add_argument("--language", metavar="TAG", help="Select a language for a multilingual ad-hoc query")
     manual = commands.add_parser("manual", help="Record observations collected in a browser", allow_abbrev=False)
+    manual.add_argument("--json", action="store_true", help="Print the complete JSON report")
     actions = manual.add_subparsers(dest="action", required=True)
     for name, description in (("template", "Write starter rows for the study queries"),
                               ("import", "Validate and journal manual observations and their declared evidence")):
         command = actions.add_parser(name, help=description, allow_abbrev=False)
+        command.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Print the complete JSON report")
         command.add_argument("study", type=Path, metavar="STUDY")
         command.add_argument("file", type=Path, metavar="FILE")
     app = commands.add_parser("app", help="Open the local reader for a study's Parquet exports", allow_abbrev=False)
@@ -83,6 +79,8 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     refresh_cmd = commands.add_parser("refresh-models", help="Save public OpenRouter endpoint facts beside the study")
     refresh_cmd.add_argument("study", type=Path, metavar="STUDY.toml")
     keys = commands.add_parser("auth", help="Manage local provider keys", allow_abbrev=False)
+    for subcommand in (export, project, receipts, refresh_cmd, keys):
+        subcommand.add_argument("--json", action="store_true", help="Print the complete JSON report without progress")
     keys.add_argument("action", choices=("set", "status", "remove"))
     keys.add_argument("provider", choices=sorted(ENDPOINTS))
     return parser
@@ -104,57 +102,12 @@ def _dispatch(argv, transport, dispatch):
         if args.command == "blueprint":
             from .blueprint.commands import run
             return run(args, dispatch=dispatch)
-        if args.command == "manual":
-            from .manual.publication import import_observations
-            from .manual.tabular import write_template
-
-            if args.action == "template":
-                study = load_study(args.study)
-                count = write_template(study, args.file)
-                print(f"Wrote {count} starter row(s) to {args.file} | Evidence folder {study.source_path.parent / 'ev'}")
-            else:
-                result = import_observations(args.study, args.file)
-                for message in result.plan_warnings:
-                    print(f"Warning: {message}", file=sys.stderr)
-                if result.directory is None:
-                    print("0 observation(s) to import.")
-                    return 0
-                action = "Already imported" if result.replay else "Published"
-                attachments = sum(len(r.record["evidence_files"]) for r in result.revisions)
-                print(f"{action} {len(result.revisions)} observation(s) and verified {attachments} attachment(s).")
-                print(f"Manual campaign {result.directory.name}")
-                print(result.directory)
-                for r in result.revisions:
-                    print(f"Original row {r.source_row} | observation {r.observation_id} | revision {r.revision_id}")
-                if result.unavailable:
-                    print(f"Retained evidence unavailable: {result.unavailable} reference(s)")
-            return 0
         if args.command == "app":
             from .app import launch
             return launch(args.study)
-        if args.command == "export":
-            count = export_campaign(args.campaign, args.output, latest_schema=args.latest_schema)
-            print(f"Exported {count} row(s) to {args.output}")
-            print(f"Sources: {sources_path(args.output)}")
-            return 0
-        if args.command == "reproject":
-            counts = reproject_campaign(args.campaign)
-            print(f"Reprojected {sum(counts.values())} admitted cell(s) from saved receipts")
-            return 0
-        if args.command == "refresh-models":
-            study = load_study(args.study)
-            models = [target.model for target in study.targets if target.provider == "openrouter"]
-            path, data = refresh(args.study, models)
-            print(f"Saved {len(data['models'])} public OpenRouter model(s) at {data['retrieved_at']} to {path}")
-            return 0
-        if args.command == "auth":
-            manage(args.action, args.provider)
-            return 0
-        if args.command == "reconcile":
-            directory, changed, current = reconcile(args.campaign, billing_evidence=args.billing_evidence)
-            print(f"Reconciled {changed} changed attempt(s) from saved receipts | {format_balance(current)}")
-            print(directory / "results.jsonl")
-            return 0
+        if args.command in {"manual", "export", "reproject", "reconcile", "refresh-models", "auth"}:
+            from .utility_commands import run
+            return run(args)
         from .study_commands import run
         return run(args, transport, dispatch)
     except KeyboardInterrupt:

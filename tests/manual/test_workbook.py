@@ -73,7 +73,7 @@ class ManualWorkbookTests(ManualCase):
                             entry = sheet.cell(row, cell.column)
                             self.assertTrue(entry.alignment.wrap_text)
                             self.assertEqual(entry.number_format, "@")
-                self.assertIn("0 observation(s)", self.cli("import", xlsx_path))
+                self.assertIn("0 observations", self.cli("import", xlsx_path))
 
     def test_dropdowns_match_fields_and_extend_past_the_starter_rows(self):
         controls = ("on", "off", "unknown")
@@ -137,7 +137,7 @@ class ManualWorkbookTests(ManualCase):
                         self.assertEqual(rule.formula1, '"' + ",".join(expected[name]) + '"')
                         self.assertEqual(legend[name], ", ".join(expected[name]))
                 self.assertEqual(seen, set(expected))
-                self.assertIn("0 observation(s)", self.cli("import", path))
+                self.assertIn("0 observations", self.cli("import", path))
 
     def test_dropdown_margin_stops_at_the_worksheet_limit(self):
         path = self.root / "limited.xlsx"

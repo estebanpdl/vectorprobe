@@ -7,11 +7,6 @@ from .execution.journal import encode
 from .accounting.pricing import money, quote, snapshot, total_usd, usd
 
 
-def format_balance(balance):
-    return (f"settled USD {usd(balance.settled)} | known subtotal USD {usd(balance.known_subtotal)}"
-            f" | outstanding bounded USD {usd(balance.reserved)} | outstanding unbounded {balance.unknown}")
-
-
 def balance_record(current):
     return dict(settled_usd=usd(current.settled), known_subtotal_usd=usd(current.known_subtotal),
                 outstanding_bounded_usd=usd(current.reserved), outstanding_unbounded=current.unknown)

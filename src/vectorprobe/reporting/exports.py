@@ -236,10 +236,15 @@ def _publish_pair(stage, output, companion):
 
 
 def reproject_campaign(locator):
+    _, counts = reproject_with_directory(locator)
+    return counts
+
+
+def reproject_with_directory(locator):
     """Refresh JSONL using the latest projection while keeping the saved admission manifest."""
     directory, expected_run = locate(locator)
     with writer_lock(directory, existing=True), _snapshot(directory, expected_run) as (db, campaign):
-        return project(db, directory, campaign, lambda _: None, version=EXPORT_SCHEMA_VERSION)
+        return directory, project(db, directory, campaign, lambda _: None, version=EXPORT_SCHEMA_VERSION)
 
 
 def _api_rows(db, campaign, version):
@@ -285,12 +290,17 @@ def _write_pair(output, rows, version):
             count = _write_table(stage / "cells", output, cells(), COLUMNS_BY_VERSION[version], "Cells")
             spool.seek(0)
             columns = SOURCE_COLUMNS if version >= 8 else SOURCE_COLUMNS_V7
-            _write_table(stage / "sources", companion, map(json.loads, spool), columns, "Sources")
+            source_count = _write_table(stage / "sources", companion, map(json.loads, spool), columns, "Sources")
         _publish_pair(stage, output, companion)
-    return count
+    return count, source_count
 
 
 def export_campaign(locator, output, *, latest_schema=False):
+    count, _ = export_tables(locator, output, latest_schema=latest_schema)
+    return count
+
+
+def export_tables(locator, output, *, latest_schema=False):
     if output.suffix.lower() not in (".csv", ".xlsx", ".parquet"):
         raise StudyError("Export output must end in .csv, .xlsx or .parquet")
     selected = export_input(locator)

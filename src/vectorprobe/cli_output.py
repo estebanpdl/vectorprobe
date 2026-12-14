@@ -46,6 +46,17 @@ def one_line(value) -> str:
     return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(value))
 
 
+def balance_rows(current):
+    rows = [("Settled", "USD " + current["settled_usd"])]
+    if current["known_subtotal_usd"] != current["settled_usd"]:
+        rows.append(("Known subtotal", "USD " + current["known_subtotal_usd"]))
+    reserved = current["outstanding_bounded_usd"]
+    unknown = current["outstanding_unbounded"]
+    if reserved != "0" or unknown:
+        rows.append(("Outstanding", f"USD {reserved} bounded, {unknown} unbounded"))
+    return rows
+
+
 def summary(title: str, *sections, file=None) -> None:
     """Each nonempty section is a sequence of label/value pairs."""
     width = max((len(label) for section in sections for label, _ in section), default=0)

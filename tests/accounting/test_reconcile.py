@@ -63,9 +63,9 @@ class ReconcileTests(StudyCase):
                              (Decimal("0.0006234"), known, Decimal("0.81128"), 1))
         self.store.side_effect = AssertionError("unexpected credential read")
         with patch("vectorprobe.accounting.spend.load_catalog", side_effect=AssertionError("read current prices")):
-            self.assertIn("Reconciled 2 changed attempt(s)", self.cli("reconcile"))
+            self.assertIn("Changed attempts  2", self.cli("reconcile"))
             (self.directory / "results.jsonl").unlink()
-            self.assertIn("Reconciled 0 changed attempt(s)", self.cli("reconcile"))
+            self.assertIn("Changed attempts  0", self.cli("reconcile"))
         for name, content in projected.items():
             if name == "study.snapshot.json":
                 self.assertEqual((self.directory / name).read_bytes(), content)
@@ -98,7 +98,7 @@ class ReconcileTests(StudyCase):
             self.restore_original_search_fields(db)
         first_time = 1800000000
         with patch("vectorprobe.accounting.reconcile.time", return_value=first_time):
-            self.assertIn("Reconciled 2 changed attempt(s)", self.cli("reconcile"))
+            self.assertIn("Changed attempts  2", self.cli("reconcile"))
 
         def check_history(attempt_id, accounting):
             if attempt_id in expected:
@@ -120,7 +120,7 @@ class ReconcileTests(StudyCase):
             for row in records(self.directory, name):
                 check_history(row["attempt_id"], row["accounting"])
         with patch("vectorprobe.accounting.reconcile.time", return_value=first_time + 60):
-            self.assertIn("Reconciled 0 changed attempt(s)", self.cli("reconcile"))
+            self.assertIn("Changed attempts  0", self.cli("reconcile"))
         for name, first in projections.items():
             self.assertEqual((self.directory / name).read_bytes(), first)
         self.never.assert_not_called()
@@ -131,7 +131,7 @@ class ReconcileTests(StudyCase):
         with connect(self.directory, readonly=True) as db:
             original = original_records(db)
         self.store.side_effect = AssertionError("unexpected credential read")
-        self.assertIn("Reconciled 0 changed attempt(s)", self.cli("reconcile"))
+        self.assertIn("Changed attempts  0", self.cli("reconcile"))
         with connect(self.directory, readonly=True) as db:
             self.assertEqual(original_records(db), original)
             self.assertEqual(db.execute("SELECT state FROM attempts").fetchone()[0], "dispatched")
