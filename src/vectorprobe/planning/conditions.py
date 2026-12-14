@@ -103,15 +103,16 @@ def describe_condition(request, language, status, reason, *, code=None, paramete
     if status in UNAVAILABLE:
         if reason == DIRECT_MAPPING:
             axes.extend(endpoint_conflicts(request))
-        if qualification(request) == (status, reason):
+        # An endpoint conflict can take precedence over an independent location restriction.
+        location_issue = qualification(request)
+        if location_issue:
             axes.append("location")
-            if "native search" in reason:
+            if "native search" in location_issue[1]:
                 axes.append("search")
                 if "engine" in values:
                     axes.append("engine")
-        else:
+        if not location_issue or reason != location_issue[1]:
             axes.extend(_policy_axes(request, reason, generation))
-        # Location takes precedence at admission, but a separate policy conflict can coexist.
         eligibility = request.get("reasoning", {}).get("eligibility")
         if eligibility and eligibility["reason"] != reason:
             axes.extend(_policy_axes(request, eligibility["reason"], generation))

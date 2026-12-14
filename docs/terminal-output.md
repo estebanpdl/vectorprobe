@@ -1,8 +1,8 @@
 # Terminal output and JSON reports
 
-These examples use a fresh copy of `examples/study.toml` from the repository root.
-The study uses the offline fixture. Prices and IDs depend on the study and catalog.
-Paths below use forward slashes.
+The `retrieval-control` walkthrough uses a fresh copy of `examples/study.toml`
+from the repository root and the offline fixture. Prices and IDs depend on
+the study and catalog. Paths below use forward slashes.
 
 ## Check the plan
 
@@ -24,20 +24,24 @@ the campaign can become eligible on `resume`.
 
 ### Read a skipped group
 
+This separate offline study pairs one English query with `claude-opus-5-5`
+for 20 repetitions. It enables search with a neutral location and turns
+reasoning off.
+
 ```text
   Skipped    20 cells   anthropic/claude-opus-5-5   reasoning = off   provider: "disabled mode is unsupported on this endpoint"
 ```
 
-These 20 cells requested reasoning off. The offline provider rules rejected
-that setting before dispatch. A search tool restriction can instead show
-`search = on`, and a geographic restriction can show `location = co`.
-When a combination fails, the line lists the settings together. Brackets
-mark additional values that distinguish groups. For example, `[location = none]`
-identifies a neutral search profile. It says nothing about reasoning.
+The offline provider rules rejected the reasoning setting before dispatch.
+A search tool restriction can show `search = on`, and a geographic
+restriction can show `location = co`.
+When several settings block a cell, the line lists them together and quotes
+the primary reason from preflight. Brackets mark additional values that
+distinguish groups. For example, `[location = none]` identifies a neutral
+search profile. It says nothing about reasoning.
 The terminal shows up to five groups and gives the report path for the rest.
 
-The saved summary and `--json` use the same `unavailable` entries. Here is
-the group above for English queries with search enabled.
+The saved summary and `--json` use the same `unavailable` entries.
 
 ```json
 {

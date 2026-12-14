@@ -263,6 +263,35 @@ models = ["claude-opus-5-5", "claude-sonnet-5-5"]
                     self.assertEqual(item["condition"][key], value)
                     self.assertIn(f"{key} = {value}", text)
 
+    def test_mapping_failure_keeps_independent_location_causes(self):
+        study = STUDY_HEADER + ROW + """
+[run]
+transport = "fake"
+web_search = [true]
+search_location = ["co"]
+[search_locations.co]
+country = "CO"
+"""
+        gemini = '[providers.gemini]\nmodels=["gemini-2.5-flash-lite"]\n'
+        gateway = f'[providers.openrouter]\nmodels=["{MODEL}"]\nsearch.engine="exa"\n'
+        endpoint = "https://generativelanguage.googleapis.com/other"
+        catalog.refresh(self.path, [MODEL], fetch=public_listing().__getitem__)
+        cases = [
+            (gemini + 'region="other"', {"region": "other", "location": "co"}),
+            (gemini + f'endpoint="{endpoint}"', {"endpoint": endpoint, "location": "co"}),
+            (gateway + 'region="other"', {"region": "other", "location": "co", "search": "on", "engine": "exa"}),
+        ]
+        for settings, causes in cases:
+            with self.subTest(settings=settings):
+                self.write(study + settings)
+                text, _ = self.cli("validate")
+                item, = self.check_json("validate")["unavailable"]
+                self.assertEqual(item["status"], "unsupported")
+                self.assertEqual(item["reason"], "The direct mapping requires its default endpoint, API version and route")
+                self.assertEqual(item["cause_axis"], list(causes))
+                self.assertEqual({key: item["condition"][key] for key in causes}, causes)
+                self.assertIn(", ".join(f"{key} = {value}" for key, value in causes.items()), text)
+
     def test_unidentified_skip_and_refusal_are_not_attributed_to_search(self):
         self.write(BASE + ROW + "[run]\nweb_search=[true]\n")
         with patch("vectorprobe.planning.planner.assess", return_value=("unverified", "No offline mapping")):
