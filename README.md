@@ -69,7 +69,7 @@ vectorprobe auth set gemini
 vectorprobe auth status openai
 ```
 
-`auth status` reports `store` or `missing`. Direct preflight checks the selected providers together before sending a request. Validation, estimates, fixture campaigns and offline receipt reconciliation work without keys.
+`auth status` shows whether a local key is saved. Use `auth status openai --json` for the `store` or `missing` status code. Direct preflight checks the selected providers together before sending a request. Validation, estimates, fixture campaigns and offline receipt reconciliation work without keys.
 
 ## Compare Grok, Mistral and OpenRouter
 
@@ -123,11 +123,11 @@ Each rate is optional. The supplied token rates are flat USD per million for the
 
 To retain public source pages for a study, preview a private capture recipe with `vectorprobe blueprint sources.toml`. The capture command saves the original HTML, extracted text and a receipt for each named URL. Replay the saved pages offline and use `--template PATH` to try a study prompt template against the verified text. [Source capture, replay and prompt templates](docs/blueprint-capture.md)
 
-Choose the provider and model in `draft.toml`. Run `vectorprobe blueprint sources.toml --draft draft.toml --approve` to check the pages, route, costs and limits. Read the full messages in the private `preview.txt` linked from the terminal. Typing `yes` saves approval for this job and starts drafting. Omit `--approve` for an offline preview. The result is a candidate CSV and a provenance manifest. [Draft study questions](docs/blueprint-drafting.md)
+Choose the provider and model in `draft.toml`. Run `vectorprobe blueprint sources.toml --draft draft.toml --approve` to check the pages, route, costs and limits. Read the full messages in the private `preview.txt` linked from the terminal. Typing `yes` saves approval for this job and starts drafting. Omit `--approve` for an offline preview. Review the questions in `queries.draft.xlsx` or `queries.draft.csv`. Save the approved rows as `garden.xlsx` or `garden.csv` and copy `queries.manifest.json` beside them as `garden.manifest.json`. [Draft study questions](docs/blueprint-drafting.md)
 
 Blueprint commands print a short summary by default. **Scripts that read the JSON output should add `--json`**, for example `vectorprobe blueprint sources.toml --saved-snapshots --json`. Keep previews and redirected JSON private because they can contain entire source pages.
 
-List query tables in `queries.inline`, then optionally add `[[queries.files]]` entries with unique `id` and `path` values. Paths are relative to the study file. Inline, CSV and JSONL rows require `id`, `text` and a declared `language`. Optional fields are `narrative`, `variant` and a string array of `tags`. CSV stores tags as JSON in a single field. TXT files require a file-level language. Each nonblank line becomes one prompt with an ID of the form `file-id:physical-line-number`. Append new TXT prompts at the end when reusing a run key. Inserting or deleting lines changes subsequent IDs. All inputs use UTF-8 and accept an initial BOM.
+List query tables in `queries.inline`, then optionally add `[[queries.files]]` entries with unique `id` and `path` values. Paths are relative to the study file. Inline, CSV, XLSX and JSONL rows require `id`, `text` and a declared `language`. Optional fields are `narrative`, `variant` and a string array of `tags`. CSV and XLSX store tags as JSON in a single field. Enter workbook values as literal text. TXT files require a file-level language. Each nonblank line becomes one prompt with an ID of the form `file-id:physical-line-number`. Append new TXT prompts at the end when reusing a run key. Inserting or deleting lines changes subsequent IDs. Text files use UTF-8 and accept an initial BOM.
 
 ```sh
 vectorprobe validate examples/study.toml --query "What affects spring budburst?" --language en
@@ -137,7 +137,7 @@ An ad-hoc query replaces the inputs for this invocation. Its ID uses the SHA-256
 
 ## Record browser observations
 
-From the study directory, run `vectorprobe manual template study.toml observations.xlsx` to generate one starter row per query. Add a `[gui]` table to pre-fill rows for each planned surface, repetition and control setting. Record each repetition in a fresh browser chat, then import the completed sheet with `vectorprobe manual import study.toml observations.xlsx`. The same commands accept UTF-8 CSV. [Collection, evidence and correction procedure](docs/manual-observations.md)
+From the study directory, run `vectorprobe manual template study.toml observations.xlsx` to generate one starter row per query. Add a `[gui]` table to pre-fill rows for each planned surface, repetition and control setting. Record each repetition in a fresh browser chat, then import the completed sheet with `vectorprobe manual import study.toml observations.xlsx`. The same commands accept UTF-8 CSV. See `import.summary.json` beside the manual journal for revision IDs. [Collection, evidence and correction procedure](docs/manual-observations.md)
 
 ## Read the output
 
@@ -161,6 +161,8 @@ Each dispatch campaign writes UTF-8 `results.jsonl` below `output.directory/<run
 For direct campaigns, `run`, `resume` and `estimate` show settled spend, any outstanding exposure and the known subtotal when it differs from settled spend. The known subtotal includes the priced portions of open receipts. A Gemini search-on receipt can leave an unbounded charge even when it contains usage and zero visible queries.
 
 To update an existing campaign from saved receipts, run `vectorprobe reconcile CAMPAIGN_DIRECTORY` or `vectorprobe reconcile STUDY.toml`. The command recalculates derived search evidence, gateway classification and accounting locally, then rebuilds `results.jsonl`, `attempts.jsonl` and `study.snapshot.json`. Run `vectorprobe export` again for each CSV, XLSX or Parquet pair you want to refresh. When rehearsing on a copy, pass the copied campaign directory. A copied TOML with an absolute output path still points to its original campaign.
+
+`reconcile`, `reproject`, `export`, `manual template`, `manual import`, `auth` and `refresh-models` also accept `--json`. See the [command summaries](docs/terminal-output.md#manage-local-records) for examples and report locations.
 
 For a successful Mistral attempt, `vectorprobe reconcile CAMPAIGN_DIRECTORY --billing-evidence FILE.toml` accepts one `[[attempts]]` table per receipt. Supply the exported `attempt_id`, a `date`, a statement or invoice `source` and the documented `cached_input_tokens` or total `connector_charge_usd`, or both. Omit unknown components. The exports retain each supplied value and its source in `accounting.mistral_billing_evidence`. A receipt with a missing cache split keeps its token lower bound.
 

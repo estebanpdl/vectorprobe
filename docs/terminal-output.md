@@ -129,3 +129,118 @@ finite maximum. Check `pricing.selected.known_subtotal_usd` and
 Check the exit status as well as stdout. A run or resume can return a report
 with exit code 1 for incomplete work. Input and execution errors can exit with
 code 2 and a diagnostic on stderr before a report is available.
+
+## Manage local records
+
+The examples below use short placeholders for campaign directories and a
+synthetic study. Add `--json` at the end of any command in this section to
+print a version 1 report on stdout without progress lines. The command still
+performs the operation. Keep the reported data files for full details.
+
+### Reconcile and reproject
+
+Use `reconcile` to recalculate saved receipts offline. Use `reproject` to
+rebuild the current JSONL views from the saved journal.
+
+```text
+$ vectorprobe reconcile study.toml
+Receipt reconciliation
+
+  Changed attempts  0
+  Settled           USD 0
+
+  Directory         results/<run_id>
+  Records           results.jsonl, attempts.jsonl, study.snapshot.json
+
+$ vectorprobe reproject study.toml
+Campaign projections
+
+  Cells      16
+
+  Directory  results/<run_id>
+  Records    results.jsonl, attempts.jsonl, study.snapshot.json
+```
+
+### Export
+
+Both tables are counted. The source table can be empty even when every
+question has an answer.
+
+```text
+$ vectorprobe export study.toml cells.csv
+Export | CSV
+
+  Rows         16
+  Source rows  0
+
+  Cells        cells.csv
+  Sources      cells.sources.csv
+```
+
+### Manual collection
+
+Keep the study and manual files outside Git working trees. Fill in the
+[observation template](manual-observations.md) before running the second command.
+
+```text
+$ vectorprobe manual template study.toml manual.xlsx
+Manual template | retrieval-control
+
+  Created   2 starter rows
+
+  Template  manual.xlsx
+  Evidence  ev
+
+$ vectorprobe manual import study.toml manual.xlsx
+Manual import
+
+  Published     1 observation
+  Verified      0 attachments
+
+  Directory     results/manual/<study digest>/<campaign digest>
+  Journal       journal.sqlite
+  Revision IDs  import.summary.json
+```
+
+The report maps original row numbers to observation and revision IDs.
+`Already imported` identifies an existing batch. A file with no completed
+observations publishes no campaign. Use `--json` to receive the mapping in
+`revisions` and leave any saved summary alone.
+
+### Local credentials
+
+```text
+$ vectorprobe auth status openai
+Credential status | openai
+
+  Key   missing
+
+  Next  vectorprobe auth set openai
+```
+
+`auth set` still requires a masked terminal prompt. `auth status` checks only
+the local store. `auth remove` reports whether a key was removed or already
+absent. None of these commands prints the key or creates a credential report
+file. For example, `vectorprobe auth status openai --json` returns a status
+of `store` or `missing`.
+
+### Refresh public model data
+
+`refresh-models` requires network access and literal OpenRouter model IDs in
+the study. This example uses simulated public responses. The snapshot holds
+the full listing, prices and endpoint facts.
+
+```text
+$ vectorprobe refresh-models models.toml
+  Call 1/3  received      model catalog
+  Call 2/3  received      retention policies
+  Call 3/3  received      example/new-text-model
+
+OpenRouter catalog
+
+  Models     1
+  Endpoints  3
+  Retrieved  2026-12-14T21:44:22+00:00
+
+  Snapshot   models.openrouter.json
+```

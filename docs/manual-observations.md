@@ -86,11 +86,11 @@ Import the format you completed. For the workbook above, run the following comma
 vectorprobe manual import study.toml round-1.xlsx
 ```
 
-The CLI prints the campaign directory, original input row number, observation ID and revision ID. Keep the revision ID with the collection notes. Import validates the whole batch against the current study before publication. Diagnostics identify the row and field, including newline-only, other whitespace-only and substantive prompt differences. If the study prompt changed, generate a fresh starter and collect the revised prompt in a new chat. Use `manual import` to add observations. The `run` command creates or extends a dispatch campaign, and `resume` and `reconcile` operate on those campaigns.
+The summary lists the observation and attachment counts, campaign directory and journal. Open `import.summary.json` there for the original input row numbers, observation IDs and revision IDs. `vectorprobe manual import study.toml round-1.xlsx --json` prints the report instead of writing it. Keep the revision ID with the collection notes. Import validates the whole batch against the current study before publication. Diagnostics identify the row and field, including newline-only, other whitespace-only and substantive prompt differences. If the study prompt changed, generate a fresh starter and collect the revised prompt in a new chat. Use `manual import` to add observations. The `run` command creates or extends a dispatch campaign, and `resume` and `reconcile` operate on those campaigns.
 
 Reimporting the same validated batch returns the original campaign, including when its rows were reordered or it was saved in the other supported format. A different batch should contain only new observations and corrections. An unchanged observation carried into that batch is rejected. An untouched, valid template imports zero observations.
 
-With `[gui]`, a row containing only query and planning fields is skipped. Once you enter observer data, import checks the full row. A warning containing `not in [gui]` identifies a surface, repetition or instruction outside the collection plan. The observation is retained.
+With `[gui]`, a row containing only query and planning fields is skipped. Once you enter observer data, import checks the full row. A warning containing `not in [gui]` identifies a surface, repetition or instruction outside the collection plan. The observation is retained. If there are more than five warnings, open the report for the full list.
 
 For example, if search was instructed `off` and the app shows search `on`, keep `planned_search=off` and enter `ui_search_shown=on`. A chat instructed `on` can use the same repetition number, even if both chats show the same state or both controls are hidden.
 

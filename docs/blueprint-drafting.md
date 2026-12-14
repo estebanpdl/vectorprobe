@@ -55,11 +55,11 @@ Read `preview.txt` for the full job digest and the exact system and user message
 
 **Typing `yes` authorizes sending the captured text to the provider and can incur charges.** Any other answer cancels. The preview remains available after cancellation. Vectorprobe saves `blueprint-drafts/<full job digest>/approval.toml` beside the job journal only after confirmation, then runs the job. The approval records your OS username unless you supply `--approved-by "Study reviewer"`.
 
-Each call gets one progress line on standard error. A `saved` status identifies a reused receipt. The summary reports candidate and outcome counts, known costs and any problems. It points to the review folder containing `queries.draft.csv` and `queries.manifest.json`. Review the questions before adding them to a study.
+Each call gets one progress line on standard error. A `saved` status identifies a reused receipt. The summary reports candidate and outcome counts, known costs and any problems. It points to the review folder containing `queries.draft.xlsx`, `queries.draft.csv` and `queries.manifest.json`. Review the questions before adding them to a study.
 
 ## Choose the questions and limits
 
-A plain URL uses the recipe’s languages. For a page with its own languages or narrative label, use an entry such as `{ url = "https://garden.example/notes/spring", languages = ["en", "ru"], narrative = "First blossoms" }`. The label follows the questions into the CSV and manifest. Only the rendered system and user messages go to the model. Drafting uses no search tools.
+A plain URL uses the recipe’s languages. For a page with its own languages or narrative label, use an entry such as `{ url = "https://garden.example/notes/spring", languages = ["en", "ru"], narrative = "First blossoms" }`. The label follows the questions into both draft files and the manifest. Only the rendered system and user messages go to the model. Drafting uses no search tools.
 
 To request two variants, copy the [bundled template](../src/vectorprobe/blueprint/templates/study-prompts-v1.toml), set `variants = ["neutral", "leading"]` and describe those variants in the instructions. Supply `--template my-prompts.toml` when previewing or approving. Each supported claim must include exactly the selected variants in every requested language. [Capture and template reference](blueprint-capture.md)
 
@@ -105,16 +105,21 @@ Use the same approval to recover interrupted work. The job’s `draft.sqlite` re
 
 ## Approve questions for a study
 
-1. Open the review directory under `blueprint-drafts/<job digest>/reviews/`. Read each candidate alongside its source passage and attribution in the manifest. Check meaning, negation, uncertainty and translation. Remove unwanted rows and edit the question text as needed.
-2. Save the selected rows as `garden.csv`. Preserve each row’s `id`, `language`, `narrative`, `variant` and `provenance_id`. Copy `queries.manifest.json` alongside it as `garden.manifest.json`.
-3. Declare the retained languages in the study and add the approved file.
+1. Open `queries.draft.xlsx` in the review directory under `blueprint-drafts/<job digest>/reviews/`. Its **Queries** sheet contains the CSV columns plus the source passage, claim, attribution, URL and title. The **Review guide** explains how to save a copy. Compare the question with its source and check meaning, negation, uncertainty and translation.
+2. Delete unwanted rows. Filtering or hiding a row keeps it in the study. Edit `text` as needed and leave `id`, `language`, `narrative`, `variant`, `provenance_id` and the review columns with their original question. Keep URLs as plain text. The loader rejects formulas and external links, including on other sheets.
+3. Save a copy outside the original review folder as `garden.xlsx`. Alternatively, select and edit the same rows from `queries.draft.csv` and save `garden.csv`. Copy `queries.manifest.json` beside the approved file as `garden.manifest.json`. The two filenames must share the same base name.
+4. Declare the retained languages in the study and add the approved file.
 
 ```toml
 [[queries.files]]
 id = "garden"
-path = "garden.csv"
+path = "garden.xlsx"
 ```
 
-The [study loader](study-reference.md#reviewed-questions-from-source-pages) refuses the `.draft.csv` suffix. For rows with provenance it verifies the paired manifest, original text digest and row metadata. It uses the edited text as the study question and keeps the link to its original wording.
+The [study loader](study-reference.md#reviewed-questions-from-source-pages) refuses both `.draft.xlsx` and `.draft.csv` suffixes. For rows with provenance it verifies the paired manifest, original text digest and row metadata. It uses the edited text as the study question and keeps the link to its original wording.
+
+The page title comes from the verified capture snapshot referenced by the manifest. It is a reading aid and can be blank. Only the approved question text goes into the query. Editing review columns cannot replace evidence in the manifest.
+
+Replaying the same approved job can add a missing workbook to a verified older review. Keep the published originals intact. If the data exceeds Excel’s limits of 32,767 UTF-16 units per cell or 1,048,575 data rows, use the complete CSV and manifest. The terminal gives a warning in this case. With `--json`, the original result fields stay the same. Look for `queries.draft.xlsx` in the returned `directory`.
 
 The journal freezes the source and effective prompt with each API admission or manual observation. The [exported provenance](export-data-dictionary.md#approved-query-provenance) includes the drafting provider and model, source snapshot, passage, claim, template and receipt identifiers. Keep the original capture and draft journal for the life of the study.

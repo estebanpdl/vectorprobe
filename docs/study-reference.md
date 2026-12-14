@@ -155,7 +155,7 @@ Vectorprobe reads inline rows first, then files in declaration order. Query IDs 
 
 ### `[[queries.inline]]`
 
-The same fields apply to each CSV or JSONL row.
+The same fields apply to each CSV, XLSX or JSONL row.
 
 | Key | Type and meaning | When omitted |
 | --- | --- | --- |
@@ -171,10 +171,12 @@ The same fields apply to each CSV or JSONL row.
 | Key | Type and meaning | When omitted |
 | --- | --- | --- |
 | `id` | Nonblank string unique among input files. Also forms the prefix of generated TXT query IDs. | Required. |
-| `path` | Nonblank path ending in `.txt`, `.csv` or `.jsonl`, case-insensitive. Each accepts UTF-8 with an optional initial BOM. | Required. |
-| `language` | One declared language tag. Required for TXT. Supplying it for CSV or JSONL is invalid because those formats specify the language per row. | TXT fails validation. CSV and JSONL read each row's language. |
+| `path` | Nonblank path ending in `.txt`, `.csv`, `.xlsx` or `.jsonl`, case-insensitive. Text files accept UTF-8 with an optional initial BOM. | Required. |
+| `language` | One declared language tag. Required only for TXT. All other formats supply the language per row and reject a file-level language. | TXT fails validation. Other formats read each row’s language. |
 
-TXT uses one prompt per nonblank physical line and generates IDs such as `survey:3` from the file ID and line number. Append lines to preserve existing IDs. CSV requires a header with unique, known column names and uses a JSON array in the `tags` field. JSONL requires one object per line with unique keys.
+TXT uses one prompt per nonblank physical line and generates IDs such as `survey:3` from the file ID and line number. Append lines to preserve existing IDs. CSV and XLSX require a header with unique, known column names and use a JSON array in the `tags` field. JSONL requires one object per line with unique keys.
+
+In Excel use the **Queries** worksheet, or a workbook with just one sheet. Enter literal text, including IDs and tags. Each nonblank data row is included, even if hidden. Delete rejected rows before saving. Workbook formulas and external links are refused. Keep source URLs as plain text.
 
 ### Reviewed questions from source pages
 
@@ -182,9 +184,9 @@ Use a separate `sources.toml` for the pages and a `draft.toml` for the provider 
 
 After capture, `vectorprobe blueprint sources.toml --draft draft.toml --approve` previews the transfer and waits for `yes` before paid drafting. Output and USD caps are optional. For scripted runs use `--approval FILE` with the exact approved digest.
 
-Reviewed drafting output includes a CSV-only `provenance_id`. For `garden.csv`, place the original manifest beside it as `garden.manifest.json`. Keep each retained row’s ID, language, narrative, variant and provenance ID when editing its text. The loader verifies the reference and original text digest. A file ending in `.draft.csv` must first be reviewed and saved under an approved name.
+The [review workflow](blueprint-drafting.md#approve-questions-for-a-study) produces CSV and XLSX rows with a `provenance_id`. Save the approved rows as `garden.xlsx` or `garden.csv` and copy the original manifest beside the file as `garden.manifest.json`. Preserve each retained row’s ID, language, narrative, variant and provenance ID when editing its text. The loader verifies the reference and original text digest. It refuses `.draft.xlsx` and `.draft.csv` names even with a different case.
 
-The existing `[[queries.files]]` declaration also covers reviewed questions. An admitted API cell or imported manual observation keeps the verified source record with its effective prompt. Re-export it from the saved journal even if the CSV has moved. For an already admitted API coordinate, changing the prompt or adding or removing its source record requires a new `run.key`.
+The existing `[[queries.files]]` declaration also covers reviewed questions. An admitted API cell or imported manual observation keeps the verified source record with its effective prompt. Re-export it from the saved journal even if the query file has moved. For an already admitted API coordinate, changing the prompt or adding or removing its source record requires a new `run.key`.
 
 ## Providers and model overrides
 
