@@ -26,9 +26,36 @@ vectorprobe blueprint sources.toml --capture-only
 vectorprobe blueprint sources.toml --draft draft.toml --approve
 ```
 
-The first command fetches the page. The second shows the exact messages, URL outcomes, model, route, call count, estimated and worst-case costs, any caps and the job digest. **Typing `yes` authorizes sending the captured text to the provider and can incur charges.** Any other answer cancels. Vectorprobe saves `blueprint-drafts/<job digest>/approval.toml` beside the job journal, then runs the job. The approval records your OS username unless you supply `--approved-by "Study reviewer"`.
+The first command fetches the page. The second shows a review block. This example uses illustrative costs and a shortened job digest.
 
-The result points to `queries.draft.csv` and `queries.manifest.json`. Review the questions before adding them to a study.
+```text
+Blueprint draft review | spring
+
+  Pages        1 total, 1 captured, 0 failed
+
+  Captured     https://garden.example/notes/spring (249 characters, en)
+
+  Model        openai/example-drafting-model
+  Route        direct
+  Calls        1 planned, limit 1
+  Estimate     USD 0.001664
+  Worst case   USD 0.068800
+  Spend cap    uncapped
+  Job SHA-256  7fb0f36cd7d4df2d
+
+  Next         Review the full messages before typing yes.
+
+  Messages     blueprint-previews/7fb0f36cd7d4df2d/preview.txt
+  Details      blueprint-previews/7fb0f36cd7d4df2d/preview.summary.json
+
+Type yes to approve as "Reviewer" and send this job:
+```
+
+Read `preview.txt` for the full job digest and the exact system and user messages for each page. The adjacent `preview.summary.json` includes the complete proposal, pricing evidence and messages. Keep both private. The folder name uses the first 16 characters of the digest. A changed proposal gets its own preview.
+
+**Typing `yes` authorizes sending the captured text to the provider and can incur charges.** Any other answer cancels. The preview remains available after cancellation. Vectorprobe saves `blueprint-drafts/<full job digest>/approval.toml` beside the job journal only after confirmation, then runs the job. The approval records your OS username unless you supply `--approved-by "Study reviewer"`.
+
+Each call gets one progress line on standard error. A `saved` status identifies a reused receipt. The summary reports candidate and outcome counts, known costs and any problems. It points to the review folder containing `queries.draft.csv` and `queries.manifest.json`. Review the questions before adding them to a study.
 
 ## Choose the questions and limits
 
@@ -48,11 +75,13 @@ Only `version`, `provider` and `model` are required in `draft.toml`. The followi
 | `route` | Exact OpenRouter endpoint tag. |
 | `price_catalog` | Dated USD catalog path relative to `draft.toml`. Omission uses the bundled catalog. |
 
-For an **offline preview**, omit the approval options. Vectorprobe verifies the saved capture and prints the full messages. Keep this output private.
+For an **offline preview**, omit the approval options. Vectorprobe verifies the saved capture and writes the same private preview files without asking for approval.
 
 ```sh
 vectorprobe blueprint sources.toml --draft draft.toml
 ```
+
+For machine-readable output, use `vectorprobe blueprint sources.toml --draft draft.toml --json`. This prints the complete proposal, including `job_sha256` and `messages`, directly to standard output. With `--approval FILE --json`, standard output contains the final JSON result. With `--approve --json`, the review and prompt go to standard error, the preview files are still written, and standard output is reserved for the final JSON result. This interactive combination requires all three streams to be terminals.
 
 `expected_usd` is an estimate. `upper_usd` is the worst-case cost when the price catalog and adapter establish a bound. A null value means unknown. Check each input’s `pricing_limits` for missing prices or unbounded charges, including some reasoning and gateway costs. An uncapped job can proceed with unknown exposure. A capped job requires a verified bound.
 

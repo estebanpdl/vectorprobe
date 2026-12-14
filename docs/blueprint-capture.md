@@ -25,10 +25,22 @@ interval_seconds = 1
 
 The spring page gets questions in English and Russian with the label `First blossoms`. The autumn page uses the global English and Spanish settings and has no label. The recipe digest covers the exact file, including the per-page fields. Repeated URLs share one capture and must agree on languages and narrative.
 
-**Preview** the exact list, scope, limits and recipe digest locally.
+**Preview** the page count, languages and template locally. Open the linked `recipe.summary.json` for the exact list, scope, limits, template and recipe digest.
 
 ```sh
 vectorprobe blueprint sources.toml
+```
+
+```text
+Blueprint preview | spring-notebook
+
+  Pages      2 distinct, 2 entries
+  Languages  en, ru, es
+  Template   1.0.0
+
+  Next       Check the URLs and scope before using --capture-only.
+
+  Details    blueprint-previews/<digest>/recipe.summary.json
 ```
 
 **Capture** when the named pages are ready to collect. This invocation makes public requests and writes evidence. It stops after capture.
@@ -37,13 +49,32 @@ vectorprobe blueprint sources.toml
 vectorprobe blueprint sources.toml --capture-only
 ```
 
+Each distinct page gets a progress line on standard error. For example, if the second page has no available archive copy after direct capture fails, the terminal shows the failed URL and where to look for the earlier attempts.
+
+```text
+  Page 1/2  captured      https://garden.example/notes/spring
+  Page 2/2  archive missing  https://garden.example/notes/autumn
+
+Blueprint capture | spring-notebook
+
+  Pages     2 total, 1 captured, 1 failed
+
+  Failed    https://garden.example/notes/autumn - archive missing
+  Next      Check the receipts. Use a new job name to retry capture.
+
+  Job       blueprint/spring-notebook/job.json
+  Receipts  blueprint/spring-notebook/receipts
+```
+
 **Replay** verifies the saved recipe, URL receipts, snapshot metadata, HTML and text against their SHA-256 digests. It works offline.
 
 ```sh
 vectorprobe blueprint sources.toml --saved-snapshots
 ```
 
-The JSON summary lists one entry per input in order. Exact repeats share a receipt and snapshot. Exit code 0 means all named pages were captured or the preview succeeded. Code 1 means at least one entry has an unsuccessful outcome. Code 2 reports an invalid invocation, recipe, job or evidence file.
+The replay summary reports the original capture outcomes after verification. Counts refer to distinct pages. Exact repeats share a receipt and snapshot. Exit code 0 means all named pages were captured or the preview succeeded. Code 1 means at least one entry has an unsuccessful outcome. Code 2 reports an invalid invocation, recipe, job or evidence file.
+
+For scripts, append `--json` to any blueprint command. For example, `vectorprobe blueprint sources.toml --saved-snapshots --json` prints the original JSON object with one entry per input in order, including repeats. JSON mode suppresses progress lines. A noninteractive JSON preview writes no extra preview files.
 
 ## Try a study prompt template offline
 
@@ -55,7 +86,7 @@ vectorprobe blueprint sources.toml --template my-prompts.toml
 vectorprobe blueprint sources.toml --saved-snapshots --template my-prompts.toml
 ```
 
-The first preview shows the selected wording and its hashes. The saved-snapshot preview verifies the entire capture before printing one pair of messages per distinct successful snapshot in `draft_inputs`. The user message includes the **full extracted source text**, so keep redirected output with the private study. Both commands work offline. The list of URL outcomes and the replay exit codes still apply.
+The first command writes the selected wording and its hashes to `recipe.summary.json`. The second verifies the entire capture, then writes one pair of messages per distinct successful snapshot in `draft_inputs` in `template.summary.json`. Both files live under `blueprint-previews/<digest>/` beside the recipe. The sealed job stays unchanged. The user message includes the **full extracted source text**, so keep previews and any redirected JSON with the private study. Both commands work offline. The URL outcomes and replay exit codes still apply.
 
 Templates are UTF-8 TOML with `version`, `schema_version = 1`, `variants`, `system` and `message`. For two questions per claim in each language, set `variants = ["neutral", "leading"]` and describe those two phrasings in `system`. Choose distinct nonblank names. The output uses `language` for the tag, so that name is reserved. The bundled template and older version 1 templates that omit the list use `neutral`, `leading` and `counter`.
 
