@@ -1,6 +1,6 @@
 # Study TOML reference
 
-A study describes which prompts to send, to which models, and under which conditions. Run `vectorprobe validate study.toml` to see which cells the adapters can send. Run `vectorprobe estimate study.toml` to preview the cost of newly eligible requests. Both commands work offline with local model and price data.
+A study describes which prompts to send, to which models, and under which conditions. Run `vectorprobe validate study.toml` to see which cells the adapters can send. Run `vectorprobe estimate study.toml` to preview the cost of newly eligible requests. Both commands work offline with local model and price data. Open the file on the `Details` line to inspect the full report. Add `--json` to read it on stdout. See [terminal output and JSON reports](terminal-output.md) for examples and file locations.
 
 [Study and campaign](#study-and-campaign) · [Queries](#queries) · [Providers](#providers-and-model-overrides) · [Generation](#generation-settings) · [Search](#search-tool-settings) · [Prices](#direct-model-prices) · [Worked example](#annotated-bilingual-study)
 
@@ -116,7 +116,7 @@ An omitted location selection and `["none"]` have the same coordinate and reques
 
 For direct OpenAI, Anthropic and xAI models, the CLI validates the profile against the provider's search tool. New literal model IDs use the same mapping. The receipt records whether that model accepted the request, including any provider error and the submitted profile. On OpenRouter, a supported neutral cell can run as a standalone control. Only a baseline with a qualified native endpoint pool can join a named gateway comparison. A returned tool configuration can echo a hint even when search never runs. Compare answers and sources within the same search engine and serving route where the receipt identifies them.
 
-`estimate` prices each supported profile separately. It first looks for saved search-on receipts for the model, requested route and search engine. The built-in catalog can also supply a provider fallback. It selects the comparable sample with the most searches per call, breaking ties by input and then output tokens. Direct providers use their own samples. OpenRouter can share Exa samples across routes, while native searches require an exact match. The CLI identifies the sample's model and route when using a fallback and prints its date, receipt count, input floor, output assumption and estimated search units. The sample values are rounded-up means. Enforced tool limits can reduce the estimated units. With no comparable sample, the estimate assumes one search. Prices and reservations still come from the requested model and route. Actual cache discounts, search counts and output length affect settlement.
+`estimate` prices each supported profile separately. It first looks for saved search-on receipts for the model, requested route and search engine. The built-in catalog can also supply a provider fallback. It selects the comparable sample with the most searches per call, breaking ties by input and then output tokens. Direct providers use their own samples. OpenRouter can share Exa samples across routes, while native searches require an exact match. The estimate report records the fallback model and route, sample date, receipt count, input floor, output assumption and estimated search units in `pricing.selected.groups`. The sample values are rounded-up means. Enforced tool limits can reduce the estimated units. With no comparable sample, the estimate assumes one search. Prices and reservations still come from the requested model and route. Actual cache discounts, search counts and output length affect settlement.
 
 ### `[output]`
 
@@ -155,7 +155,7 @@ Vectorprobe reads inline rows first, then files in declaration order. Query IDs 
 
 ### `[[queries.inline]]`
 
-The same fields apply to each CSV or JSONL row.
+The same fields apply to each CSV, XLSX or JSONL row.
 
 | Key | Type and meaning | When omitted |
 | --- | --- | --- |
@@ -171,10 +171,12 @@ The same fields apply to each CSV or JSONL row.
 | Key | Type and meaning | When omitted |
 | --- | --- | --- |
 | `id` | Nonblank string unique among input files. Also forms the prefix of generated TXT query IDs. | Required. |
-| `path` | Nonblank path ending in `.txt`, `.csv` or `.jsonl`, case-insensitive. Each accepts UTF-8 with an optional initial BOM. | Required. |
-| `language` | One declared language tag. Required for TXT. Supplying it for CSV or JSONL is invalid because those formats specify the language per row. | TXT fails validation. CSV and JSONL read each row's language. |
+| `path` | Nonblank path ending in `.txt`, `.csv`, `.xlsx` or `.jsonl`, case-insensitive. Text files accept UTF-8 with an optional initial BOM. | Required. |
+| `language` | One declared language tag. Required only for TXT. All other formats supply the language per row and reject a file-level language. | TXT fails validation. Other formats read each row’s language. |
 
-TXT uses one prompt per nonblank physical line and generates IDs such as `survey:3` from the file ID and line number. Append lines to preserve existing IDs. CSV requires a header with unique, known column names and uses a JSON array in the `tags` field. JSONL requires one object per line with unique keys.
+TXT uses one prompt per nonblank physical line and generates IDs such as `survey:3` from the file ID and line number. Append lines to preserve existing IDs. CSV and XLSX require a header with unique, known column names and use a JSON array in the `tags` field. JSONL requires one object per line with unique keys.
+
+In Excel use the **Queries** worksheet, or a workbook with just one sheet. Enter literal text, including IDs and tags. Each nonblank data row is included, even if hidden. Delete rejected rows before saving. Workbook formulas and external links are refused. Keep source URLs as plain text.
 
 ### Reviewed questions from source pages
 
@@ -182,9 +184,9 @@ Use a separate `sources.toml` for the pages and a `draft.toml` for the provider 
 
 After capture, `vectorprobe blueprint sources.toml --draft draft.toml --approve` previews the transfer and waits for `yes` before paid drafting. Output and USD caps are optional. For scripted runs use `--approval FILE` with the exact approved digest.
 
-Reviewed drafting output includes a CSV-only `provenance_id`. For `garden.csv`, place the original manifest beside it as `garden.manifest.json`. Keep each retained row’s ID, language, narrative, variant and provenance ID when editing its text. The loader verifies the reference and original text digest. A file ending in `.draft.csv` must first be reviewed and saved under an approved name.
+The [review workflow](blueprint-drafting.md#approve-questions-for-a-study) produces CSV and XLSX rows with a `provenance_id`. Save the approved rows as `garden.xlsx` or `garden.csv` and copy the original manifest beside the file as `garden.manifest.json`. Preserve each retained row’s ID, language, narrative, variant and provenance ID when editing its text. The loader verifies the reference and original text digest. It refuses `.draft.xlsx` and `.draft.csv` names even with a different case.
 
-The existing `[[queries.files]]` declaration also covers reviewed questions. An admitted API cell or imported manual observation keeps the verified source record with its effective prompt. Re-export it from the saved journal even if the CSV has moved. For an already admitted API coordinate, changing the prompt or adding or removing its source record requires a new `run.key`.
+The existing `[[queries.files]]` declaration also covers reviewed questions. An admitted API cell or imported manual observation keeps the verified source record with its effective prompt. Re-export it from the saved journal even if the query file has moved. For an already admitted API coordinate, changing the prompt or adding or removing its source record requires a new `run.key`.
 
 ## Providers and model overrides
 
@@ -275,7 +277,7 @@ route = "nebius/fp4"
 allow_fallbacks = false
 ```
 
-`validate` and `estimate` show the preferred endpoint and each candidate's eligibility, listed precision and rates. The wire prioritizes the preferred tag and permits only the saved pool for that cell. Gateway availability, account data policies and guardrails can narrow it further. Alternates can share capacity limits, use different precision, or use another search engine when the study leaves the engine at its default. A refusal remains a study outcome.
+In the `validate` and `estimate` reports, inspect `gateway_pools` for the preferred endpoint and each candidate's eligibility, listed precision and rates. The wire prioritizes the preferred tag and permits only the saved pool for that cell. Gateway availability, account data policies and guardrails can narrow it further. Alternates can share capacity limits, use different precision, or use another search engine when the study leaves the engine at its default. A refusal remains a study outcome.
 
 The estimate uses the preferred price. A fallback can cost more. A finite spend cap blocks dispatch while the gateway supplies no aggregate bound for its billed attempts. An uncapped study settles from the receipt's gateway-credit total when verified. Resume and resend reuse the saved pool. Changing the policy or pool for an overlapping cell requires a new `run.key`.
 

@@ -31,7 +31,7 @@ class ApprovalTests(DraftCase):
                 self.assertNotIn("Type yes", result.stdout)
         self.assertFalse((self.folder / "blueprint-drafts").exists())
 
-    def test_decline_eof_and_blocked_preflight_do_not_write_or_send(self):
+    def test_decline_eof_and_blocked_preflight_do_not_approve_or_send(self):
         with (patch("vectorprobe.blueprint.approval.is_terminal", return_value=True),
               patch("getpass.getuser", return_value="Reviewer"), forbid_provider_key_reads()):
             for answer in ("no", "y", "YES", "", EOFError()):
@@ -39,7 +39,7 @@ class ApprovalTests(DraftCase):
                     code, stdout, error = self.cli(*self.options)
                     self.assertEqual(code, 2)
                     self.assertIn("cancelled", error)
-                    self.assertIn("cap 100", stdout)
+                    self.assertIn("USD 100", stdout)
             self.settings.write_text(SETTINGS.replace('"100"', '"0.000001"'), "utf-8")
             with patch("builtins.input", side_effect=AssertionError):
                 code, _, error = self.cli(*self.options)
@@ -68,11 +68,20 @@ class ApprovalTests(DraftCase):
             self.assertIn("Type yes", prompt)
             self.assertFalse(path.exists())
             printed = sys.stdout.getvalue()
-            preview, _ = json.JSONDecoder().raw_decode(printed)
+            folder = self.folder / "blueprint-previews" / proposal.identity[:16]
+            for name in ("preview.txt", "preview.summary.json"):
+                protection.check_private(folder / name)
+                self.assertIn(str(folder / name), printed)
+            preview = json.loads((folder / "preview.summary.json").read_text("utf-8"))
             self.assertEqual(preview, proposal.preview())
-            self.assertIn(WORDS, printed)
-            for item in (PAGE, DRAFT_MODEL, "uncapped", proposal.identity, str(len(WORDS)) + " characters",
-                         "worst case " + preview["upper_usd"], "estimate " + preview["expected_usd"]):
+            messages = (folder / "preview.txt").read_text("utf-8")
+            self.assertIn(proposal.identity, messages)
+            for message in preview["messages"][0]["messages"]:
+                self.assertIn(message["content"], messages)
+            self.assertNotIn(WORDS, printed)
+            self.assertNotIn(proposal.identity, printed)
+            for item in (PAGE, DRAFT_MODEL, "uncapped", proposal.identity[:16], str(len(WORDS)) + " characters",
+                         "USD " + preview["upper_usd"], "USD " + preview["expected_usd"]):
                 self.assertIn(item, printed)
             return "yes"
 
@@ -96,7 +105,7 @@ class ApprovalTests(DraftCase):
         self.assertEqual(json.loads(scope), proposal.scope)
         self.assertEqual(json.loads(approval), dict(approved_job_sha256=proposal.identity, approved_by=signer))
         with forbid_provider_key_reads(), patch("builtins.input", side_effect=AssertionError):
-            code, stdout, error = self.cli("--draft", self.settings, "--approval", path)
+            code, stdout, error = self.cli("--draft", self.settings, "--approval", path, "--json")
             self.assertEqual(code, 0, error)
             self.assertEqual(json.loads(stdout)["candidates"], 6)
             self.settings.write_text(SETTINGS, "utf-8")

@@ -85,7 +85,7 @@ class DraftTests(DraftCase):
     def test_preview_and_mismatched_approval_are_offline(self):
         recipe = self.captured((PAGE, PAGE))
         with forbid_provider_key_reads():
-            code, stdout, _ = self.cli("--draft", self.settings)
+            code, stdout, _ = self.cli("--draft", self.settings, "--json")
             self.assertEqual(code, 0)
             preview = json.loads(stdout)
             self.assertEqual(preview["planned_calls"], 1)
@@ -237,7 +237,8 @@ class DraftTests(DraftCase):
             return sdk(answer, req)
 
         with patch("vectorprobe.blueprint.draft_run.required_credentials", return_value={"openai": object()}):
-            code, stdout, _ = self.cli("--draft", self.settings, "--approval", self.approval, dispatch=dispatch)
+            code, stdout, _ = self.cli("--draft", self.settings, "--approval", self.approval, "--json",
+                                       dispatch=dispatch)
         self.assertEqual(code, 1)
         result = json.loads(stdout)
         self.assertEqual([o["status"] for o in result["outcomes"]], ["accepted", "empty", "rejected"])

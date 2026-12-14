@@ -1,4 +1,4 @@
-"""Publish immutable pairs of review files and verify references in approved CSVs."""
+"""Publish immutable draft reviews and verify evidence in approved query files."""
 
 import csv
 from datetime import datetime, timedelta
@@ -14,6 +14,7 @@ from ..configuration.schema import StudyError, unique_json_object
 from ..planning.planner import digest
 from .jobs import _bytes, _new_directory, _read, _write
 from .prompt_template import variant_names
+from .review_workbook import WORKBOOK, workbook_bytes
 
 
 COLUMNS = ("id", "text", "language", "narrative", "variant", "provenance_id")
@@ -54,18 +55,32 @@ def publish_review(proposal, approval, outcomes, records):
     protection.ensure_home(root)
     destination = root / fingerprint
     files = {"queries.draft.csv": csv_bytes, MANIFEST: manifest_bytes}
+    workbook = workbook_bytes(COLUMNS, rows, provenance, proposal.titles)
     if destination.exists():
         protection.check_private(destination, directory=True)
         for name, data in files.items():
             if _read(destination / name) != data:
                 raise StudyError("published draft review differs from its journal")
+        # Add the workbook to a verified legacy review without rewriting either sealed file.
+        target = destination / WORKBOOK
+        if protection.inspect_path(target) is not None:
+            if _read(target) != workbook:
+                raise StudyError("published draft workbook differs from its journal")
+        elif workbook is not None:
+            with TemporaryDirectory(dir=root, prefix=".workbook-") as staging:
+                staged = Path(staging) / WORKBOOK
+                _write(staged, workbook)
+                staged.replace(target)
+                protection.sync_directory(destination)
     else:
+        if workbook is not None:
+            files[WORKBOOK] = workbook
         with TemporaryDirectory(dir=root, prefix=".publish-") as staging:
-            pair = _new_directory(Path(staging) / "pair")
+            review = _new_directory(Path(staging) / "review")
             for name, data in files.items():
-                _write(pair / name, data)
-            protection.sync_directory(pair)
-            pair.rename(destination)
+                _write(review / name, data)
+            protection.sync_directory(review)
+            review.rename(destination)
             protection.sync_directory(root)
     return dict(directory=str(destination), draft_csv=str(destination / "queries.draft.csv"),
                 manifest=str(destination / MANIFEST), candidates=len(rows), outcomes=outcomes)
@@ -88,8 +103,8 @@ def _valid_record(key, record, job, variants):
             and sha256(record["original_text"].encode()).hexdigest() == record["original_text_sha256"])
 
 
-def load_provenance(csv_path):
-    path = csv_path.with_suffix(".manifest.json")
+def load_provenance(query_path):
+    path = query_path.with_suffix(".manifest.json")
     try:
         data = json.loads(path.read_bytes().decode("utf-8-sig"), object_pairs_hook=unique_json_object)
         if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:

@@ -2,14 +2,12 @@
 
 import csv
 from io import BytesIO, TextIOWrapper
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from tempfile import NamedTemporaryFile
-from xml.etree import ElementTree
-from zipfile import BadZipFile, ZipFile
 
 from ..configuration.queries import csv_field_capacity
 from ..configuration.schema import StudyError
-from ..reporting.export_xlsx import MAX_ROWS, MAX_TEXT_UNITS
+from ..reporting.export_xlsx import MAX_ROWS
 from .evidence import require_outside_git, restricted_directory
 from .records import FIELDS, HELP_FIELDS, NOTICE, PLANNED_FIELDS, REQUIRED_FIELDS, starter, template_instructions
 from .template_xlsx import SHEET, write_xlsx
@@ -83,108 +81,13 @@ def _csv_rows(data):
                 raise StudyError(f"CSV line {reader.line_num}: {exc}") from exc
 
 
-def _check_relationships(archive):
-    hyperlinks = {}
-    for name in archive.namelist():
-        if name.lower().startswith("xl/externallinks/"):
-            raise StudyError("XLSX: external workbook links are not accepted")
-        if name.lower().endswith(".rels"):
-            with archive.open(name) as stream:
-                for _, rel in ElementTree.iterparse(stream, events=("end",)):
-                    kind = rel.get("Type", "").rsplit("/", 1)[-1]
-                    if rel.get("TargetMode", "").lower() == "external" or kind in {"externalLink", "externalLinkPath"}:
-                        if kind != "hyperlink":
-                            raise StudyError("XLSX: external links are not accepted; enter URLs as literal text")
-                        part = PurePosixPath(name)
-                        owner = str(part.parent.parent / part.name.removesuffix(".rels"))
-                        hyperlinks.setdefault(owner, set()).add(rel.get("Id"))
-    return hyperlinks
-
-
-def _check_hyperlinks(archive, sheets, links, errors):
-    for sheet in sheets:
-        part = sheet._worksheet_path
-        if part not in links:
-            continue
-        found = set()
-        with archive.open(part) as stream:
-            for _, cell in ElementTree.iterparse(stream, events=("end",)):
-                if cell.tag.rsplit("}", 1)[-1] == "hyperlink":
-                    target = cell.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")
-                    if target in links[part]:
-                        found.add(target)
-                        errors.append(f"{sheet.title}!{cell.get('ref')}: external links are not accepted. "
-                                      "Remove the hyperlink and keep the URL as literal text.")
-                cell.clear()
-        links[part] -= found
-    if any(links.values()):
-        errors.append("XLSX: external links are not accepted. Remove the hyperlink and keep its literal text.")
-
-
-def _xlsx_rows(data, errors):
-    try:
-        from openpyxl.utils.exceptions import InvalidFileException
-        from .workbook import literal_text, open_workbook
-    except ImportError as exc:
-        raise StudyError("XLSX import requires openpyxl in the Vectorprobe environment") from exc
-    try:
-        with ZipFile(BytesIO(data)) as archive:
-            links = _check_relationships(archive)
-        book = open_workbook(BytesIO(data))
-        try:
-            sheets = book.worksheets
-            if links:
-                with ZipFile(BytesIO(data)) as archive:
-                    _check_hyperlinks(archive, sheets, links, errors)
-            sheet = next((s for s in sheets if s.title == SHEET), None)
-            if sheet is None and len(sheets) == 1:
-                sheet = sheets[0]
-            if sheet is None:
-                raise StudyError(f"XLSX requires an {SHEET} worksheet")
-            for current in sheets:
-                current.reset_dimensions()
-                header = []
-                for number, cells in enumerate(current.iter_rows(), 1):
-                    values = []
-                    for col, cell in enumerate(cells):
-                        value = cell.value
-                        field = header[col] if col < len(header) else f"column {col + 1}"
-                        location = f"{current.title}, row {number}, {field}"
-                        if cell.data_type == "f":
-                            errors.append(f"{location}: formula cells are not accepted")
-                        if current is not sheet:
-                            continue
-                        if value is None:
-                            value = ""
-                        elif isinstance(value, str) and cell.data_type in {"s", "inlineStr", "str"}:
-                            value = literal_text(value)
-                            if len(value.encode("utf-16-le")) > 2 * MAX_TEXT_UNITS:
-                                errors.append(f"{location}: exceeds Excel's cell limit; use CSV")
-                        elif field == "repetition" and type(value) is int:
-                            value = str(value)
-                        elif field == "verbatim_paste_attested" and not isinstance(value, str):
-                            # Let record validation distinguish a pasted Boolean or number from a blank starter.
-                            value = str(value)
-                        else:
-                            if cell.data_type != "f":
-                                errors.append(f"{location}: expected a literal text cell")
-                            value = ""
-                        values.append(value)
-                    if current is sheet:
-                        if number == 1:
-                            header = values
-                        yield number, values
-        finally:
-            book.close()
-    except StudyError:
-        raise
-    except (BadZipFile, InvalidFileException, ElementTree.ParseError, KeyError, IndexError,
-            ValueError, TypeError, OSError, RuntimeError, OverflowError) as exc:
-        raise StudyError(f"invalid XLSX workbook: {exc}") from exc
-
-
 def read_table(suffix, data, errors):
-    rows = _csv_rows(data) if suffix == ".csv" else _xlsx_rows(data, errors)
+    if suffix == ".csv":
+        rows = _csv_rows(data)
+    else:
+        from ..xlsx_input import workbook_rows
+        # Preserve a pasted Boolean for the attestation diagnostic instead of skipping the starter.
+        rows = workbook_rows(data, errors, SHEET, integers={"repetition"}, stringify={"verbatim_paste_attested"})
     try:
         _, header = next(rows, (0, []))
         if suffix == ".xlsx":

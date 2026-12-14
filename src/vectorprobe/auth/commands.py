@@ -23,14 +23,12 @@ def required_credentials(providers):
     return {provider: Credential("store", require_key(provider, stored.get(provider))) for provider in providers}
 
 
-def manage(action: str, provider: str) -> None:
+def manage(action: str, provider: str) -> str:
     if action == "status":
-        print(f"{provider}: {resolve(provider).source}")
-        return
+        return resolve(provider).source
     store = CredentialStore()
     if action == "remove":
-        print(f"{provider}: {store.update(provider, None)}")
-        return
+        return store.update(provider, None)
     if not is_terminal(sys.stdin):
         raise AuthError("A masked terminal prompt is required")
     try:
@@ -39,4 +37,4 @@ def manage(action: str, provider: str) -> None:
             value = getpass.getpass(f"{provider} API key: ")
     except (EOFError, KeyboardInterrupt, OSError, getpass.GetPassWarning):
         raise AuthError("Masked credential input was cancelled or unavailable") from None
-    print(f"{provider}: {store.update(provider, validate_value(value))}")
+    return store.update(provider, validate_value(value))

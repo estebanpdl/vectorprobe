@@ -101,7 +101,7 @@ class DirectModelTests(StudyCase):
         capped = DIRECT + '\n[budget]\nmax_usd="2"\n'
         self.write(capped)
         never = Mock(side_effect=AssertionError)
-        self.assertIn("token pricing unpriced", self.cli("estimate", never))
+        self.assertIn("with missing prices", self.cli("estimate", never))
         with patch.object(CredentialStore, "read", return_value={"openai": "fixture-key"}):
             self.assertIn("Cap stop", self.cli("run", never, 1))
             self.write(capped.replace('max_usd="2"', 'max_usd="unlimited"'))
@@ -119,15 +119,15 @@ class DirectModelTests(StudyCase):
             self.assertIsNone(json.loads(db.execute("SELECT price_snapshot FROM exposures").fetchone()[0])["entry"])
         self.write(DIRECT + PRICE)
         with patch.object(CredentialStore, "read", side_effect=AssertionError):
-            self.assertIn("1 changed attempt(s)", self.cli("reconcile", never))
+            self.assertRegex(self.cli("reconcile", never), r"(?m)^  Changed attempts +1$")
             row, = records(folder)
             self.assertEqual(Decimal(row["cost_usd"]), Decimal("0.000114"))
             applied = row["accounting"]["applied_price_snapshot"]["entry"]["operator_supplied"]
             self.assertEqual((applied["date"], applied["source"]), ("2026-11-26", "November provider agreement, section 3"))
             self.assertEqual(row["accounting"]["reconciliation_history"][0]["previous"]["exposure_state"], "unpriced")
             self.write(DIRECT + PRICE.replace('input_per_million = "2"', 'input_per_million = "80"'))
-            self.assertIn("0 changed attempt(s)", self.cli("reconcile", never))
-            self.assertIn("0 changed attempt(s)", self.cli("reconcile", never, locator=folder))
+            self.assertRegex(self.cli("reconcile", never), r"(?m)^  Changed attempts +0$")
+            self.assertRegex(self.cli("reconcile", never, locator=folder), r"(?m)^  Changed attempts +0$")
             self.assertEqual(records(folder)[0], row)
         with connect(folder, readonly=True) as db:
             self.assertEqual(original_records(db), saved)
@@ -160,8 +160,8 @@ class DirectModelTests(StudyCase):
             before = original_records(db)
         never = Mock(side_effect=AssertionError("unexpected dispatch"))
         with patch.object(CredentialStore, "read", side_effect=AssertionError("unexpected credential lookup")):
-            self.assertIn("1 changed attempt(s)", self.cli("reconcile", never, locator=folder))
-            self.assertIn("0 changed attempt(s)", self.cli("reconcile", never, locator=folder))
+            self.assertRegex(self.cli("reconcile", never, locator=folder), r"(?m)^  Changed attempts +1$")
+            self.assertRegex(self.cli("reconcile", never, locator=folder), r"(?m)^  Changed attempts +0$")
         # Pinned operator rates for ordinary input and output are 2 and 4 USD per million.
         row, = records(folder)
         self.assertEqual(Decimal(row["cost_usd"]), Decimal("0.00625"))

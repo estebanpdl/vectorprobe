@@ -48,7 +48,7 @@ class FixtureSpendTests(StudyCase):
                                     reported_charge={"currency": "USD", "amount": "2", "source": "synthetic receipt"})
         send = Mock(side_effect=respond)
         output = self.cli("run", send, "--runs", "3")
-        self.assertIn("Fixture provider spend USD 0", output)
+        self.assertRegex(output, r"Fixture spend +USD 0")
         self.assertEqual(send.call_count, 3)
         self.assert_fixture_rows(directory, 3)
         before = records(directory)
@@ -64,8 +64,11 @@ class FixtureSpendTests(StudyCase):
         plan = compile_plan(self.study(cfg))
         send = Mock(side_effect=fake_transport)
         output = self.cli("run", send)
-        self.assertIn("missing input price", output)
-        self.assertIn("search has no enforced invocation limit", output)
+        self.assertIn("run.summary.json", output)
+        data = json.loads((plan.study.output / plan.run_id / "run.summary.json").read_bytes())
+        group, = data["pricing"]["selected"]["groups"]
+        self.assertIn("missing input price", group["missing"])
+        self.assertIn("search has no enforced invocation limit", group["limits"])
         self.assert_fixture_rows(plan.study.output / plan.run_id, 1)
         send.assert_called_once()
 
@@ -98,7 +101,11 @@ class FixtureSpendTests(StudyCase):
                 before = image(directory)
                 send = Mock(side_effect=fake_transport)
                 output = self.cli("estimate", send)
-                self.assertIn("settled USD 0 | known subtotal USD 0 | outstanding bounded USD 0 | outstanding unbounded 0", output)
+                self.assertRegex(output, r"Fixture spend +USD 0")
+                report = plan.study.output / f"{plan.run_id[:16]}.estimate.summary.json"
+                self.assertEqual(json.loads(report.read_bytes())["pricing"]["balance"],
+                                 dict(settled_usd="0", known_subtotal_usd="0", outstanding_bounded_usd="0",
+                                      outstanding_unbounded=0))
                 self.assertEqual(image(directory), before)
                 with connect(directory, readonly=True) as db:
                     self.assertEqual(balance(db), Balance())

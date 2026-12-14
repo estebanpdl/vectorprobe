@@ -48,8 +48,11 @@ class ReconcileTests(StudyCase):
     def test_offline_replay_uses_pinned_prices_and_preserves_receipts_and_reservations(self):
         settled = Decimal("0.0028754")
         known = Decimal("0.0028821")
-        final_balance = "settled USD 0.002875400 | known subtotal USD 0.002882100 | outstanding bounded USD 0 | outstanding unbounded 1"
-        self.assertIn(final_balance, self.cli("run", paired_receipt))
+        def check_balance(output):
+            self.assertRegex(output, r"Settled +USD 0\.002875400")
+            self.assertRegex(output, r"Known subtotal +USD 0\.002882100")
+            self.assertRegex(output, r"Outstanding +USD 0 bounded, 1 unbounded")
+        check_balance(self.cli("run", paired_receipt))
         projected = {name: (self.directory / name).read_bytes()
                      for name in ("results.jsonl", "attempts.jsonl", "study.snapshot.json")}
         with connect(self.directory) as db, db:
@@ -60,9 +63,9 @@ class ReconcileTests(StudyCase):
                              (Decimal("0.0006234"), known, Decimal("0.81128"), 1))
         self.store.side_effect = AssertionError("unexpected credential read")
         with patch("vectorprobe.accounting.spend.load_catalog", side_effect=AssertionError("read current prices")):
-            self.assertIn("Reconciled 2 changed attempt(s)", self.cli("reconcile"))
+            self.assertIn("Changed attempts  2", self.cli("reconcile"))
             (self.directory / "results.jsonl").unlink()
-            self.assertIn("Reconciled 0 changed attempt(s)", self.cli("reconcile"))
+            self.assertIn("Changed attempts  0", self.cli("reconcile"))
         for name, content in projected.items():
             if name == "study.snapshot.json":
                 self.assertEqual((self.directory / name).read_bytes(), content)
@@ -71,8 +74,8 @@ class ReconcileTests(StudyCase):
                 for row in rebuilt:
                     row["accounting"].pop("reconciliation_history", None)
                 self.assertEqual(rebuilt, [json.loads(line) for line in content.splitlines()])
-        self.assertIn(final_balance, self.cli("estimate"))
-        self.assertIn(final_balance, self.cli("resume"))
+        check_balance(self.cli("estimate"))
+        check_balance(self.cli("resume"))
         with connect(self.directory, readonly=True) as db:
             self.assertEqual(original_records(db), originals)
             final = balance(db)
@@ -95,7 +98,7 @@ class ReconcileTests(StudyCase):
             self.restore_original_search_fields(db)
         first_time = 1800000000
         with patch("vectorprobe.accounting.reconcile.time", return_value=first_time):
-            self.assertIn("Reconciled 2 changed attempt(s)", self.cli("reconcile"))
+            self.assertIn("Changed attempts  2", self.cli("reconcile"))
 
         def check_history(attempt_id, accounting):
             if attempt_id in expected:
@@ -117,7 +120,7 @@ class ReconcileTests(StudyCase):
             for row in records(self.directory, name):
                 check_history(row["attempt_id"], row["accounting"])
         with patch("vectorprobe.accounting.reconcile.time", return_value=first_time + 60):
-            self.assertIn("Reconciled 0 changed attempt(s)", self.cli("reconcile"))
+            self.assertIn("Changed attempts  0", self.cli("reconcile"))
         for name, first in projections.items():
             self.assertEqual((self.directory / name).read_bytes(), first)
         self.never.assert_not_called()
@@ -128,7 +131,7 @@ class ReconcileTests(StudyCase):
         with connect(self.directory, readonly=True) as db:
             original = original_records(db)
         self.store.side_effect = AssertionError("unexpected credential read")
-        self.assertIn("Reconciled 0 changed attempt(s)", self.cli("reconcile"))
+        self.assertIn("Changed attempts  0", self.cli("reconcile"))
         with connect(self.directory, readonly=True) as db:
             self.assertEqual(original_records(db), original)
             self.assertEqual(db.execute("SELECT state FROM attempts").fetchone()[0], "dispatched")

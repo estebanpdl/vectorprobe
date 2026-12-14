@@ -25,7 +25,7 @@ class JobTests(CaptureCase):
         self.wire.responses[PAGE] = result(ARTICLE)
         with (patch("vectorprobe.blueprint.jobs.Client", side_effect=AssertionError),
               patch("vectorprobe.blueprint.jobs.Extractor", side_effect=AssertionError)):
-            code, text, _ = self.cli()
+            code, text, _ = self.cli("--json")
             self.assertEqual(code, 0)
             preview = json.loads(text)
             self.assertEqual(preview["urls"], list(recipe.urls))
@@ -34,7 +34,7 @@ class JobTests(CaptureCase):
             self.assertFalse(recipe.directory.parent.exists())
         with (patch("vectorprobe.blueprint.jobs.Client", return_value=self.client(recipe)),
               patch("vectorprobe.blueprint.jobs.Extractor", return_value=fixture_extractor())):
-            code, text, _ = self.cli("--capture-only")
+            code, text, _ = self.cli("--capture-only", "--json")
             self.assertEqual(code, 1)
             self.assertEqual(self.cli("--capture-only")[0], 2)
         manifest = json.loads(text)
@@ -45,7 +45,7 @@ class JobTests(CaptureCase):
         self.assertEqual(self.wire.counts[PAGE], 1)
         with (patch("vectorprobe.blueprint.jobs.Client", side_effect=AssertionError),
               patch("vectorprobe.blueprint.jobs.Extractor", side_effect=AssertionError)):
-            code, replay, _ = self.cli("--saved-snapshots")
+            code, replay, _ = self.cli("--saved-snapshots", "--json")
             self.assertEqual(code, 1)
             self.assertEqual(manifest, json.loads(replay))
         metadata, body = read_snapshot(recipe.directory, a["snapshot_id"], PAGE)

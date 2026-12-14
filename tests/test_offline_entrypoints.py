@@ -138,13 +138,13 @@ print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for na
         recipe = self.root / "sources.toml"
         recipe.write_text('version=1\njob="spring"\nurls=["https://source.test/notes"]\n'
                           'languages=["en"]\n', encoding="utf-8")
-        preview = json.loads(both(["blueprint", str(recipe)]))
+        preview = json.loads(both(["blueprint", str(recipe), "--json"]))
         self.assertEqual(preview["job"], "spring")
         self.assertEqual(preview["draft_template"]["template_sha256"], expected[PROMPT_ASSETS[0]])
         self.assertEqual(preview["draft_template"]["schema_sha256"], expected[PROMPT_ASSETS[1]])
         edited = self.root / "prompt.toml"
         edited.write_bytes((package / PROMPT_ASSETS[0]).read_bytes() + b"\n# Trial wording\n")
-        trial = json.loads(both(["blueprint", str(recipe), "--template", str(edited)]))["draft_template"]
+        trial = json.loads(both(["blueprint", str(recipe), "--template", str(edited), "--json"]))["draft_template"]
         self.assertEqual(trial["template_version"], preview["draft_template"]["template_version"])
         self.assertEqual(trial["template_sha256"], sha256(edited.read_bytes()).hexdigest())
         self.assertNotEqual(trial["template_sha256"], preview["draft_template"]["template_sha256"])
@@ -155,18 +155,19 @@ print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for na
         write_draft_prices(self.root)
         drafting.write_text(f'version=1\nprovider="openai"\nmodel="{DRAFT_MODEL}"\n'
                             'price_catalog="prices.json"\n', "utf-8")
-        preview = json.loads(both(["blueprint", str(recipe), "--draft", str(drafting)]))
+        preview = json.loads(both(["blueprint", str(recipe), "--draft", str(drafting), "--json"]))
         self.assertEqual(preview["planned_calls"], 0)
         self.assertEqual(preview["max_calls"], 0)
         self.assertIsNone(preview["max_usd"])
         approval = self.root / "approval.toml"
         approval.write_text(f'version=1\napproved_by="Fixture"\napproved_job_sha256="{preview["job_sha256"]}"\n', "utf-8")
-        outcome = json.loads(both(["blueprint", str(recipe), "--draft", str(drafting), "--approval", str(approval)], code=1))
+        args = ["blueprint", str(recipe), "--draft", str(drafting), "--approval", str(approval), "--json"]
+        outcome = json.loads(both(args, code=1))
         self.assertEqual(outcome["candidates"], 0)
         self.assertTrue(Path(outcome["manifest"]).is_file())
         template = str(self.root / "manual.csv")
-        self.assertIn("starter row(s)", both(["manual", "template", str(example), template]))
-        self.assertIn("0 observation(s)", both(["manual", "import", str(example), template]))
+        self.assertIn("starter rows", both(["manual", "template", str(example), template]))
+        self.assertIn("0 observations", both(["manual", "import", str(example), template]))
         self.assertIn("24 cells", both(["validate", str(example), "--runs", "3"]))
         both(["validate", str(example), "--unknown-option"], code=2)
         study, directory = unpack_campaign("interrupted", self.root / "saved")
@@ -176,4 +177,4 @@ print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for na
                 self.assertEqual((self.root / name).read_bytes(), (study.parent / "expected" / name).read_bytes())
         resume(study, fake_transport, silent)
         for locator in (study, directory):
-            self.assertIn("outcome_unknown=1", both(["resume", str(locator)], code=1))
+            self.assertIn("1 unknown outcome", both(["resume", str(locator)], code=1))

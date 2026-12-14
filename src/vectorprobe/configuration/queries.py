@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
@@ -74,6 +75,16 @@ def adhoc_query(prompt: str, language: str | None, langs: tuple[str, ...]) -> Qu
     return Query("adhoc:" + hashlib.sha256(prompt.encode("utf-8")).hexdigest(), prompt, language)
 
 
+def _tabular_row(header, values, where):
+    row = {key: value for key, value in zip(header, values) if key in REQUIRED or value != ""}
+    if "tags" in row:
+        try:
+            row["tags"] = json.loads(row["tags"])
+        except ValueError as exc:
+            raise StudyError(f"{where}: invalid JSON in tags: {exc}") from exc
+    return row
+
+
 def _csv_rows(stream, path):
     reader = csv.reader(stream, strict=True)
     try:
@@ -87,21 +98,52 @@ def _csv_rows(stream, path):
                 return
             if len(values) != len(header):
                 raise StudyError(f"{path}:{start}: expected {len(header)} columns, got {len(values)}")
-            row = {key: value for key, value in zip(header, values) if key in REQUIRED or value != ""}
-            if "tags" in row:
-                try:
-                    row["tags"] = json.loads(row["tags"])
-                except ValueError as exc:
-                    raise StudyError(f"{path}:{start}: invalid JSON in tags: {exc}") from exc
-            yield f"{path}:{start}", row
+            where = f"{path}:{start}"
+            yield where, _tabular_row(header, values, where)
     except csv.Error as exc:
         raise StudyError(f"{path}:{reader.line_num}: {exc}") from exc
+
+
+def _xlsx_rows(data, path):
+    from ..blueprint.review_workbook import EVIDENCE, SHEET
+    from ..xlsx_input import workbook_rows
+
+    errors = []
+    rows = workbook_rows(data, errors, SHEET)
+    try:
+        _, header = next(rows, (0, []))
+        while header and not header[-1]:
+            header.pop()
+        known = FIELDS | {"provenance_id"} | EVIDENCE.keys()
+        if not REQUIRED <= set(header) <= known or len(header) != len(set(header)):
+            raise StudyError(f"{path}:1: XLSX header requires id,text,language and unique known columns")
+        reviewed = bool(set(header) & EVIDENCE.keys())
+        for number, values in rows:
+            where = f"{path}:{number}"
+            if errors:
+                raise StudyError(f"{path}: {errors[0]}")
+            if not any(values):
+                continue
+            if any(values[len(header):]):
+                raise StudyError(f"{where}: data outside the header")
+            values.extend([""] * (len(header) - len(values)))
+            row = _tabular_row(header, values, where)
+            if "provenance_id" not in row and (reviewed or re.fullmatch(r"q-[0-9a-f]{64}", row["id"])):
+                raise StudyError(f"{where}: draft questions require a provenance_id")
+            yield where, row
+        if errors:
+            raise StudyError(f"{path}: {errors[0]}")
+    finally:
+        rows.close()
 
 
 def _file_rows(path: Path, file_id: str, language: str | None, hashes: dict):
     try:
         data = path.read_bytes()
         hashes[file_id] = hashlib.sha256(data).hexdigest()
+        if path.suffix.lower() == ".xlsx":
+            yield from _xlsx_rows(data, path)
+            return
         # Keep invalid bytes on their source row so validation can identify the field.
         with io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", errors="surrogateescape", newline="") as stream:
             if path.suffix.lower() == ".csv":
@@ -136,17 +178,24 @@ def expand_queries(config: dict, directory: Path, langs: tuple[str, ...],
     queries: dict[str, Query] = {}
     manifests = {}
 
-    def add(raw, where, csv_path=None):
+    def add(raw, where, query_path=None):
         provenance_id = None
-        if csv_path is not None and "provenance_id" in raw:
+        evidence = {}
+        if query_path is not None and "provenance_id" in raw:
             raw = raw.copy()
             provenance_id = text(raw.pop("provenance_id"), f"{where}.provenance_id")
+            if query_path.suffix.lower() == ".xlsx":
+                from ..blueprint.review_workbook import EVIDENCE
+                evidence = {column: (key, raw.pop(column)) for column, key in EVIDENCE.items() if column in raw}
         query = query_row(raw, langs, where)
         if provenance_id is not None:
             from ..blueprint.draft_review import approved_record, load_provenance
-            if csv_path not in manifests:
-                manifests[csv_path] = load_provenance(csv_path)
-            record = approved_record(manifests[csv_path], raw, provenance_id, where)
+            if query_path not in manifests:
+                manifests[query_path] = load_provenance(query_path)
+            record = approved_record(manifests[query_path], raw, provenance_id, where)
+            for column, (key, value) in evidence.items():
+                if key and value != record.get(key):
+                    raise StudyError(f"{where}: {column} differs from the draft manifest")
             query = SourcedQuery(**vars(query), provenance_id=provenance_id, provenance=record)
         if query.id in queries:
             raise StudyError(f"{where}: duplicate query id {query.id!r}")
@@ -164,19 +213,19 @@ def expand_queries(config: dict, directory: Path, langs: tuple[str, ...],
             raise StudyError(f"{where}: duplicate file id {file_id!r}")
         seen_files.add(file_id)
         path = directory / text(entry.get("path"), f"{where}.path")
-        if path.name.casefold().endswith(".draft.csv"):
-            raise StudyError(f"{where}.path: review the draft and save an approved CSV before adding it")
+        if path.name.casefold().endswith((".draft.csv", ".draft.xlsx")):
+            raise StudyError(f"{where}.path: review the draft and save an approved CSV or XLSX before adding it")
         extension = path.suffix.lower()
-        if extension not in {".txt", ".csv", ".jsonl"}:
-            raise StudyError(f"{where}.path: expected a TXT, CSV or JSONL file")
+        if extension not in {".txt", ".csv", ".xlsx", ".jsonl"}:
+            raise StudyError(f"{where}.path: expected a TXT, CSV, XLSX or JSONL file")
         file_language = entry.get("language")
         if extension == ".txt" and file_language not in langs:
             raise StudyError(f"{where}.language: TXT requires a declared language")
         if extension != ".txt" and "language" in entry:
-            raise StudyError(f"{where}.language: CSV and JSONL supply a language per row")
+            raise StudyError(f"{where}.language: CSV, XLSX and JSONL supply a language per row")
         if prompt is None:
             for location, row in _file_rows(path, file_id, file_language, hashes):
-                add(row, location, path if extension == ".csv" else None)
+                add(row, location, path if extension in {".csv", ".xlsx"} else None)
 
     if prompt is not None:
         return (adhoc_query(prompt, language, langs),)

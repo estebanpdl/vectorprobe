@@ -11,8 +11,6 @@ from ..execution.journal import encode
 from ..manual.evidence import restricted_directory
 from .capture import Collector
 from .content import Extractor, utc_now
-from .prompt_template import load_template
-from .recipe import load_recipe
 from .transport import Client
 
 
@@ -68,7 +66,13 @@ def _save_snapshot(root, snapshot):
     return identity
 
 
-def capture_job(recipe, collector):
+def capture_job(recipe, collector=None, *, on_page=None):
+    if collector is None:
+        try:
+            extractor = Extractor()
+        except ImportError as exc:
+            raise StudyError("install the locked trafilatura dependency before capture") from exc
+        collector = Collector(recipe, Client(recipe.limits), extractor)
     root = recipe.directory
     restricted_directory(recipe.path.parent)
     protection.ensure_home(root.parent)
@@ -93,6 +97,8 @@ def capture_job(recipe, collector):
             protection.sync_directory(receipts)
             seen[url] = dict(named_url=url, receipt=filename, receipt_sha256=digest,
                              outcome=receipt["outcome"], snapshot_id=receipt.get("snapshot_id"))
+            if on_page:
+                on_page(len(seen), url, receipt["outcome"])
         entries.append(dict(entry=index, **seen[url], languages=list(source.languages), narrative=source.narrative))
     manifest = dict(version=1, recipe=recipe.preview(), completed_at=utc_now(), entries=entries)
     digest = _write(root / "job.json", _bytes(manifest))
@@ -153,9 +159,9 @@ def verified_job(recipe, *, keep_text=False):
                 raise StudyError("capture receipt identity differs from its entry")
             if receipt.get("outcome") == "captured":
                 identity = receipt.get("snapshot_id")
-                _, narrative = read_snapshot(root, identity, url)
+                metadata, narrative = read_snapshot(root, identity, url)
                 if keep_text:
-                    sources[identity] = (narrative, source.languages)
+                    sources[identity] = (narrative, source.languages, metadata.get("title"))
             elif receipt.get("snapshot_id") is not None:
                 raise StudyError("unsuccessful URL receipt points to a snapshot")
             seen[url] = reference
@@ -170,35 +176,13 @@ def replay_job(recipe):
 
 
 def draft_inputs(recipe, template):
-    manifest, sources = verified_job(recipe, keep_text=True)
-    prompts = [template.render(identity, body, tags) for identity, (body, tags) in sources.items()]
+    manifest, prompts, _ = draft_material(recipe, template)
     return manifest, prompts
 
 
-def run(path, *, capture=False, saved=False, template_path=None):
-    if capture and template_path is not None:
-        raise StudyError("--template applies to a local preview or to --saved-snapshots")
-    recipe = load_recipe(path)
-    extra = {}
-    if capture:
-        try:
-            extractor = Extractor()
-        except ImportError as exc:
-            raise StudyError("install the locked trafilatura dependency before capture") from exc
-        manifest = capture_job(recipe, Collector(recipe, Client(recipe.limits), extractor))
-    elif saved:
-        if template_path is None:
-            manifest = replay_job(recipe)
-        else:
-            template = load_template(template_path)
-            manifest, prompts = draft_inputs(recipe, template)
-            extra = dict(draft_template=template.identity(), draft_inputs=[prompt.preview() for prompt in prompts])
-    else:
-        template = load_template(template_path)
-        preview = dict(**recipe.preview(), draft_template=dict(**template.identity(), system=template.system,
-                                                               message=template.message))
-        print(json.dumps(preview, ensure_ascii=False, indent=2))
-        return 0
-    print(json.dumps(dict(job=recipe.job, directory=str(recipe.directory), entries=manifest["entries"], **extra),
-                     ensure_ascii=False, indent=2))
-    return int(any(entry["outcome"] != "captured" for entry in manifest["entries"]))
+def draft_material(recipe, template):
+    """Keep local display titles out of provider messages and the approval identity."""
+    manifest, sources = verified_job(recipe, keep_text=True)
+    prompts = [template.render(identity, body, tags) for identity, (body, tags, _) in sources.items()]
+    titles = {identity: title for identity, (_, _, title) in sources.items()}
+    return manifest, prompts, titles

@@ -216,7 +216,7 @@ class TemplateCliTests(CaptureCase):
         path.write_bytes(ASSETS.joinpath(DEFAULT_TEMPLATE).read_bytes().replace(b"1.0.0", b"study-trial"))
         with (patch("vectorprobe.blueprint.jobs.Client", side_effect=AssertionError),
               patch("vectorprobe.blueprint.jobs.Extractor", side_effect=AssertionError)):
-            code, stdout, _ = self.cli("--template", str(path))
+            code, stdout, _ = self.cli("--template", str(path), "--json")
             self.assertEqual(code, 0)
             preview = json.loads(stdout)
             self.assertEqual(preview["draft_template"]["template_version"], "study-trial")
@@ -238,7 +238,7 @@ class TemplateCliTests(CaptureCase):
             return {p: p.read_bytes() for p in recipe.directory.rglob("*") if p.is_file()}
 
         before = job_bytes()
-        options = ("--saved-snapshots", "--template", str(template))
+        options = ("--saved-snapshots", "--template", str(template), "--json")
         with (patch("vectorprobe.blueprint.jobs.Client", side_effect=AssertionError),
               patch("vectorprobe.blueprint.jobs.Extractor", side_effect=AssertionError)):
             code, stdout, _ = self.cli(*options)

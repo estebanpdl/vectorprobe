@@ -55,7 +55,7 @@ def _record_call(directory, attempt_id, transport, wire, clock, fault, handoff, 
 
 class Scheduler:
     def __init__(self, db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
-                 *, journal_filename="journal.sqlite"):
+                 *, journal_filename="journal.sqlite", on_finish=None):
         self.db, self.campaign, self.transport = db, campaign, transport
         self.directory = directory
         self.clock, self.fault = clock, fault
@@ -65,6 +65,7 @@ class Scheduler:
         self.dispatch, self.on_stop = dispatch, on_stop
         self.credentials = credentials
         self.journal_filename = journal_filename
+        self.on_finish = on_finish
         self.maximum = self.policy["operations"]["max_in_flight"]
         self.deadline = clock.monotonic() + self.policy["operations"]["retry_window_seconds"]
         self.active = Counter()
@@ -139,7 +140,9 @@ class Scheduler:
         job, work = self.running.pop(future)
         self.active[job.provider] -= 1
         future.result()
-        attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter, self.mode)
+        status = attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter, self.mode)
+        if self.on_finish:
+            self.on_finish(job, status)
         key = rate_limits.route_key(job.cell.request)
         row = self.db.execute("SELECT * FROM route_limits WHERE route=?", (key,)).fetchone()
         if row:
@@ -208,7 +211,17 @@ def _verify_work(campaign, selected):
         verify_cell(campaign.jobs[work.job_id].cell, active=True)
 
 
-def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=None, on_stop=None, on_balance=None):
+def _publish_results(db, directory, campaign, fault, on_balance, observer):
+    if on_balance:
+        on_balance(campaign.manifest["transport_mode"], balance(db))
+    counts = project(db, directory, campaign, fault, on_result=observer.record if observer else None)
+    if observer:
+        observer.complete(directory, campaign.revision, counts, balance(db))
+    return counts
+
+
+def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=None, on_stop=None,
+            on_balance=None, observer=None):
     clock = clock or Clock()
     directory = plan.study.output / plan.run_id
     with writer_lock(directory), connect(directory, create=True) as db:
@@ -226,14 +239,13 @@ def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=
         attempts.recover(db, campaign, clock.now(), clock.jitter)
         work = _work(db, campaign, (c.admission.job_id for c in view.additions))
         _verify_work(campaign, work)
-        Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials).run(work)
-        if on_balance:
-            on_balance(campaign.manifest["transport_mode"], balance(db))
-        return project(db, directory, campaign, fault)
+        Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
+                  on_finish=observer.finished if observer else None).run(work)
+        return _publish_results(db, directory, campaign, fault, on_balance, observer)
 
 
 def resume(locator, transport, preflight, *, resend=False, clock=None, fault=no_fault, dispatch=None,
-           on_stop=None, on_cost=None, on_balance=None):
+           on_stop=None, on_cost=None, on_balance=None, observer=None):
     clock = clock or Clock()
     directory, expected_run = locate(locator)
     with writer_lock(directory, existing=True), connect(directory) as db:
@@ -252,7 +264,8 @@ def resume(locator, transport, preflight, *, resend=False, clock=None, fault=no_
         credentials = {}
         if campaign.manifest["transport_mode"] == "direct":
             credentials = required_credentials(campaign.jobs[item.job_id].provider for item in work)
-        scheduler = Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials)
+        scheduler = Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
+                              on_finish=observer.finished if observer else None)
         if on_cost:
             items = []
             for item in work:
@@ -267,7 +280,5 @@ def resume(locator, transport, preflight, *, resend=False, clock=None, fault=no_
                 items.append((reason, request, prices))
             on_cost(items, scheduler.budget, balance(db))
         scheduler.run(work)
-        if on_balance:
-            on_balance(scheduler.mode, balance(db))
-        counts = project(db, directory, campaign, fault)
+        counts = _publish_results(db, directory, campaign, fault, on_balance, observer)
         return directory / "results.jsonl", counts

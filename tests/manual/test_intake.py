@@ -29,7 +29,7 @@ class ManualIntakeTests(ManualCase):
             for suffix in (".csv", ".xlsx"):
                 with self.subTest(system=bool(system), suffix=suffix):
                     path = self.root / ("starter" + suffix)
-                    self.assertIn("2 starter row(s)", self.cli("template", path))
+                    self.assertIn("2 starter rows", self.cli("template", path))
                     errors = []
                     rows = [fields for _, fields in read_table(suffix, path.read_bytes(), errors)]
                     self.assertEqual(errors, [])
@@ -37,7 +37,7 @@ class ManualIntakeTests(ManualCase):
                     self.assertIn("fresh chat", rows[0]["instructions"])
                     for expected, actual in zip(study.queries, rows, strict=True):
                         self.assertEqual({key: actual[key] for key in starter(expected)}, starter(expected))
-                    self.assertIn("0 observation(s)", self.cli("import", path))
+                    self.assertIn("0 observations", self.cli("import", path))
 
     def test_csv_shared_and_inline_xlsx_produce_the_same_record(self):
         records, input_hashes = [], set()
@@ -46,7 +46,7 @@ class ManualIntakeTests(ManualCase):
                        answer_text="=literal\r\n雪 🌱\n_x000D_ _x005F_ x005F_",
                        repetition=1 if suffix == ".xlsx" else "1")
             path = self.save([row, self.rows[1]], suffix, inline=inline)
-            self.assertIn("1 observation(s)", self.cli("import", path))
+            self.assertIn("1 observation", self.cli("import", path))
             with self.prepare(path) as batch:
                 self.assertEqual([r.number for r in batch.rows], [2])
                 self.assertEqual(batch.input_sha256, sha256(path.read_bytes()).hexdigest())
@@ -153,7 +153,7 @@ class ManualIntakeTests(ManualCase):
         [(_, fields)] = read_table(".csv", template.read_bytes(), errors)
         self.assertEqual(errors, [])
         self.assertEqual(fields["prompt_text"], prompt)
-        self.assertIn("0 observation(s)", self.cli("import", template))
+        self.assertIn("0 observations", self.cli("import", template))
 
     def test_reject_formula_external_links_malformed_workbook_and_bad_csv(self):
         for options, expected in (({"formula": True}, "Notes, row 1"), ({"external": True}, "external links")):
@@ -181,7 +181,7 @@ class ManualIntakeTests(ManualCase):
                             json.dumps([{"path": "ev/capture.bin", "sha256": digest}])):
             row = dict(self.row, evidence_files=declaration)
             path = self.save([row])
-            self.assertIn("verified 1 attachment", self.cli("import", path))
+            self.assertRegex(self.cli("import", path), r"Verified +1 attachment")
             with self.prepare(path) as batch:
                 pointer, = batch.rows[0].record["evidence_files"]
                 copy = batch.directory / pointer["stored_path"]
@@ -243,7 +243,7 @@ class ManualIntakeTests(ManualCase):
             (folder / name).write_bytes(content)
         entries = [{"path": "ev/" + name, "sha256": sha256(content).hexdigest()} for name, content in files.items()]
         path = self.save([dict(self.row, evidence_files=" ev/a.png;  ev/second view.png ")])
-        self.assertIn("verified 2 attachment(s)", self.cli("import", path))
+        self.assertRegex(self.cli("import", path), r"Verified +2 attachments")
         with self.prepare(path) as batch:
             pointers = batch.rows[0].record["evidence_files"]
             self.assertEqual([(p["path"], p["sha256"]) for p in pointers],
