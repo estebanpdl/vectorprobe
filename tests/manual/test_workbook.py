@@ -121,15 +121,19 @@ class ManualWorkbookTests(ManualCase):
                     self.assertTrue(rule.showInputMessage)
                     self.assertIn(name, rule.prompt)
                     self.assertTrue(rule.showErrorMessage)
-                    self.assertIn(rule.errorStyle, (None, "stop"))  # Stop is the default.
-                    self.assertEqual(rule.error, "Choose a value from the list.")
                     if name == "surface":
+                        self.assertEqual(rule.errorStyle, "warning")
+                        self.assertEqual(rule.error, "This app isn't in the study plan. Use it anyway?")
+                        self.assertEqual(rule.prompt, "surface: pick from the list, or type a new short app name.")
                         (target, address), = book.defined_names[rule.formula1].destinations
                         self.assertEqual(target, guide.title)
                         cells = [cell for (cell,) in guide[address]]
+                        self.assertEqual(guide.cell(cells[0].row, 3).value, rule.prompt)
                         self.assertTrue(all(cell.data_type == "s" for cell in cells))
                         self.assertEqual(tuple(cell.value for cell in cells), surfaces)
                     else:
+                        self.assertIn(rule.errorStyle, (None, "stop"))  # Stop is the default.
+                        self.assertEqual(rule.error, "Choose a value from the list.")
                         self.assertEqual(rule.formula1, '"' + ",".join(expected[name]) + '"')
                         self.assertEqual(legend[name], ", ".join(expected[name]))
                 self.assertEqual(seen, set(expected))
@@ -167,6 +171,23 @@ class ManualWorkbookTests(ManualCase):
         cells["ui_search_shown"].value = "maybe"
         book.save(path)
         self.assertIn("row 2, ui_search_shown: expected on, off or unknown", self.cli("import", path, code=2))
+
+    def test_extra_workbook_row_keeps_an_unplanned_surface_with_a_warning(self):
+        self.write(BASE + ROW + '\n[gui]\nsurfaces=["example-web"]\n')
+        path = self.root / "extra-app.xlsx"
+        self.cli("template", path)
+        book = load_workbook(BytesIO(path.read_bytes()))
+        self.addCleanup(book.close)
+        sheet = book["Observations"]
+        row = dict(self.row, surface="other-app", answer_text="Leaves emerge from buds.")
+        sheet.append([row.get(header.value) for header in sheet[1]])
+        book.save(path)
+
+        result = import_observations(self.path, path)
+        self.assertEqual(result.plan_warnings, ("row 3, surface: 'other-app' not in [gui]",))
+        revision, = read_manual_campaign(result.directory).revisions
+        self.assertEqual(revision.source_row, 3)
+        self.assertEqual(revision.record["surface"], "other-app")
 
     def test_attestation_rejects_excel_boolean_and_numeric_cells(self):
         path = self.save([self.row, dict(self.row, repetition="2")], ".xlsx")

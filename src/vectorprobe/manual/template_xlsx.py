@@ -8,6 +8,7 @@ from .records import FIELD_CHOICES, GUI_STARTER_FIELDS, HELP_FIELDS, QUERY_FIELD
 SHEET = "Observations"
 EXTRA_ROWS = 500
 SURFACE_LIST = "PlannedSurfaces"
+SURFACE_HINT = "surface: pick from the list, or type a new short app name."
 WRAPPED_WIDTHS = {"narrative": 22, "prompt_text": 52, "answer_text": 58,
                   "ui_message": 52, "sources": 54, "notes": 52}
 WIDTHS = {"query_id": 16, "language": 11, "prompt_sha256": 18, "surface": 18,
@@ -56,10 +57,11 @@ def _headers_and_legend(book, sheet, headers, surfaces):
         guide.write_string(row, 2, ", ".join(members), body)
 
     row = len(groups) + 2
-    guide.write_row(row, 0, ("Field", "Allowed values", "Excel drop-downs and CSV entry"), section)
+    values_heading = "Fixed values and suggested surfaces" if surfaces else "Allowed values"
+    guide.write_row(row, 0, ("Field", values_heading, "Excel drop-downs and CSV entry"), section)
     guide.write_column(row + 1, 2, (
         "In Excel, select a cell and choose a value from its drop-down.",
-        "In CSV, type one of the listed values exactly as shown.",
+        "In CSV, type fixed values exactly as shown.",
         "Leave unused rows untouched. Import checks pasted values too.",
     ), body)
     for name in headers:
@@ -69,6 +71,7 @@ def _headers_and_legend(book, sheet, headers, surfaces):
     row += 1
     guide.write_string(row, 0, "surface", body)
     if surfaces:
+        guide.write_string(row, 2, SURFACE_HINT, body)
         # A range preserves commas in names and avoids Excel's 255-character inline list limit.
         for offset, surface in enumerate(surfaces):
             guide.write_string(row + offset, 1, surface, body)
@@ -82,14 +85,20 @@ def _dropdowns(sheet, headers, row_count, surfaces):
     for column, name in enumerate(headers):
         if name == "surface" and surfaces:
             source = f"={SURFACE_LIST}"
+            prompt = SURFACE_HINT
+            error_type = "warning"
+            error_message = "This app isn't in the study plan. Use it anyway?"
         elif name in FIELD_CHOICES:
             source = list(FIELD_CHOICES[name])
+            prompt = f"Choose a value for {name}."
+            error_type = "stop"
+            error_message = "Choose a value from the list."
         else:
             continue
         sheet.data_validation(1, column, last_row, column, {
             "validate": "list", "source": source, "ignore_blank": True,
-            "show_input": True, "input_message": f"Choose a value for {name}.",
-            "show_error": True, "error_type": "stop", "error_message": "Choose a value from the list.",
+            "show_input": True, "input_message": prompt,
+            "show_error": True, "error_type": error_type, "error_message": error_message,
         })
 
 
