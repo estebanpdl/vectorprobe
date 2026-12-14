@@ -3,6 +3,7 @@
 import argparse
 import sqlite3
 import sys
+import warnings
 from collections import Counter
 from pathlib import Path
 
@@ -35,6 +36,7 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     blueprint = commands.add_parser("blueprint", help="Preview, capture or verify named public sources",
                                     allow_abbrev=False)
     blueprint.add_argument("input", type=Path, metavar="INPUT")
+    blueprint.add_argument("--json", action="store_true", help="Print the complete JSON result without progress")
     blueprint.add_argument("--template", type=Path, metavar="PATH",
                            help="Preview an edited study-prompt template, optionally with saved sources")
     approval = blueprint.add_mutually_exclusive_group()
@@ -145,6 +147,15 @@ def _resume_preflight(campaign, counts, resend, outstanding):
 
 
 def main(argv: list[str] | None = None, *, transport: Transport = fake_transport, dispatch=None) -> int:
+    # The page extractor imports urllib3's optional SOCKS adapter even for direct requests.
+    from urllib3.exceptions import DependencyWarning
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=DependencyWarning, module=r"^urllib3\.contrib\.socks$",
+                                message=r"^SOCKS support in urllib3 requires .*?\bPySocks\b")
+        return _dispatch(argv, transport, dispatch)
+
+
+def _dispatch(argv, transport, dispatch):
     argv = sys.argv[1:] if argv is None else argv
     args = _parser(auth=argv[:1] == ["auth"]).parse_args(argv)
     def cap_stop(job_id, reason):
@@ -156,16 +167,8 @@ def main(argv: list[str] | None = None, *, transport: Transport = fake_transport
         print(f"{mode} campaign | {format_balance(current)}")
     try:
         if args.command == "blueprint":
-            if args.approved_by is not None and not args.approve:
-                raise StudyError("--approved-by requires --approve")
-            if args.draft is not None:
-                from .blueprint.draft_run import run as run_draft
-                return run_draft(args.input, args.draft, args.template, args.approval, approve=args.approve,
-                                 approved_by=args.approved_by, dispatch=dispatch)
-            if args.approval is not None or args.approve:
-                raise StudyError("--approve and --approval require --draft SETTINGS")
-            from .blueprint.jobs import run
-            return run(args.input, capture=args.capture_only, saved=args.saved_snapshots, template_path=args.template)
+            from .blueprint.commands import run
+            return run(args, dispatch=dispatch)
         if args.command == "manual":
             from .manual.publication import import_observations
             from .manual.tabular import write_template

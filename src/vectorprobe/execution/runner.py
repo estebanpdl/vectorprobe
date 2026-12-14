@@ -55,7 +55,7 @@ def _record_call(directory, attempt_id, transport, wire, clock, fault, handoff, 
 
 class Scheduler:
     def __init__(self, db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
-                 *, journal_filename="journal.sqlite"):
+                 *, journal_filename="journal.sqlite", on_finish=None):
         self.db, self.campaign, self.transport = db, campaign, transport
         self.directory = directory
         self.clock, self.fault = clock, fault
@@ -65,6 +65,7 @@ class Scheduler:
         self.dispatch, self.on_stop = dispatch, on_stop
         self.credentials = credentials
         self.journal_filename = journal_filename
+        self.on_finish = on_finish
         self.maximum = self.policy["operations"]["max_in_flight"]
         self.deadline = clock.monotonic() + self.policy["operations"]["retry_window_seconds"]
         self.active = Counter()
@@ -140,6 +141,8 @@ class Scheduler:
         self.active[job.provider] -= 1
         future.result()
         attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter, self.mode)
+        if self.on_finish:
+            self.on_finish(job)
         key = rate_limits.route_key(job.cell.request)
         row = self.db.execute("SELECT * FROM route_limits WHERE route=?", (key,)).fetchone()
         if row:

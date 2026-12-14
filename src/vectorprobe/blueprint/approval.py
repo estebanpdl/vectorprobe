@@ -7,11 +7,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..auth import protection
+from ..cli_output import display_path, one_line
 from ..configuration.schema import StudyError, text
 from ..execution.journal import writer_lock
 from ..terminal import is_terminal
 from .draft_plan import check_approval
 from .jobs import _write
+from .output import show_proposal
 
 
 def _save(proposal, signer):
@@ -35,30 +37,25 @@ def _save(proposal, signer):
     return path
 
 
-def confirm(proposal, approved_by):
-    if not is_terminal(sys.stdin) or not is_terminal(sys.stdout):
+def confirm(proposal, approved_by, *, as_json=False):
+    if not is_terminal(sys.stdin) or not is_terminal(sys.stdout) or (as_json and not is_terminal(sys.stderr)):
         raise StudyError("--approve requires an interactive terminal. Use --approval FILE for scripted runs")
-    print(json.dumps(proposal.preview(), ensure_ascii=False, indent=2), flush=True)
+    stream = sys.stderr if as_json else sys.stdout
+    show_proposal(proposal, interactive=True, file=stream)
     if proposal.issues:
         raise StudyError("draft preflight: " + ", ".join(proposal.issues))
     signer = text(getpass.getuser() if approved_by is None else approved_by, "--approved-by")
-    scope = proposal.scope
-    print("\nSources to send")
-    by_snapshot = {entry["snapshot_id"]: entry["named_url"] for entry in scope["entries"]}
-    for item in scope["inputs"]:
-        url = json.dumps(by_snapshot[item["snapshot_id"]], ensure_ascii=False)
-        print(f"  {url} | {item['source_characters']} characters | {', '.join(item['languages'])}")
-    model = json.dumps(f"{scope['provider']}/{scope['model']}", ensure_ascii=False)
-    print(f"Model {model} | {scope['planned_calls']} calls | limit {scope['max_calls']}")
-    print(f"USD estimate {scope['expected_usd'] or 'unknown'} | worst case {scope['upper_usd'] or 'unknown'}"
-          f" | {'uncapped' if scope['max_usd'] is None else 'cap ' + scope['max_usd']}")
-    print(f"Job SHA-256 {proposal.identity}")
+    prompt = f"\nType yes to approve as {json.dumps(signer, ensure_ascii=False)} and send this job: "
     try:
-        answer = input(f"Type yes to approve as {json.dumps(signer, ensure_ascii=False)} and send this job: ")
+        if as_json:
+            print(prompt, file=stream, end="", flush=True)
+            answer = input()
+        else:
+            answer = input(prompt)
     except EOFError:
         answer = ""
     if answer != "yes":
         raise StudyError("Drafting cancelled. No approval was written")
     path = _save(proposal, signer)
-    print(f"Approval file {path}", flush=True)
+    print(f"\nApproval file {one_line(display_path(path))}\n", file=stream, flush=True)
     return path

@@ -12,11 +12,9 @@ from ..execution import attempts
 from ..execution.campaign import admit, compare, read_campaign, verify_cell
 from ..execution.journal import DRAFT_JOURNAL, connect, encode, encode_receipt, timestamp, writer_lock
 from ..execution.runner import Clock, Scheduler, no_fault
-from .approval import confirm
-from .draft_plan import check_approval, propose
+from .draft_plan import check_approval
 from .draft_review import candidate_records, publish_review
 from .prompt_output import checked_candidates
-from .recipe import load_recipe
 
 
 def _record_approval(db, proposal, approval):
@@ -106,7 +104,7 @@ def _collect(db, proposal, campaign, approval, stops, completed):
     return publish_review(proposal, approval, outcomes, records)
 
 
-def execute(proposal, approval_path, *, dispatch=None, clock=None, fault=no_fault):
+def execute(proposal, approval_path, *, dispatch=None, clock=None, fault=no_fault, on_call=None):
     approval = check_approval(approval_path, proposal)
     directory = proposal.directory
     clock = clock or Clock()
@@ -124,13 +122,19 @@ def execute(proposal, approval_path, *, dispatch=None, clock=None, fault=no_faul
             campaign = read_campaign(db, proposal.plan.run_id)
             attempts.recover(db, campaign, clock.now(), clock.jitter)
             work, completed = [], {}
+
+            def classify(job, *, saved=False):
+                prompt = proposal.prompts[job.cell.admission.coordinate.query_id]
+                completed[job.id] = _classify(db, job, prompt, proposal)
+                if on_call:
+                    on_call(job.id, completed[job.id][0]["status"], saved)
+
             for job in campaign.jobs.values():
                 if job.normal_limit != 1:
                     raise StudyError("draft jobs require one attempt per source")
                 previous = attempts.latest(db, job.id)
                 if previous is not None and previous["state"] == "finished":
-                    prompt = proposal.prompts[job.cell.admission.coordinate.query_id]
-                    completed[job.id] = _classify(db, job, prompt, proposal)
+                    classify(job, saved=True)
                     continue
                 item = attempts.eligible(db, job)
                 if item is not None:
@@ -148,18 +152,9 @@ def execute(proposal, approval_path, *, dispatch=None, clock=None, fault=no_faul
                         raise StudyError("draft price changed after approval. Preview the current proposal")
                 credentials = required_credentials({campaign.jobs[w.job_id].provider for w in work})
                 Scheduler(db, directory, campaign, None, clock, fault, dispatch, stops.__setitem__, credentials,
-                          journal_filename=DRAFT_JOURNAL).run(work)
+                          journal_filename=DRAFT_JOURNAL, on_finish=classify).run(work)
+                if on_call:
+                    for item in work:
+                        if item.job_id not in completed:
+                            on_call(item.job_id, "pending", False)
             return _collect(db, proposal, campaign, approval, stops, completed)
-
-
-def run(path, settings_path, template_path, approval_path, *, approve=False, approved_by=None, dispatch=None):
-    proposal = propose(load_recipe(path), settings_path, template_path)
-    if approve:
-        approval_path = confirm(proposal, approved_by)
-    elif approval_path is None:
-        print(json.dumps(proposal.preview(), ensure_ascii=False, indent=2))
-        return int(bool(proposal.issues))
-    result = execute(proposal, approval_path, dispatch=dispatch)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    partial = any(entry["outcome"] != "captured" for entry in proposal.scope["entries"])
-    return int(partial or any(o["status"] not in {"accepted", "empty"} for o in result["outcomes"]))

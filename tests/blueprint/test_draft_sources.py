@@ -52,7 +52,7 @@ system="Write a neutral and a leading question."
 message="$narrative"
 ''', "utf-8")
         with forbid_provider_key_reads():
-            code, stdout, error = self.cli("--saved-snapshots", "--template", template)
+            code, stdout, error = self.cli("--saved-snapshots", "--template", template, "--json")
             self.assertEqual(code, 0, error)
             preview = json.loads(stdout)
             proposal = propose(recipe, self.settings, template)
