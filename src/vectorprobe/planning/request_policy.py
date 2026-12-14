@@ -5,6 +5,7 @@ from ..configuration.schema import StudyError
 
 
 REQUIRED = "api-required, set to model maximum"
+MINIMAL_SEARCH_CONFLICT = "Responses web search is unavailable at GPT-5 minimal reasoning effort"
 MANUAL_SOURCE = "https://platform.claude.com/docs/en/build-with-claude/extended-thinking"
 WORKER_GRACE = 30
 # Keep whole seconds representable by Windows socket polling and millisecond SDK options.
@@ -121,7 +122,7 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
             enabled = True
     if (provider == "openai" and (model == "gpt-5" or model.startswith("gpt-5-"))
             and request["web_search"] and generation.get("reasoning_effort") == "minimal"):
-        issue = ("unsupported", "Responses web search is unavailable at GPT-5 minimal reasoning effort")
+        issue = ("unsupported", MINIMAL_SEARCH_CONFLICT)
     if action == "none":
         generation.setdefault("reasoning_effort", "none")
     elif action in ("dynamic", "zero"):

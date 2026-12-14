@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from ..planning import planner
+from ..planning.conditions import capability_error
 from .adapter import wire_request
 from ..reporting.export_schema import EXPORT_SCHEMA_VERSION
 from .journal import check_directory, connect, encode, require_dispatch
@@ -245,7 +246,7 @@ def compare(plan: Plan, campaign: Campaign, db=None, *, budget=None) -> Preview:
                 and not (plan.study.search_location and cell.request["web_search"])):
             status, reason = planner.assess(cell.request)
             if status != "supported":
-                raise StudyError(f"{cell.request['provider']} {cell.request['model']}: {reason}")
+                raise capability_error(cell.request, status, reason)
         if job is not None and _target(cell.request) in legacy_targets and job.cell.request["adapter"] == LEGACY_OPENAI:
             cell = _legacy_openai_cell(cell, existing=job is not None)
         if job is not None and job.cell.request["adapter"] != "unimplemented/1":

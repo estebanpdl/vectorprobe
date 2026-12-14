@@ -160,8 +160,8 @@ class SearchLocationTests(StudyCase):
         output = io.StringIO()
         with redirect_stdout(output):
             self.assertEqual(main(["estimate", str(fresh)]), 0)
-        self.assertIn("1 unsupported", output.getvalue())
-        self.assertIn("(city)", output.getvalue())
+        self.assertIn("2 unsupported", output.getvalue())
+        self.assertIn("location = city", output.getvalue())
         path, = self.root.rglob("*.estimate.summary.json")
         details = json.loads(path.read_bytes())
         self.assertIn(dict(profile="city", status="unsupported", count=1), details["locations"])

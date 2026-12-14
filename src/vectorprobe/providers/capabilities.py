@@ -9,6 +9,7 @@ from ..configuration.settings import ENDPOINTS
 
 MATRIX_VERSION = "2026-11-26.6"
 ANTHROPIC_SEARCH = "web_search_20250305"
+DIRECT_MAPPING = "The direct mapping requires its default endpoint, API version and route"
 LEGACY_OPENAI = "openai-responses-fixture/1"
 ADAPTERS = {
     "openai": "openai-responses-fixture/2",
@@ -31,13 +32,32 @@ CONTROLS = {
 }
 
 
+def endpoint_conflicts(request):
+    provider = request["provider"]
+    endpoint, version = ENDPOINTS[provider]
+    expected = {"endpoint": endpoint, "api_version": version, "region": None}
+    if provider != "openrouter":
+        expected["route"] = None
+    return [key for key, value in expected.items() if request.get(key) != value]
+
+
+def search_tool_issue(request):
+    if not request["web_search"]:
+        return None
+    options = request.get("search_options", {})
+    if request["provider"] == "mistral" and options.get("tool_version", "web_search") != "web_search":
+        return "Only standard Conversations web_search is qualified"
+    if request["provider"] == "anthropic" and options.get("tool_version", ANTHROPIC_SEARCH) != ANTHROPIC_SEARCH:
+        return "The configured search tool version has no direct mapping"
+    return None
+
+
 def assess(request):
     provider = request["provider"]
     if provider not in CONTROLS:
         return "unverified", "No offline mapping for this provider"
-    if ((request["endpoint"], request["api_version"]) != ENDPOINTS[provider]
-            or request.get("region") is not None or (provider != "openrouter" and request.get("route") is not None)):
-        return "unsupported", "The direct mapping requires its default endpoint, API version and route"
+    if endpoint_conflicts(request):
+        return "unsupported", DIRECT_MAPPING
     if issue := qualification(request):
         return issue
     eligibility = request.get("reasoning", {}).get("eligibility")
@@ -57,12 +77,8 @@ def assess(request):
             gateway_catalog.request_endpoint(request)
         except StudyError as exc:
             return ("unverified" if "unverified" in str(exc) else "unsupported"), str(exc)
-    options = request.get("search_options", {})
-    if request["web_search"] and provider == "mistral" and options.get("tool_version", "web_search") != "web_search":
-        return "unsupported", "Only standard Conversations web_search is qualified"
-    if (request["web_search"] and provider == "anthropic"
-            and options.get("tool_version", ANTHROPIC_SEARCH) != ANTHROPIC_SEARCH):
-        return "unsupported", "The configured search tool version has no direct mapping"
+    if issue := search_tool_issue(request):
+        return "unsupported", issue
     return "supported", "Request mapping qualified with offline fixtures"
 
 

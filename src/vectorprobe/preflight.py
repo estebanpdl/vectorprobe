@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from .execution.journal import encode
 from .accounting.pricing import money, quote, snapshot, total_usd, usd
+from .planning.conditions import UNAVAILABLE, describe_condition
 
 
 def balance_record(current):
@@ -128,6 +129,20 @@ def _base(command, study_id, run_id, transport, requests):
                 gateway_pools=pools, warnings=warnings)
 
 
+def group_issue(groups, request, language, status, reason, *, code=None, parameter=None, terminal=False):
+    """Use the same grouping for the proposed matrix and the campaign's saved outcomes."""
+    item = dict(provider=request["provider"], model=request["model"], status=status, reason=reason)
+    if status in UNAVAILABLE or status in {"refused", "filtered", "received_error"}:
+        condition, axes = describe_condition(request, language, status, reason, code=code, parameter=parameter)
+        if status != "received_error" or terminal or axes:
+            item.update(condition=condition, cause_axis=axes)
+        if status in UNAVAILABLE:
+            item["location"] = condition["location"]
+    key = encode(item)
+    group = groups.setdefault(key, item)
+    group["count"] = group.get("count", 0) + 1
+
+
 def proposal_report(command, plan, view):
     study = plan.study
     coordinates = {c.admission.coordinate for c in plan.cells}
@@ -136,15 +151,15 @@ def proposal_report(command, plan, view):
     coverage = Counter(c.admission.capability for c in proposed)
     new_ids = {c.admission.job_id for c in view.additions}
     existing = Counter(c.request["web_search"] for c in view.cells if c.admission.job_id not in new_ids)
-    locations, unavailable = Counter(), Counter()
+    locations, unavailable = Counter(), {}
     for cell in proposed:
-        coord, status = cell.admission.coordinate, cell.admission.capability
+        status = cell.admission.capability
         profile = (cell.request.get("search_location") or {}).get("profile")
         if study.search_location is not None:
             locations[(profile or "none") if cell.request["web_search"] else None, status] += 1
         if status != "supported":
             reason = cell.request.get("capability_reason") or "No offline mapping"
-            unavailable[coord.provider, coord.requested_model, profile, status, reason] += 1
+            group_issue(unavailable, cell.request, cell.admission.language, status, reason)
     data.update(
         matrix=dict(cells=len(plan.cells), queries=len(study.queries), models=len(study.targets),
                     search_conditions=len(study.search), repetitions=study.repetitions,
@@ -153,8 +168,7 @@ def proposal_report(command, plan, view):
                         upgrades=len(view.upgrades), existing_search_off=existing[False], existing_search_on=existing[True]),
         capabilities={s: coverage[s] for s in ("supported", "unsupported", "unverified")},
         locations=[dict(profile=p, status=s, count=n) for (p, s), n in locations.items()],
-        unavailable=[dict(provider=p, model=m, location=loc, status=s, reason=r, count=n)
-                     for (p, m, loc, s, r), n in unavailable.items()],
+        unavailable=list(unavailable.values()),
         eligible_calls=sum(c.admission.capability == "supported" for c in view.additions),
     )
     if command != "validate":

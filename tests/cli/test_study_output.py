@@ -8,12 +8,14 @@ from pathlib import Path
 import sys
 from unittest.mock import Mock, patch
 
-from tests.support import BASE, ROW, SECOND, StudyCase, forbid_provider_key_reads
+from tests.support import BASE, ROW, SECOND, STUDY_HEADER, StudyCase, forbid_provider_key_reads
 from tests.support.campaigns import TestClock, image
+from tests.support.openrouter import MODEL, public_listing
 from vectorprobe.auth import protection
 from vectorprobe.cli import main
 from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.planning.planner import compile_plan
+from vectorprobe.providers.openrouter import catalog
 
 
 class StudyOutputTests(StudyCase):
@@ -135,6 +137,244 @@ Run | canopy
         self.assertEqual(idle["results"]["calls"], 0)
         self.assertEqual(idle["results"]["counts"], {"answered": 1})
         self.assertEqual(idle["replacements"]["selected"], 0)
+
+    def test_reasoning_skip_in_every_command_and_campaign_report(self):
+        self.write(STUDY_HEADER + ROW + """
+[run]
+web_search = [true]
+reasoning = [false]
+repetitions = 20
+[providers.anthropic]
+models = ["claude-opus-5-5"]
+""")
+        expected = dict(provider="anthropic", model="claude-opus-5-5", status="unsupported", count=20,
+                        location="none", cause_axis=["reasoning"],
+                        condition=dict(reasoning="off", search="on", location="none", language="en"),
+                        reason="claude-opus-5-5: disabled mode is unsupported on this endpoint")
+        line = ('20 cells   anthropic/claude-opus-5-5   reasoning = off   '
+                'provider: "disabled mode is unsupported on this endpoint"')
+        never = Mock(side_effect=AssertionError("unexpected dispatch"))
+        for verb in ("validate", "estimate", "run", "resume"):
+            with self.subTest(verb=verb):
+                text, err = self.cli(verb, transport=never)
+                self.assertEqual(err, "")
+                self.assertNotIn("(none)", text)
+                self.assertEqual([row.split(maxsplit=1)[1] for row in text.splitlines()
+                                  if row.strip().startswith("Skipped")], [line])
+                self.assertEqual(text.count("disabled mode"), 1)
+                report = json.loads(self.report(verb).read_bytes())
+                self.assertEqual(report["unavailable"], [expected])
+                if verb == "run":
+                    # The second run matches the first admission instead of adding new jobs.
+                    raw, err = self.cli("run", "--json", transport=never)
+                    self.assertEqual(err, "")
+                    data = json.loads(raw)
+                else:
+                    data = self.check_json(verb)
+                self.assertEqual(data["unavailable"], [expected])
+                if verb in ("run", "resume"):
+                    self.assertEqual(data["results"]["issues"], [expected])
+                    self.assertEqual(data["results"]["calls"], 0)
+        never.assert_not_called()
+        for row in (self.directory / "results.jsonl").read_text("utf-8").splitlines():
+            self.assertTrue({"condition", "cause_axis"}.isdisjoint(json.loads(row)))
+
+    def test_search_and_location_skips(self):
+        self.write(STUDY_HEADER + ROW + """
+[run]
+web_search = [true]
+search_location = ["co"]
+[search_locations.co]
+country = "CO"
+[providers.anthropic]
+models = ["claude-haiku-4-5"]
+search.tool_version = "alternate"
+[providers.gemini]
+models = ["gemini-2.5-flash-lite"]
+""")
+        text, err = self.cli("validate")
+        self.assertEqual(err, "")
+        self.assertEqual(text, f"""Validation | canopy
+
+  Plan       2 cells, 1 query, 2 models
+  New work   0 calls
+  Transport  offline fixture
+  Coverage   2 unsupported
+
+  Skipped    1 cell   anthropic/claude-haiku-4-5   search = on, tool_version = alternate   provider: "The configured search tool version has no direct mapping"
+  Skipped    1 cell   gemini/gemini-2.5-flash-lite   location = co   provider: "This search tool has no mapping for the supplied location fields"
+
+  Details    {self.report("validate")}
+""")
+        search, location = self.check_json("validate")["unavailable"]
+        self.assertEqual(search["cause_axis"], ["search", "tool_version"])
+        self.assertEqual(search["condition"], dict(search="on", reasoning="provider_default",
+                                                  language="en", location="co", tool_version="alternate"))
+        self.assertEqual(location["cause_axis"], ["location"])
+        self.assertEqual(location["condition"]["location"], "co")
+
+    def test_grouping_axes_and_report_path(self):
+        self.write(STUDY_HEADER + ROW + SECOND + """
+[run]
+reasoning = [false]
+web_search = [true, false]
+search_location = ["none", "co"]
+repetitions = 2
+[search_locations.co]
+country = "CO"
+[providers.anthropic]
+models = ["claude-opus-5-5", "claude-sonnet-5-5"]
+""")
+        for verb in ("estimate", "run", "resume"):
+            with self.subTest(verb=verb):
+                text, _ = self.cli(verb)
+                self.assertEqual(text.count("  Skipped "), 5)
+                self.assertIn(f"5 more groups in the report at {self.report(verb)}", text)
+                self.assertIn("location = none", text)
+                self.assertIn("language = en", text)
+                self.assertIn("reasoning = off, search = on", text)
+                groups = json.loads(self.report(verb).read_bytes())["unavailable"]
+                self.assertEqual(len(groups), 10)
+                for item in groups:
+                    self.assertEqual(item["count"], 2)
+                    expected = ["reasoning", "search"] if "sonnet" in item["model"] else ["reasoning"]
+                    self.assertEqual(item["cause_axis"], expected)
+                self.assertEqual({item["condition"]["language"] for item in groups}, {"en", "es"})
+                self.assertEqual({item["condition"]["location"] for item in groups}, {None, "none", "co"})
+
+    def test_distinct_restrictions_and_generation_controls(self):
+        cases = [
+            ('[providers.gemini]\nmodels=["gemini-3.5-flash-lite"]\n[run]\nreasoning=[false]\n'
+             'web_search=[true]\nsearch_location=["co"]\n[search_locations.co]\ncountry="CO"',
+             {"location": "co", "reasoning": "off"}),
+            ('[providers.openai]\nmodels=["gpt-5"]\ngeneration.reasoning_effort="minimal"\n'
+             '[run]\nweb_search=[true]', {"search": "on", "reasoning_effort": "minimal"}),
+            ('[providers.openai]\nmodels=["gpt-6-luna"]\nregion="other"', {"region": "other"}),
+            ('[providers.openai]\nmodels=["gpt-6-luna"]\ngeneration.temperature=0.4\n'
+             '[run]\nreasoning=[true]', {"reasoning": "on", "temperature": 0.4}),
+        ]
+        for settings, causes in cases:
+            with self.subTest(causes=causes):
+                self.write(STUDY_HEADER + ROW + settings)
+                text, _ = self.cli("validate")
+                item, = self.check_json("validate")["unavailable"]
+                self.assertEqual(item["cause_axis"], list(causes))
+                for key, value in causes.items():
+                    self.assertEqual(item["condition"][key], value)
+                    self.assertIn(f"{key} = {value}", text)
+
+    def test_mapping_failure_keeps_independent_location_causes(self):
+        study = STUDY_HEADER + ROW + """
+[run]
+transport = "fake"
+web_search = [true]
+search_location = ["co"]
+[search_locations.co]
+country = "CO"
+"""
+        gemini = '[providers.gemini]\nmodels=["gemini-2.5-flash-lite"]\n'
+        gateway = f'[providers.openrouter]\nmodels=["{MODEL}"]\nsearch.engine="exa"\n'
+        endpoint = "https://generativelanguage.googleapis.com/other"
+        catalog.refresh(self.path, [MODEL], fetch=public_listing().__getitem__)
+        cases = [
+            (gemini + 'region="other"', {"region": "other", "location": "co"}),
+            (gemini + f'endpoint="{endpoint}"', {"endpoint": endpoint, "location": "co"}),
+            (gateway + 'region="other"', {"region": "other", "location": "co", "search": "on", "engine": "exa"}),
+        ]
+        for settings, causes in cases:
+            with self.subTest(settings=settings):
+                self.write(study + settings)
+                text, _ = self.cli("validate")
+                item, = self.check_json("validate")["unavailable"]
+                self.assertEqual(item["status"], "unsupported")
+                self.assertEqual(item["reason"], "The direct mapping requires its default endpoint, API version and route")
+                self.assertEqual(item["cause_axis"], list(causes))
+                self.assertEqual({key: item["condition"][key] for key in causes}, causes)
+                self.assertIn(", ".join(f"{key} = {value}" for key, value in causes.items()), text)
+
+    def test_unidentified_skip_and_refusal_are_not_attributed_to_search(self):
+        self.write(BASE + ROW + "[run]\nweb_search=[true]\n")
+        with patch("vectorprobe.planning.planner.assess", return_value=("unverified", "No offline mapping")):
+            text, _ = self.cli("validate")
+            item, = self.check_json("validate")["unavailable"]
+        self.assertIn("condition not identified", text)
+        self.assertNotIn("location = none", text)
+        self.assertEqual(item["cause_axis"], [])
+        msg = {"type": "message", "content": [{"type": "refusal", "refusal": "Unable to answer"}]}
+        transport = Mock(return_value={"status": "completed", "output": [msg]})
+        text, progress = self.cli("run", transport=transport)
+        self.assertIn("search = on", progress)
+        for output in (text, self.cli("resume")[0]):
+            self.assertIn("Refused", output)
+            self.assertIn("condition not identified", output)
+            self.assertNotIn("Skipped", output)
+        data = self.check_json("resume")
+        self.assertEqual(data["unavailable"], [])
+        issue, = data["results"]["issues"]
+        self.assertEqual(issue["cause_axis"], [])
+        self.assertEqual(issue["condition"]["search"], "on")
+        transport.assert_called_once()
+
+    def test_explicit_language_rejection_is_grouped_by_requested_language(self):
+        self.write(BASE + ROW + SECOND)
+        failure = {"error": {"param": "language", "message": "Unsupported language"}}
+        text, _ = self.cli("run", transport=Mock(return_value=failure), code=1)
+        self.assertIn("language = en", text)
+        self.assertIn("language = es", text)
+        raw, _ = self.cli("resume", "--json", code=1)
+        issues = json.loads(raw)["results"]["issues"]
+        self.assertEqual([item["condition"]["language"] for item in issues], ["en", "es"])
+        self.assertTrue(all(item["cause_axis"] == ["language"] for item in issues))
+
+    def test_strict_preflight_refusals_name_the_setting_before_admission(self):
+        direct = STUDY_HEADER + ROW + """
+[run]
+transport = "direct"
+web_search = [true]
+[providers.mistral]
+models = ["mistral-small-2603"]
+search.tool_version = "alternate"
+"""
+        gateway = STUDY_HEADER + ROW + f"""
+[run]
+web_search = [true, false]
+[providers.openrouter]
+models = ["{MODEL}"]
+search.engine = "native"
+"""
+        catalog.refresh(self.write(gateway), [MODEL], fetch=public_listing().__getitem__)
+        for spec, field in ((direct, "tool_version = alternate"), (gateway, "engine = native")):
+            self.write(spec)
+            for verb in ("validate", "estimate", "run"):
+                with self.subTest(verb=verb, field=field):
+                    text, err = self.cli(verb, code=2)
+                    self.assertEqual(text, "")
+                    self.assertIn("search = on", err)
+                    self.assertIn(field, err)
+                    self.assertFalse(self.output.exists())
+
+    def test_gateway_search_rejection_and_retained_cells_on_a_later_run(self):
+        spec = STUDY_HEADER + ROW + f"""
+[run]
+reasoning = [true]
+web_search = [true]
+[providers.openrouter]
+models = ["{MODEL}"]
+search.engine = "native"
+"""
+        catalog.refresh(self.write(spec), [MODEL], fetch=public_listing().__getitem__)
+        never = Mock(side_effect=AssertionError("unexpected dispatch"))
+        self.cli("run", transport=never)
+        self.write(spec.replace(ROW, SECOND))
+        text, _ = self.cli("run", transport=never)
+        self.assertEqual(text.count("search = on, engine = native"), 2)
+        self.assertIn("[language = en]", text)
+        data = json.loads(self.report("run").read_bytes())
+        self.assertEqual(len(data["unavailable"]), 1)
+        issues = data["results"]["issues"]
+        self.assertEqual([item["condition"]["language"] for item in issues], ["en", "es"])
+        self.assertTrue(all(item["cause_axis"] == ["search", "engine"] for item in issues))
+        never.assert_not_called()
 
     def test_json_is_one_document_and_has_no_terminal_or_report_side_effects(self):
         for verb in ("validate", "estimate", "run", "resume"):

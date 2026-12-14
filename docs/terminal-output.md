@@ -1,8 +1,8 @@
 # Terminal output and JSON reports
 
-These examples use a fresh copy of `examples/study.toml` from the repository root.
-The study uses the offline fixture. Prices and IDs depend on the study and catalog.
-Paths below use forward slashes.
+The `retrieval-control` walkthrough uses a fresh copy of `examples/study.toml`
+from the repository root and the offline fixture. Prices and IDs depend on
+the study and catalog. Paths below use forward slashes.
 
 ## Check the plan
 
@@ -21,6 +21,46 @@ A cell is one combination of query, model and study conditions. The plan include
 cells the adapter cannot send. Check `Skipped` for reasons. When adding to a
 campaign, `New work` counts eligible additions. A newly supported cell already in
 the campaign can become eligible on `resume`.
+
+### Read a skipped group
+
+This separate offline study pairs one English query with `claude-opus-5-5`
+for 20 repetitions. It enables search with a neutral location and turns
+reasoning off.
+
+```text
+  Skipped    20 cells   anthropic/claude-opus-5-5   reasoning = off   provider: "disabled mode is unsupported on this endpoint"
+```
+
+The offline provider rules rejected the reasoning setting before dispatch.
+A search tool restriction can show `search = on`, and a geographic
+restriction can show `location = co`.
+When several settings block a cell, the line lists them together and quotes
+the primary reason from preflight. Brackets mark additional values that
+distinguish groups. For example, `[location = none]` identifies a neutral
+search profile. It says nothing about reasoning.
+The terminal shows up to five groups and gives the report path for the rest.
+
+The saved summary and `--json` use the same `unavailable` entries.
+
+```json
+{
+  "provider": "anthropic",
+  "model": "claude-opus-5-5",
+  "status": "unsupported",
+  "reason": "claude-opus-5-5: disabled mode is unsupported on this endpoint",
+  "condition": {"reasoning": "off", "search": "on", "location": "none", "language": "en"},
+  "cause_axis": ["reasoning"],
+  "location": "none",
+  "count": 20
+}
+```
+
+`condition` records the assignments and any implicated controls. An omitted
+reasoning assignment reads `provider_default`. Search-off cells have a null
+location. `cause_axis` lists the keys that explain the failure. An empty
+list displays as `condition not identified`. A refusal after dispatch appears
+in `results.issues` with the same condition fields and keeps its own outcome.
 
 ## Estimate the cost
 
@@ -116,7 +156,8 @@ an offline preview.
 | --- | --- |
 | `version`, `command`, `study_id`, `run_id`, `transport` | Report format version 1, action and campaign identity |
 | `eligible_calls`, `warnings`, `gateway_pools` | Selected work, caveats and gateway candidates |
-| `matrix`, `comparison`, `capabilities`, `locations`, `unavailable` | Study dimensions, changes and coverage for validate, estimate and run |
+| `matrix`, `comparison`, `capabilities`, `locations` | Study dimensions, changes and coverage for validate, estimate and run |
+| `unavailable` | Unsupported and unverified groups in the proposal, or the entire saved campaign for resume |
 | `pricing.selected.groups`, `pricing.later_resume` | Prices, assumptions and limits by request group, with upgrades priced separately for a later resume |
 | `replacements`, `outstanding` | Resume candidates, selected replacements and open attempts before dispatch |
 | `results` | Final campaign counts, calls made, balance, stops, issues and record paths after run or resume |
