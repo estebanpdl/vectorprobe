@@ -18,7 +18,7 @@ ACCOUNT_FIELDS = ("account_plan", "signed_in", "ui_language", "coarse_location",
 ON_OFF = ("on", "off")
 CONTROL_CHOICES = (*ON_OFF, "unknown")
 FIELD_CHOICES = {
-    "verbatim_paste_attested": ("yes", "true"),
+    "verbatim_paste_attested": ("yes",),
     "new_chat": ("on",),
     **dict.fromkeys(PLANNED_FIELDS, ON_OFF),
     **dict.fromkeys(CONTROL_FIELDS, CONTROL_CHOICES),
@@ -196,8 +196,8 @@ def validate_record(values: dict[str, str], queries: dict[str, dict], number: in
     if query and "provenance_id" in query:
         row.update(provenance_id=query["provenance_id"], provenance=query["provenance"])
     row["prompt_sha256"] = values["prompt_sha256"].lower()
-    if values["verbatim_paste_attested"].lower() not in FIELD_CHOICES["verbatim_paste_attested"]:
-        error("verbatim_paste_attested", "confirm the verbatim paste with yes")
+    if values["verbatim_paste_attested"] not in FIELD_CHOICES["verbatim_paste_attested"]:
+        error("verbatim_paste_attested", "enter yes after pasting the prompt verbatim")
     row["verbatim_paste_attested"] = True
     if values["new_chat"] not in FIELD_CHOICES["new_chat"]:
         error("new_chat", "a confirmed fresh chat (on) is required for every repetition")

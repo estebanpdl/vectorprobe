@@ -78,7 +78,7 @@ class ManualWorkbookTests(ManualCase):
     def test_dropdowns_match_fields_and_extend_past_the_starter_rows(self):
         controls = ("on", "off", "unknown")
         fixed = {
-            "verbatim_paste_attested": ("yes", "true"),
+            "verbatim_paste_attested": ("yes",),
             "new_chat": ("on",),
             "ui_search_shown": controls, "ui_reasoning_shown": controls,
             "temporary_chat": controls, "memory_personalization": controls,
@@ -153,20 +153,31 @@ class ManualWorkbookTests(ManualCase):
         self.addCleanup(book.close)
         sheet = book["Observations"]
         cells = {header.value: sheet.cell(2, header.column) for header in sheet[1]}
-        for name in ("new_chat", "observer", "observed_at", "ui_search_shown", "observer_outcome"):
+        for name in ("verbatim_paste_attested", "new_chat", "observer", "observed_at",
+                     "ui_search_shown", "observer_outcome"):
             cells[name].value = self.row[name]
-        cells["verbatim_paste_attested"].value = "true"
         cells["answer_text"].value = "Leaves emerge from buds."
         book.save(path)
         result = import_observations(self.path, path)
         revision, = result.revisions
         self.assertEqual(revision.source_row, 2)
-        self.assertTrue(revision.record["verbatim_paste_attested"])
+        self.assertIs(revision.record["verbatim_paste_attested"], True)
         self.assertEqual(revision.record["planned_search"], "off")
         self.assertEqual(revision.record["ui_search_shown"], "on")
         cells["ui_search_shown"].value = "maybe"
         book.save(path)
         self.assertIn("row 2, ui_search_shown: expected on, off or unknown", self.cli("import", path, code=2))
+
+    def test_attestation_rejects_excel_boolean_and_numeric_cells(self):
+        path = self.save([self.row, dict(self.row, repetition="2")], ".xlsx")
+        book = load_workbook(BytesIO(path.read_bytes()))
+        self.addCleanup(book.close)
+        sheet = book["Observations"]
+        sheet["G2"], sheet["G3"] = True, 1
+        book.save(path)
+        message = self.cli("import", path, code=2)
+        for number in (2, 3):
+            self.assertIn(f"row {number}, verbatim_paste_attested: enter yes after pasting the prompt verbatim", message)
 
     def test_narrative_must_match_and_never_enters_the_observation(self):
         self.write(BASE + ROW + 'narrative="Canopy"\n' + SECOND)

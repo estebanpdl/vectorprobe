@@ -162,8 +162,9 @@ def _xlsx_rows(data, errors):
                                 errors.append(f"{location}: exceeds Excel's cell limit; use CSV")
                         elif field == "repetition" and type(value) is int:
                             value = str(value)
-                        elif field == "verbatim_paste_attested" and type(value) is bool:
-                            value = "yes" if value else "no"
+                        elif field == "verbatim_paste_attested" and not isinstance(value, str):
+                            # Let record validation distinguish a pasted Boolean or number from a blank starter.
+                            value = str(value)
                         else:
                             if cell.data_type != "f":
                                 errors.append(f"{location}: expected a literal text cell")
