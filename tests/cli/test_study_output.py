@@ -195,7 +195,8 @@ models = ["gpt-6.2-sol"]
 """)
         for verb in ("validate", "estimate", "run"):
             text, _ = self.cli(verb)
-            self.assertIn("Vectorprobe expects: openai/gpt-6.2-sol   reasoning off may be rejected", text)
+            self.assertIn("Vectorprobe expects: openai/gpt-6.2-sol   reasoning off may be rejected "
+                          "on this endpoint (rules 2026-12-15)", text)
             self.assertIn("1 cell will be attempted (capability not confirmed)", text)
             self.assertNotIn("Skipped", text)
             self.assertNotIn("provider said:", text)

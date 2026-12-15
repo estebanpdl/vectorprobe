@@ -171,6 +171,9 @@ def _plan_summary(data, path=None):
         for group in predictions[:GROUP_LIMIT]:
             model = f"{group['provider']}/{group['model']}"
             reason = group["reasons"][0].removeprefix(group["model"] + ": ")
+            if source := group.get("source_kind"):
+                date = f" {group['date']}" if group.get("date") else ""
+                reason += f" ({source}{date})"
             attention.append(("Warning", f"Vectorprobe expects: {model}   {reason}"))
         if len(predictions) > GROUP_LIMIT:
             attention.append(("More", f"{len(predictions) - GROUP_LIMIT} more predictions in the report"))

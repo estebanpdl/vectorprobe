@@ -148,6 +148,14 @@ class UnverifiedTests(StudyCase):
                 catalog.sidecar(self.path).write_text(json.dumps(data), "utf-8")
                 config = ENABLED.replace('transport="direct"', f'key="test-{len(meta)}"\nreasoning=[false,true]')
                 plan = compile_plan(self.study(config))
+                text = self.cli("validate")
+                self.assertIn("(OpenRouter snapshot 2026-11-01)", text)
+                self.assertNotIn("https://example.org", text)
+                self.assertNotIn("provider said:", text)
+                path = plan.study.output / f"{plan.run_id[:16]}.validate.summary.json"
+                entries = json.loads(path.read_bytes())["unconfirmed"]
+                self.assertTrue(entries)
+                self.assertTrue(all(e["source"] == entry["source"] and e["date"] == "2026-11-01" for e in entries))
                 send = Mock(side_effect=fake_transport)
                 self.assertEqual(publish(plan, send, silent), expected)
                 self.assertEqual(send.call_count, expected["answered"])
@@ -157,6 +165,15 @@ class UnverifiedTests(StudyCase):
                 else:
                     self.assertEqual(plan.cells[0].admission.capability, "unverified")
                     self.assertEqual(plan.cells[0].request["wire"]["reasoning"], {"enabled": False})
+
+    def test_study_rule_warning_uses_only_the_supplied_date(self):
+        base = STUDY + f'[providers.mistral.model_settings."{MODEL_ID}".rules]\non="unsupported"\n'
+        for setting, expected in (("", "(study TOML)"), ("date=2026-11-04", "(study TOML 2026-11-04)")):
+            with self.subTest(date=setting):
+                self.study(base + setting)
+                text = self.cli("validate")
+                self.assertIn(expected, text)
+                self.assertNotIn("(rules ", text)
 
     def test_unknown_model_still_needs_required_fields_and_respects_a_scoped_control(self):
         with self.assertRaisesRegex(StudyError, "max_output_tokens"):

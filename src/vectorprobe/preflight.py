@@ -140,17 +140,23 @@ def group_issue(groups, request, language, status, reason, *, code=None, paramet
             item["location"] = condition["location"]
         if status == "unverified" and (policy := request.get("reasoning", {})).get("source"):
             item.update(source=policy["source"], date=policy.get("date"))
+            if overrides := request.get("model_rules"):
+                item.update(source_kind="study TOML", date=overrides.get("date"))
+            else:
+                item["source_kind"] = "OpenRouter snapshot" if request.get("gateway_endpoint") else "rules"
     key = encode(item)
     group = groups.setdefault(key, item)
     group["count"] = group.get("count", 0) + 1
 
 
 def groups_by_cause(unavailable):
-    """Roll up skipped cells without treating unrelated settings as causes."""
+    """Roll up skipped cells and keep predictions from different sources distinct."""
     groups = {}
     for item in unavailable:
         cause = {axis: item["condition"][axis] for axis in item["cause_axis"]}
         identity = dict(provider=item["provider"], model=item["model"], status=item["status"], cause=cause)
+        if "source_kind" in item:
+            identity.update(source_kind=item["source_kind"], date=item["date"])
         # Without an identified setting, only identical diagnostics establish a match.
         key = encode(identity), None if cause else item["reason"]
         group = groups.setdefault(key, dict(**identity, reasons=[], count=0))
