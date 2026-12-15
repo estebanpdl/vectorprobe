@@ -103,7 +103,8 @@ engine="native"
             req = cell.request
             pool = set(req["wire"]["provider"]["only"])
             self.assertTrue({PREFERRED, ALTERNATE}.issubset(pool))
-            self.assertTrue({"vendor-a", "short", "limit-unknown", "no-zdr", "no-temperature", "unknown-effort"}.isdisjoint(pool))
+            self.assertIn("vendor-a", pool)
+            self.assertTrue({"short", "limit-unknown", "no-zdr", "no-temperature", "unknown-effort"}.isdisjoint(pool))
             self.assertEqual("no-tools" in pool, not req["web_search"])
             self.assertEqual("no-native" in pool, not req["web_search"])
             self.assertEqual("no-off" in pool, cell.admission.coordinate.reasoning_requested)

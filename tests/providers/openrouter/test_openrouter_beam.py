@@ -59,7 +59,7 @@ class BeamTests(StudyCase):
     def test_unqualified_model_route_engine_and_controls_refuse_dispatch(self):
         req = target("openrouter", True, model=BEAM, route=NEBIUS)
         for changes, outcome in (
-            ({"route": "nebius"}, "unsupported"),
+            ({"route": "nebius/absent"}, "unsupported"),
             ({"route": "mistral/zdr"}, "unsupported"), ({"model": MODELS["openrouter"]}, "unsupported"),
             ({"model": "reflection/unlisted"}, "unsupported"),
             ({"search_options": {"engine": "auto"}}, "unsupported"),

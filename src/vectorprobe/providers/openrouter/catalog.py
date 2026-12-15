@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from difflib import get_close_matches
 from functools import cache
 import json
 from pathlib import Path
@@ -193,10 +194,23 @@ def validate_endpoint(facts, generation, search, zdr):
         raise StudyError("endpoint cannot use automatic OpenRouter web search")
 
 
-def ambiguous_tag(tag, rows):
-    tag = tag.casefold()
-    matches = [row for row in rows if row["tag"].casefold() == tag or row["tag"].casefold().startswith(tag + "/")]
-    return len(matches) != 1
+class RouteError(StudyError):
+    """A configured pin cannot identify one endpoint in the model listing."""
+
+
+def resolve_route(model, route, rows):
+    """Resolve against all listed tags before applying any per-cell filters."""
+    tags = sorted({row["tag"] for row in rows})
+    if route in tags:
+        return route
+    matches = [tag for tag in tags if tag.startswith(route)]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise RouteError(f'route "{route}" is ambiguous for {model}; matches: {", ".join(matches)}')
+    closest = get_close_matches(route, tags, n=5, cutoff=0)
+    available = ", ".join(closest) or "none (refresh the model snapshot)"
+    raise RouteError(f'route "{route}" not found for {model}; available: {available}')
 
 
 def dated_endpoint(catalog, model, row):
@@ -246,21 +260,22 @@ def _reasoning_coverage(row, choices, generation, scoped):
 def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning=(None,), searches=None,
                     options=None, reasoning_settings=None):
     if model not in catalog["models"]:
+        if route:
+            raise RouteError(f'route "{route}" not found for {model}; available: none. Use refresh-models STUDY.toml')
         raise StudyError(f"OpenRouter model {model} is absent from the snapshot. Use refresh-models STUDY.toml")
     try:
         listing = catalog["models"][model]
+        rows = listing["endpoints"]
+        if route:
+            route = resolve_route(model, route, rows)
         if "text" not in listing["input"] or "text" not in listing["output"]:
             raise StudyError(f"{model} does not support text input and output")
-        rows = listing["endpoints"]
         eligible = []
         issues = []
         scoped = {arm: values for arm, values in (reasoning_settings or {}).items() if arm in reasoning}
         for row in rows:
             tag = row["tag"]
             if route and tag != route:
-                continue
-            if ambiguous_tag(tag, rows):
-                issues.append(f"{tag} also selects other endpoint variants")
                 continue
             try:
                 # A model-wide value can be replaced in just one arm. Rank those

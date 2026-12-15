@@ -64,8 +64,6 @@ def qualify_pool(request, catalog, assignment, *, scoped=None):
         precision, source = gateway_catalog.listed_precision(facts)
         reason = None
         try:
-            if gateway_catalog.ambiguous_tag(tag, rows):
-                raise StudyError("tag also selects other endpoint variants")
             _qualify_endpoint(request, facts, assignment, scoped)
         except (KeyError, TypeError, AttributeError):
             reason = "incomplete endpoint capability or pricing evidence"

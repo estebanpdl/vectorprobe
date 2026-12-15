@@ -192,6 +192,8 @@ def _gateway_targets(study, admitted):
                 facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation,
                                                         any(study.search), reasoning=study.reasoning, searches=study.search,
                                                         options=target.search, reasoning_settings=target.reasoning_settings)
+            except gateway_catalog.RouteError:
+                raise
             except StudyError as exc:
                 if study.reasoning == (None,) and not study.search_location:
                     settings = dict(provider=target.provider, model=target.model, route=route, gateway_zdr=zdr,
