@@ -62,6 +62,8 @@ def counts_line(study: StudyData | None, hidden: int = 0, *, key: str = "study-c
     extra = f"{sum(len(takes) - 1 for takes in study.takes.values()):,}" if study is not None else "—"
     parts = [f"{total} cells"]
     for status, label in COUNT_LABELS.items():
+        if status == "skipped" and not (counts and counts[status]):
+            continue
         count = f"{counts[status]:,}" if counts is not None else "—"
         parts.append(f"{count} {label}")
     if counts is not None:

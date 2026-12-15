@@ -89,6 +89,10 @@ class UnverifiedTests(StudyCase):
 
         send = Mock(side_effect=respond)
         self.assertEqual(publish(plan, send, silent), {"received_error": 3, "unsupported": 1})
+        summary_text = self.cli("resume", send=send, code=1)
+        self.assertIn('reasoning = off, reasoning_effort = none   (provider said: "Original  provider wording.")',
+                      summary_text)
+        self.assertIn("--retry-unsupported", summary_text)
         rows = records(directory)
         first, skipped = [row for row in rows if not row["reasoning_requested"]]
         self.assertEqual(first["status"], "received_error")
@@ -96,7 +100,6 @@ class UnverifiedTests(StudyCase):
         self.assertIn(first["attempt_id"], skipped["capability_reason"])
         self.assertEqual(skipped["attempt_count"], 0)
         self.assertIsNone(skipped["provider_error_message"])
-        self.assertEqual(resume(directory, send, silent)[1], {"received_error": 3, "unsupported": 1})
         self.assertEqual(records(directory), rows)
         self.assertEqual(send.call_count, 3)
         grown = compile_plan(self.study(STUDY + "repetitions=3"))

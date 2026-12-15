@@ -170,7 +170,8 @@ def _plan_summary(data, path=None):
         predictions = groups_by_cause(data["unconfirmed"])
         for group in predictions[:GROUP_LIMIT]:
             model = f"{group['provider']}/{group['model']}"
-            attention.append(("Warning", f"Vectorprobe expects: {model}   {group['reasons'][0]}"))
+            reason = group["reasons"][0].removeprefix(group["model"] + ": ")
+            attention.append(("Warning", f"Vectorprobe expects: {model}   {reason}"))
         if len(predictions) > GROUP_LIMIT:
             attention.append(("More", f"{len(predictions) - GROUP_LIMIT} more predictions in the report"))
     if data.get("retry_unsupported"):
@@ -348,6 +349,8 @@ class CampaignReport:
         if row["status"] != "answered":
             raw = row.get("raw_response")
             error = raw.get("error") if isinstance(raw, dict) else None
+            if not isinstance(error, dict):
+                error = raw
             request, language, status = row["effective_request"], row["language"], row["status"]
             if rejected_control(request, row, raw):
                 self.rejected_controls += 1
