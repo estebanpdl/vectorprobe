@@ -1,0 +1,202 @@
+"""Cross-study catalog publication, permissions and immutable campaign provenance."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
+from io import StringIO
+import json
+import os
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from vectorprobe.auth import protection
+from vectorprobe.auth.store import CredentialStore
+from vectorprobe.cli import main
+from vectorprobe.configuration.schema import StudyError
+from vectorprobe.configuration.study import load_study
+from vectorprobe.execution.adapter import fake_transport
+from vectorprobe.execution.campaign import read_campaign
+from vectorprobe.execution.journal import connect
+from vectorprobe.execution.runner import publish, resume
+from vectorprobe.knowledge.catalog import current_snapshot
+from vectorprobe.planning.planner import compile_plan
+from vectorprobe.providers.openrouter import catalog
+from tests.support import BASE, ROW, STUDY_HEADER, StudyCase, forbid_provider_key_reads
+from tests.support.campaigns import silent
+from tests.support.blueprint_models import MODELS, write_draft_route
+from tests.support.openrouter import MODEL, public_listing
+
+
+OTHER = "example/another-model"
+STUDY = STUDY_HEADER + ROW + f'[providers.openrouter]\nmodels=["{MODEL}"]\n'
+INDEX = f"{catalog.ROOT}/models"
+
+
+def listing_for(model):
+    return json.loads(json.dumps(public_listing()).replace(MODEL, model))
+
+
+def refresh(model):
+    return catalog.refresh(models=[model], fetch=listing_for(model).__getitem__)
+
+
+class SharedCatalogTests(StudyCase):
+    def setUp(self):
+        super().setUp()
+        self.home = protection.home_path()
+        self.directory = self.home / "knowledge" / "catalog"
+        self.pointer = self.directory / "current"
+        self.enterContext(patch.object(Path, "home", side_effect=AssertionError("real home access")))
+        self.enterContext(patch.object(CredentialStore, "read", side_effect=AssertionError("credential read")))
+        self.enterContext(forbid_provider_key_reads())
+
+    def test_refresh_without_study_fetches_literal_text_models_once(self):
+        data = public_listing()
+        other = listing_for(OTHER)
+        data.update({key: row for key, row in other.items() if key.endswith("/endpoints")})
+        row = data[INDEX][0]
+        data[INDEX].extend([*other[INDEX], row, {"id": "openrouter/auto"}, row | {"id": "example/a:online"},
+                            row | {"id": "example/image", "architecture": {"input_modalities": ["text"],
+                                                                           "output_modalities": ["image"]}}])
+        with patch.object(catalog, "public_json", side_effect=data.__getitem__) as fetch, \
+                redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            self.assertEqual(main(["refresh-models", "--json"]), 0, err.getvalue())
+        self.assertEqual(err.getvalue(), "")
+        report = json.loads(out.getvalue())
+        self.assertEqual((report["models"], report["endpoints"]), (2, 6))
+        self.assertEqual([c.args[0] for c in fetch.call_args_list],
+                         [INDEX, f"{catalog.ROOT}/endpoints/zdr", f"{INDEX}/{OTHER}/endpoints", f"{INDEX}/{MODEL}/endpoints"])
+        path = Path(report["file"])
+        self.assertEqual(path.parent, self.directory)
+        self.assertRegex(path.name, r"^openrouter-\d{8}T\d{6}\.\d{6}Z\.json$")
+        for directory in (self.home, self.directory.parent, self.directory):
+            protection.check_private(directory, directory=True)
+        for private in (path, self.pointer, self.directory / ".catalog.lock"):
+            protection.check_private(private)
+        self.assertFalse((self.home / "credentials.json").exists())
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_targeted_update_preserves_unrelated_models_and_their_actual_age(self):
+        first, data = refresh(MODEL)
+        before = first.read_bytes()
+        other_study = self.root / "another" / "study.toml"
+        other_study.parent.mkdir()
+        other_study.write_text(STUDY.replace(MODEL, OTHER), encoding="utf-8")
+        urls = listing_for(OTHER)
+        urls[INDEX].extend(public_listing()[INDEX])
+        fetch = Mock(side_effect=urls.__getitem__)
+        latest, result = catalog.refresh(other_study, fetch=fetch)
+        self.assertEqual(fetch.call_count, 3)
+        self.assertFalse(catalog.sidecar(other_study).exists())
+        self.assertEqual(first.read_bytes(), before)
+        self.assertNotEqual(first, latest)
+        self.assertEqual(set(result["models"]), {MODEL, OTHER})
+        self.assertEqual(result["models"][MODEL], data["models"][MODEL])
+        self.assertEqual(current_snapshot().data, result)
+        req = compile_plan(self.study(STUDY)).cells[0].request
+        self.assertEqual(req["gateway_endpoint"]["retrieved_at"], data["retrieved_at"])
+        self.assertEqual(req["gateway_catalog"], {"origin": "shared", "sha256": sha256(latest.read_bytes()).hexdigest(),
+                                                  "retrieved_at": result["retrieved_at"]})
+        self.assertEqual(compile_plan(load_study(other_study)).cells[0].request["gateway_catalog"], req["gateway_catalog"])
+        self.assertFalse(catalog.sidecar(self.path).exists())
+
+    def test_concurrent_targeted_publication_preserves_both_models(self):
+        with ThreadPoolExecutor(max_workers=2) as writers:
+            files = list(writers.map(refresh, (MODEL, OTHER)))
+        self.assertNotEqual(files[0][0], files[1][0])
+        self.assertEqual(set(current_snapshot().data["models"]), {MODEL, OTHER})
+
+    def test_invalid_inputs_and_interrupted_publication_keep_current(self):
+        first, _ = refresh(MODEL)
+        saved = self.pointer.read_bytes()
+        self.write(BASE + ROW)
+        with self.assertRaisesRegex(StudyError, "literal OpenRouter"):
+            catalog.refresh(self.path, fetch=Mock(side_effect=AssertionError))
+        with patch("os.replace", side_effect=OSError("interrupted")), self.assertRaisesRegex(StudyError, "interrupted"):
+            refresh(OTHER)
+        self.assertEqual(self.pointer.read_bytes(), saved)
+        self.assertEqual(current_snapshot().sha256, sha256(first.read_bytes()).hexdigest())
+        self.assertFalse(list(self.directory.glob("*.tmp")))
+
+    def test_pointer_cannot_escape_and_snapshot_bytes_are_verified(self):
+        path, _ = refresh(MODEL)
+        original = self.pointer.read_bytes()
+        self.pointer.write_text(json.dumps({"file": "../credentials.json"}), encoding="utf-8")
+        with self.assertRaisesRegex(StudyError, "invalid snapshot name"):
+            compile_plan(self.study(STUDY))
+        self.pointer.write_bytes(original)
+        path.write_bytes(path.read_bytes() + b" ")
+        with self.assertRaisesRegex(StudyError, "fingerprint mismatch"):
+            compile_plan(self.study(STUDY))
+        os.link(path, self.root / "alias")
+        with self.assertRaisesRegex(StudyError, "link count is unsafe"):
+            compile_plan(self.study(STUDY))
+        with self.assertRaisesRegex(StudyError, "link count is unsafe"):
+            refresh(OTHER)
+
+    def test_bundled_and_unlisted_fingerprints_without_creating_user_files(self):
+        source = self.root / "bundle.toml"
+        write_draft_route(source)
+        self.enterContext(patch.object(catalog, "BUNDLED", catalog.sidecar(source)))
+        listed = MODELS["openrouter"]
+        for model in (listed, MODEL):
+            request = compile_plan(self.study(STUDY.replace(MODEL, model))).cells[0].request
+            self.assertEqual(request["gateway_catalog"]["origin"], "bundled")
+            self.assertEqual(request["gateway_catalog"]["sha256"], sha256(catalog.BUNDLED.read_bytes()).hexdigest())
+            self.assertEqual("gateway_unlisted" in request, model == MODEL)
+        self.assertFalse(self.home.exists())
+        refresh(OTHER)
+        bundled = compile_plan(self.study(STUDY.replace(MODEL, listed))).cells[0].request
+        self.assertEqual(bundled["gateway_catalog"]["origin"], "bundled")
+
+    def test_shared_data_supersedes_a_sidecar_for_new_plans_but_never_rewrites_it(self):
+        sidecar = catalog.sidecar(self.path)
+        existing = b'{"format":1, "retrieved_at":"2025-01-01T00:00:00Z", "models":{}}'
+        sidecar.write_bytes(existing)
+        study = self.study(STUDY)
+        old = compile_plan(study).cells[0].request
+        self.assertEqual(old["gateway_catalog"]["sha256"], sha256(existing).hexdigest())
+        self.assertEqual(old["gateway_catalog"]["origin"], "sidecar")
+        refresh(MODEL)
+        fresh = compile_plan(study).cells[0].request
+        self.assertEqual(fresh["gateway_catalog"]["origin"], "shared")
+        self.assertIsNotNone(fresh["route"])
+        self.assertEqual(sidecar.read_bytes(), existing)
+
+    def test_journal_keeps_the_original_digest_and_resume_needs_no_catalog(self):
+        path, data = refresh(MODEL)
+        plan = compile_plan(self.study(STUDY))
+        ref = {"origin": "shared", "sha256": sha256(path.read_bytes()).hexdigest(),
+               "retrieved_at": data["retrieved_at"]}
+        self.assertNotIn("gateway_catalog", plan.cells[0].request["wire"])
+        publish(plan, fake_transport, silent)
+        directory = plan.study.output / plan.run_id
+        refresh(MODEL)
+        with patch("vectorprobe.knowledge.catalog.current_snapshot", side_effect=AssertionError):
+            self.assertEqual(compile_plan(plan.study).cells, plan.cells)
+            resume(self.path, Mock(side_effect=AssertionError), silent)
+        with connect(directory, readonly=True) as db:
+            saved = read_campaign(db).manifest["cells"][0]["request"]
+        self.assertEqual(saved["gateway_catalog"], ref)
+        self.assertNotIn(str(self.home), json.dumps(saved))
+        self.assertIn(ref["sha256"], (directory / "study.snapshot.json").read_text("utf-8"))
+
+    def test_legacy_campaign_keeps_its_pool_when_a_shared_listing_appears(self):
+        path, _ = refresh(MODEL)
+        sidecar = catalog.sidecar(self.path)
+        sidecar.write_bytes(path.read_bytes())
+        # Simulate opening a campaign on a different machine, before the first refresh.
+        with patch.object(protection, "home_path", return_value=self.root / "new-home"):
+            study = self.study(STUDY + "allow_fallbacks=true\n")
+            plan = compile_plan(study)
+            # Older journal entries did not record a catalog fingerprint.
+            self.assertEqual(plan.cells[0].request.pop("gateway_catalog")["origin"], "sidecar")
+            publish(plan, fake_transport, silent)
+            data = public_listing()
+            data[f"{INDEX}/{MODEL}/endpoints"]["endpoints"].pop()
+            catalog.refresh(self.path, fetch=data.__getitem__)
+            self.assertEqual(compile_plan(study).cells, plan.cells)
+            fresh = compile_plan(self.study(STUDY + 'allow_fallbacks=true\n[run]\nkey="fresh"\n'))
+            self.assertEqual(fresh.cells[0].request["gateway_catalog"]["origin"], "shared")
+            self.assertEqual(len(fresh.cells[0].request["gateway_pool"]), 2)
+            self.assertEqual(sidecar.read_bytes(), path.read_bytes())

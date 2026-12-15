@@ -1,8 +1,12 @@
 """Private credential filesystem operations; errors contain no user data."""
 
+from contextlib import contextmanager
+import errno
 import os
 from pathlib import Path
 import stat
+import sys
+import time
 
 from .schema import AuthError
 
@@ -132,6 +136,54 @@ def open_private(path, *, create=False, writable=False):
     except BaseException:
         os.close(fd)
         raise
+
+
+@contextmanager
+def private_lock(path, *, timeout=3.0, busy):
+    """Serialize writers using a private lock file distinct from the data being replaced."""
+    try:
+        fd = open_private(path, create=True, writable=True)
+    except FileExistsError:
+        fd = open_private(path, writable=True)
+    acquired = False
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise AuthError(busy) from None
+                time.sleep(min(0.025, max(0, deadline - time.monotonic())))
+        check_private(path.parent, directory=True)
+        check_private(path, fd=fd)
+        yield
+    finally:
+        pending_error = sys.exc_info()[0] is not None
+        try:
+            if acquired:
+                os.lseek(fd, 0, os.SEEK_SET)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            if not pending_error:
+                raise
+        finally:
+            os.close(fd)
 
 
 def sync_directory(path):

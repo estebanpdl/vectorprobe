@@ -27,24 +27,10 @@ def _credential(args, report):
 def _refresh(args, report):
     from .providers.openrouter.catalog import public_json, refresh
 
-    study = load_study(args.study)
-    models = list(dict.fromkeys(t.model for t in study.targets if t.provider == "openrouter"))
-    calls = enumerate(["model catalog", "retention policies", *models], 1)
-
-    def fetch(url):
-        index, label = next(calls)
-        status = "failed"
-        try:
-            value = public_json(url)
-            status = "received"
-            return value
-        finally:
-            if not args.json:
-                progress("Call", index, len(models) + 2, status, label)
-
-    path, data = refresh(args.study, models, fetch=fetch)
-    endpoints = sum(len(model["endpoints"]) for model in data["models"].values())
-    report.update(models=len(data["models"]), endpoints=endpoints, retrieved_at=data["retrieved_at"], file=str(path))
+    path, data = refresh(args.study, fetch=public_json, progress=None if args.json else progress)
+    refreshed = [model for model in data["models"].values() if model["retrieved_at"] == data["retrieved_at"]]
+    endpoints = sum(len(model["endpoints"]) for model in refreshed)
+    report.update(models=len(refreshed), endpoints=endpoints, retrieved_at=data["retrieved_at"], file=str(path))
     if not args.json:
         print()
     _show(args, report, "OpenRouter catalog", [("Models", report["models"]), ("Endpoints", endpoints),

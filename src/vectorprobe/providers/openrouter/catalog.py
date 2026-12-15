@@ -1,18 +1,18 @@
 """Public OpenRouter endpoint facts for offline planning and journal replay."""
 
-from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from difflib import get_close_matches
 from functools import cache
 import json
 from pathlib import Path
 import re
-from tempfile import NamedTemporaryFile
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from ...resources import RESOURCE_ROOT
 from ...configuration.schema import StudyError
+from ...configuration.settings import gateway_alias
+from ...knowledge import catalog as shared_catalog
 from ...model_metadata.reasoning_modes import model_modes
 from ...model_metadata.rules import rule_source
 from . import search as gateway_search
@@ -35,14 +35,7 @@ def public_json(url):
 
 
 def read_snapshot(path):
-    try:
-        data = json.loads(Path(path).read_text("utf-8-sig"))
-        stamp = datetime.fromisoformat(data["retrieved_at"].replace("Z", "+00:00"))
-        if stamp.tzinfo is None or data["format"] != 1 or not isinstance(data["models"], dict):
-            raise ValueError("invalid timestamp, format or model table")
-        return data
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise StudyError(f"Invalid OpenRouter snapshot {path}: {exc}") from exc
+    return shared_catalog.local_snapshot(Path(path), "local").data
 
 
 def _rate(value, *, per_million=False):
@@ -88,19 +81,49 @@ def endpoint_alias(model, facts):
     return None
 
 
-def refresh(study_path, models, *, fetch=public_json):
-    if not models or any(not isinstance(m, str) or not LITERAL.fullmatch(m) for m in models):
-        raise StudyError("Select literal OpenRouter model IDs in the study before refreshing")
+def _text_model(row):
+    model = row["id"]
+    if not isinstance(model, str) or not LITERAL.fullmatch(model) or gateway_alias(model):
+        return False
+    architecture = row["architecture"]
+    return "text" in architecture["input_modalities"] and "text" in architecture["output_modalities"]
+
+
+def refresh(study_path=None, models=None, *, fetch=public_json, progress=None):
+    if study_path is not None and models is None:
+        from ...configuration.study import load_study
+
+        models = [target.model for target in load_study(study_path).targets if target.provider == "openrouter"]
+    targeted = models is not None
+    if targeted:
+        if not models or any(not isinstance(m, str) or not LITERAL.fullmatch(m) or gateway_alias(m) for m in models):
+            raise StudyError("Select literal OpenRouter model IDs in the study before refreshing")
+        models = list(dict.fromkeys(models))
+
+    def receive(url, index, label):
+        status = "failed"
+        try:
+            result = fetch(url)
+            status = "received"
+            return result
+        finally:
+            if progress:
+                progress("Call", index, len(models) + 2 if models is not None else None, status, label)
+
     try:
-        listed = {r["id"]: r for r in fetch(f"{ROOT}/models")}
-        zdr = {(r["model_id"], r["tag"]) for r in fetch(f"{ROOT}/endpoints/zdr")
+        listed = {r["id"]: r for r in receive(f"{ROOT}/models", 1, "model catalog")}
+        if not targeted:
+            models = sorted(model for model, row in listed.items() if _text_model(row))
+        if not models:
+            raise StudyError("No public OpenRouter text models found")
+        zdr = {(r["model_id"], r["tag"]) for r in receive(f"{ROOT}/endpoints/zdr", 2, "retention policies")
                if r.get("safety_retention") is False}
         models_data = {}
-        for model in dict.fromkeys(models):
+        for index, model in enumerate(models, 3):
             if model not in listed:
                 raise StudyError(f"OpenRouter has no public listing for {model}")
             url = f"{ROOT}/models/{model}/endpoints"
-            details = fetch(url)
+            details = receive(url, index, model)
             if details["id"] != model:
                 raise StudyError(f"Endpoint listing returned another model for {model}")
             architecture = listed[model]["architecture"]
@@ -132,23 +155,17 @@ def refresh(study_path, models, *, fetch=public_json):
                     endpoints[-1]["quantization"] = row["quantization"]
                 validate_endpoint(endpoints[-1], {}, False, False)
             if not endpoints:
+                if not targeted and details["endpoints"] == []:
+                    continue
                 raise StudyError(f"No public OpenRouter endpoints for {model}")
             models_data[model] = {"input": architecture.get("input_modalities"), "output": architecture.get("output_modalities"),
                                   "source": url, "endpoints": sorted(endpoints, key=lambda r: r["tag"])}
-        data = {"format": 1, "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "sources": [f"{ROOT}/models", f"{ROOT}/endpoints/zdr"], "models": models_data}
-        path = sidecar(study_path)
-        output = NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False)
-        temp = Path(output.name)
-        try:
-            with output:
-                json.dump(data, output, ensure_ascii=False, indent=2, allow_nan=False)
-                output.write("\n")
-            temp.replace(path)
-        finally:
-            temp.unlink(missing_ok=True)
-        return path, data
-    except (OSError, URLError, ValueError, TypeError, KeyError) as exc:
+        if not models_data:
+            raise StudyError("No public OpenRouter endpoints found")
+        return shared_catalog.publish(models_data, [f"{ROOT}/models", f"{ROOT}/endpoints/zdr"], targeted=targeted)
+    except StudyError:
+        raise
+    except (OSError, URLError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise StudyError(f"OpenRouter snapshot refresh failed: {exc}") from exc
 
 
@@ -214,7 +231,9 @@ def resolve_route(model, route, rows):
 
 
 def dated_endpoint(catalog, model, row):
-    facts = dict(row, model=model, retrieved_at=catalog["retrieved_at"], source=catalog["models"][model]["source"])
+    listing = catalog["models"][model]
+    facts = dict(row, model=model, retrieved_at=listing.get("retrieved_at", catalog["retrieved_at"]),
+                 source=listing["source"])
     if "model_alias" not in facts and (alias := endpoint_alias(model, facts)):
         facts["model_alias"] = alias
     return facts

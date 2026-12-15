@@ -1,0 +1,106 @@
+"""Immutable OpenRouter listings and the fingerprint of the bytes used for planning."""
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import re
+
+from ..auth import protection
+from ..configuration.schema import StudyError, unique_json_object
+from .storage import knowledge_directory, read_private, replace_private, write_new
+
+
+_FILENAME = re.compile(r"openrouter-[0-9]{8}T[0-9]{6}\.[0-9]{6}Z\.json")
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    data: dict
+    origin: str
+    sha256: str
+
+    def reference(self):
+        return {"origin": self.origin, "sha256": self.sha256, "retrieved_at": self.data["retrieved_at"]}
+
+
+def _timestamp(value):
+    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if stamp.tzinfo is None:
+        raise ValueError("expected a timezone")
+    return stamp
+
+
+def _decode(raw, origin):
+    try:
+        data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_json_object)
+        _timestamp(data["retrieved_at"])
+        if type(data["format"]) is not int or data["format"] != 1 or not isinstance(data["models"], dict):
+            raise ValueError("invalid format or model table")
+        for listing in data["models"].values():
+            if not isinstance(listing, dict):
+                raise ValueError("invalid model listing")
+            if "retrieved_at" in listing:
+                _timestamp(listing["retrieved_at"])
+        return Snapshot(data, origin, sha256(raw).hexdigest())
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        raise StudyError(f"Invalid OpenRouter snapshot ({origin}): {exc}") from exc
+
+
+def local_snapshot(path, origin):
+    try:
+        return _decode(path.read_bytes(), origin)
+    except OSError as exc:
+        raise StudyError(f"Invalid OpenRouter snapshot {path}: {exc}") from exc
+
+
+def _directory(*, create=False):
+    root = knowledge_directory(create=create)
+    if root is None:
+        return None
+    path = root / "catalog"
+    if create:
+        protection.ensure_home(path)
+    elif protection.inspect_path(path) is None:
+        return None
+    else:
+        protection.check_private(path, directory=True)
+    return path
+
+
+def current_snapshot():
+    directory = _directory()
+    if directory is None or protection.inspect_path(directory / "current") is None:
+        return None
+    try:
+        pointer = json.loads(read_private(directory / "current"), object_pairs_hook=unique_json_object)
+        name = pointer["file"]
+        if not isinstance(name, str) or not _FILENAME.fullmatch(name):
+            raise ValueError("invalid snapshot name")
+        path = directory / name
+        if protection.inspect_path(path) is None:
+            raise ValueError("snapshot is missing")
+        snapshot = _decode(read_private(path), "shared")
+        if pointer["sha256"] != snapshot.sha256 or pointer["retrieved_at"] != snapshot.data["retrieved_at"]:
+            raise ValueError("snapshot fingerprint mismatch")
+        return snapshot
+    except (ValueError, OSError, KeyError, TypeError, RecursionError) as exc:
+        raise StudyError(f"Invalid shared OpenRouter catalog: {exc}") from exc
+
+
+def publish(models, sources, *, targeted):
+    """Merge only after taking the lock so independent refreshes cannot lose each other."""
+    directory = _directory(create=True)
+    with protection.private_lock(directory / ".catalog.lock", busy="Model catalog is busy. Retry later."):
+        previous = current_snapshot() if targeted else None
+        now = datetime.now(timezone.utc)
+        stamp = now.isoformat(timespec="microseconds")
+        path = directory / f"openrouter-{now:%Y%m%dT%H%M%S.%fZ}.json"
+        rows = previous.data["models"].copy() if previous else {}
+        rows.update({key: value | {"retrieved_at": stamp} for key, value in models.items()})
+        data = {"format": 1, "retrieved_at": stamp, "sources": sources, "models": rows}
+        raw = (json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
+        write_new(path, raw)
+        pointer = {"file": path.name, "sha256": sha256(raw).hexdigest(), "retrieved_at": stamp}
+        replace_private(directory / "current", (json.dumps(pointer) + "\n").encode("utf-8"))
+        return path, data

@@ -10,6 +10,7 @@ from tests.manual.support import ManualCase
 from tests.providers.openrouter.test_model_catalog import CFG
 from tests.support import forbid_provider_key_reads
 from tests.support.openrouter import public_listing
+from vectorprobe.auth import protection
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.providers.openrouter import catalog
@@ -130,10 +131,12 @@ class UtilityOutputTests(ManualCase):
 
     def test_model_refresh_counts_public_requests_and_keeps_json_quiet(self):
         self.write(CFG)
-        snapshot = catalog.sidecar(self.path)
+        directory = protection.home_path() / "knowledge" / "catalog"
         with patch("vectorprobe.providers.openrouter.catalog.public_json", side_effect=public_listing().__getitem__) as fetch:
             text, err = self.invoke("refresh-models", self.path)
             self.assertEqual(fetch.call_count, 3)
+            self.assertFalse(catalog.sidecar(self.path).exists())
+            snapshot = directory / json.loads((directory / "current").read_bytes())["file"]
             stamp = json.loads(snapshot.read_bytes())["retrieved_at"]
             self.assertEqual(err, """  Call 1/3  received      model catalog
   Call 2/3  received      retention policies
@@ -150,10 +153,14 @@ OpenRouter catalog
 """)
             data = self.machine("refresh-models", self.path)
             self.assertEqual((data["models"], data["endpoints"]), (1, 3))
-            self.assertEqual(data["file"], str(snapshot))
+            self.assertNotEqual(data["file"], str(snapshot))
+            snapshot = Path(data["file"])
+            self.assertEqual(snapshot.parent, directory)
+            self.assertEqual(snapshot.name, json.loads((directory / "current").read_bytes())["file"])
             saved = snapshot.read_bytes()
             fetch.side_effect = OSError("offline")
             out, err = self.invoke("refresh-models", self.path, code=2)
             self.assertEqual(out, "")
             self.assertIn("Call 1/3  failed", err)
             self.assertEqual(saved, snapshot.read_bytes())
+            self.assertEqual(snapshot.name, json.loads((directory / "current").read_bytes())["file"])

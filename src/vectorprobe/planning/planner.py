@@ -3,10 +3,12 @@
 import hashlib
 import json
 from dataclasses import asdict, dataclass
+from functools import cache
 from itertools import product
 from typing import Iterable
 
 from ..execution.adapter import wire_request
+from ..knowledge import catalog as knowledge
 from ..providers.openrouter import catalog as gateway_catalog, pool as gateway_pool
 from ..configuration import search_locations
 from ..configuration.queries import provenance_fields
@@ -67,7 +69,7 @@ def research_digest(request: dict) -> str:
     if not isinstance(request, dict):
         raise ValueError("expected a saved request object")
     provenance = {"adapter", "sdk", "sdk_version", "capability_matrix", "capability_reason", "gateway_endpoint",
-                  "capability_source", "gateway_snapshot", "gateway_zdr", "gateway_candidates",
+                  "capability_source", "gateway_snapshot", "gateway_catalog", "gateway_zdr", "gateway_candidates",
                   "reasoning", "generation_policy", "request_timeout"}
     material = {key: value for key, value in request.items() if key not in provenance}
     location = material.pop("search_location", None)
@@ -177,33 +179,53 @@ def _gateway_targets(study, admitted):
         return {}
     saved = {}
     saved_zdr = set()
+    references = {}
     for cell in admitted.values():
         req = cell.request
         if req["provider"] == "openrouter":
+            references[req["model"]] = req.get("gateway_catalog")
             if facts := req.get("gateway_endpoint"):
                 saved[req["model"]] = facts
             if requires_zdr(req):
                 saved_zdr.add(req["model"])
+
+    # Read each source at most once per plan, even if a refresh publishes a new pointer meanwhile.
     path = gateway_catalog.sidecar(study.source_path) if study.source_path else None
-    catalog = None
+    current = cache(knowledge.current_snapshot)
+    local = cache(knowledge.local_snapshot)
+
+    def snapshot_for(model):
+        legacy = model in references and (references[model] or {}).get("origin", "sidecar") == "sidecar"
+        if legacy and path and path.exists():
+            return local(path, "sidecar")
+        shared = current()
+        if shared and model in shared.data["models"]:
+            return shared
+        if path and path.exists():
+            return local(path, "sidecar")
+        baseline = local(gateway_catalog.BUNDLED, "bundled")
+        if model in baseline.data["models"]:
+            return baseline
+        return shared or baseline
+
     selected = {}
     for target in targets:
         prior = saved.get(target.model)
         zdr = target.zdr if target.zdr is not None else target.model in saved_zdr
         if prior and not target.allow_fallbacks and (target.route is None or target.route == prior["tag"]):
-            facts = prior
-        else:
-            if catalog is None:
-                catalog = gateway_catalog.read_snapshot(path if path and path.exists() else gateway_catalog.BUNDLED)
-            route = target.route or (prior and prior["tag"])
-            if not route and not zdr and not catalog["models"].get(target.model, {}).get("endpoints"):
-                selected[target.model] = gateway_catalog.snapshot_source(catalog), False, None
-                continue
-            facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation,
-                                                    any(study.search), reasoning=study.reasoning, searches=study.search,
-                                                    options=target.search, reasoning_settings=target.reasoning_settings,
-                                                    rules=target.rules)
-        selected[target.model] = facts, zdr, catalog if target.allow_fallbacks else None
+            selected[target.model] = prior, zdr, None, references[target.model]
+            continue
+        listing = snapshot_for(target.model)
+        catalog = listing.data
+        route = target.route or (prior and prior["tag"])
+        if not route and not zdr and not catalog["models"].get(target.model, {}).get("endpoints"):
+            selected[target.model] = gateway_catalog.snapshot_source(catalog), False, None, listing.reference()
+            continue
+        facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation,
+                                                any(study.search), reasoning=study.reasoning, searches=study.search,
+                                                options=target.search, reasoning_settings=target.reasoning_settings,
+                                                rules=target.rules)
+        selected[target.model] = facts, zdr, catalog if target.allow_fallbacks else None, listing.reference()
     return selected
 
 
@@ -228,7 +250,9 @@ def _request(study, query, target, search, gateway, profile, assignment):
                 location["paired_profiles"] = paired
         request["search_location"] = location
     if gateway:
-        facts, zdr, _ = gateway
+        facts, zdr, _, reference = gateway
+        if reference:
+            request["gateway_catalog"] = reference
         if "tag" in facts:
             request.update(route=facts["tag"], gateway_endpoint=facts)
         else:

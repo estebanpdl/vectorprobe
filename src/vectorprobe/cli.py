@@ -78,8 +78,9 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     receipts.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     receipts.add_argument("--billing-evidence", type=Path, metavar="FILE.toml",
                           help="Apply dated Mistral billing evidence to the named attempts")
-    refresh_cmd = commands.add_parser("refresh-models", help="Save public OpenRouter endpoint facts beside the study")
-    refresh_cmd.add_argument("study", type=Path, metavar="STUDY.toml")
+    refresh_cmd = commands.add_parser("refresh-models", help="Update the shared OpenRouter endpoint catalog")
+    refresh_cmd.add_argument("study", type=Path, nargs="?", metavar="STUDY.toml",
+                             help="Fetch only the OpenRouter models in this study")
     keys = commands.add_parser("auth", help="Manage local provider keys", allow_abbrev=False)
     for subcommand in (export, project, receipts, refresh_cmd, keys):
         subcommand.add_argument("--json", action="store_true", help="Print the complete JSON report without progress")
