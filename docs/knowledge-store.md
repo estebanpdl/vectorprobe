@@ -74,8 +74,10 @@ vectorprobe knowledge forget --provider surface
 ```
 
 Export writes all observations to a new private file outside the application
-home. Catalog files and credentials stay on the source machine. Import only
-files you trust. Vectorprobe validates the batch, merges new observations and
+home. Keep the exchange file and its parent outside that directory. Use a
+regular file with no links or junctions in its path. Catalog files and
+credentials stay on the source machine. Import only files you trust.
+Vectorprobe validates the batch, merges new observations and
 adds the file's SHA-256 digest and import time to their provenance. Repeating
 an import adds no duplicates. Conflicting records for the same receipt and
 time fail the import.

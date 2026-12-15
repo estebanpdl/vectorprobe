@@ -214,24 +214,44 @@ def record_manual(study_id, run_id, revisions):
 
 def _exchange_path(path):
     path = protection.local_path(Path(path).absolute())
-    if path.is_relative_to(protection.home_path()):
+    home = protection.home_path().resolve()
+    if path.resolve().is_relative_to(home):
+        raise StudyError("Use an exchange file outside the application home")
+    # The destination itself need not exist. Check its actual directory before
+    # creating it, including when the input uses a different directory alias.
+    parent = path.parent.resolve(strict=True)
+    if parent.is_relative_to(home):
         raise StudyError("Use an exchange file outside the application home")
     info = protection.inspect_path(path)
     if info is not None and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
         raise StudyError("Expected a regular, unlinked exchange file")
-    return path
+    return parent / path.name, info
+
+
+def _read_exchange(path):
+    source, expected = _exchange_path(path)
+    if expected is None:
+        raise StudyError("Knowledge exchange file is missing")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(source, flags), "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        _, current = _exchange_path(source)
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or current is None
+                or not os.path.samestat(expected, opened) or not os.path.samestat(current, opened)):
+            raise StudyError("Knowledge exchange file changed while opening")
+        return stream.read()
 
 
 def export_file(path):
-    target = _exchange_path(path)
     rows = read()
     payload = {"version": 1, "exported_at": timestamp(), "observations": rows}
+    target, _ = _exchange_path(path)
     write_new(target, (canonical(payload) + "\n").encode("utf-8"))
     return len(rows)
 
 
 def import_file(path):
-    raw = _exchange_path(path).read_bytes()
+    raw = _read_exchange(path)
     try:
         data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_json_object)
         _require(isinstance(data, dict) and data.keys() == {"version", "exported_at", "observations"})
