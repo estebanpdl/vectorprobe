@@ -42,10 +42,13 @@ The scheduler can retry a structured rate-limit or overload rejection received b
 | Received evidence | Automatic retry or explicit action |
 | --- | --- |
 | HTTP 429 with a temporary rate-limit reason, including an upstream shared-pool rejection | Automatic within the attempt limit when the evidence checks pass. A documented, wholly unbilled rejection retains its billing evidence. An unsettled rejection keeps its finite maximum open. |
-| HTTP 503/529 with a structured overload or busy reason, or an equivalent received gRPC status with a rate/busy reason | Same checks. A generic unavailable response alone cannot establish a bounded pre-content rejection. |
+| HTTP 503/529 with a consistent overload or busy reason, or an equivalent received gRPC status with a rate/busy reason | Same checks. A generic unavailable response alone cannot establish a bounded pre-content rejection. |
+| A transient status combined with hard or daily quota wording, a terminal error code or type, or a policy rejection | The attempt stays transient and does not block matching cells. Automatic retry requires verified evidence that the whole attempt was unbilled, even when the maximum charge is known. |
 | A charge, any usage counts, partial content, conflicting or missing gateway route evidence, or an unknown maximum | Requires operator action. An uncertain transient receipt can be selected with `resume --resend-unknown`. A settled charge needs a separately authorized request. |
-| Hard or daily quota, credit exhaustion, permission errors or HTTP 402 | Terminal. Resolve the cause before authorizing another request. |
+| Hard or daily quota, credit exhaustion, permission errors or HTTP 402 without a conflicting transient status | Terminal. Resolve the cause before authorizing another request. |
 | A 2xx response carrying an error with the explicit code or type `content_policy_violation` or `image_content_policy_violation` | Terminal. The outcome is `received_error` with the actual HTTP status. |
+
+For example, if HTTP 503 reports both overload and a daily quota error with billing unresolved, plain `resume` sends nothing for that cell. Check the original receipt before using `resume --resend-unknown`. The replacement links to the first attempt, whose possible charge remains open.
 
 A retry uses the later of the server's delay and a backoff starting at one second, doubling with each attempt to 60 seconds. Jitter adds up to 25% of the backoff, capped at one second. At most 300 seconds of a rate-limit delay can be waited out in one invocation. A larger server minimum stays on disk for a later resume. The campaign retry window also applies. Three consecutive rate-limit or overload rejections pause the serving route for at least 300 seconds, or longer if the server requires it. The runner reports the pause and can continue on other routes. Resume after the recorded time to continue.
 

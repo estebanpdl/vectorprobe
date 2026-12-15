@@ -129,6 +129,86 @@ class RateLimitTests(StudyCase):
                 self.assertFalse(attempt["outcome"]["safe_to_retry"])
                 self.assertEqual(attempt["cost_usd"], "0.01" if charge else None)
 
+    def test_conflicting_unavailable_receipt_requires_explicit_resend(self):
+        busy = {"code": "server_is_overloaded"}
+        quota = {"type": "invalid_request_error", "message": "Daily quota exceeded."}
+        cases = [
+            ("mixed", {"error": busy | quota}),
+            ("no overload code", {"error": quota | {"code": "invalid_request_error"}}),
+            ("terminal type", {"error": busy | {"type": "permission_error"}}),
+            ("terminal code", {"error": {"code": "invalid_api_key", "type": "overloaded_error"}}),
+            ("daily quota", {"error": busy | {"message": "Daily quota exceeded."}}),
+            ("hard quota", {"error": busy | {"message": "Hard quota exceeded."}}),
+            ("policy code", {"error": {"code": "image_content_policy_violation", "type": "overloaded_error"}}),
+            ("policy envelope", {"error": busy, "error_type": "content_policy_violation"}),
+        ]
+        for i, (name, body) in enumerate(cases):
+            with self.subTest(name):
+                config = CONFIG.replace("observations", f"mixed-{i}") + "[operations]\nmax_attempts=2\nmax_in_flight=1\n"
+                plan, directory = self.campaign(config)
+                dispatch = Mock(return_value=report(body, 503))
+                publish(plan, fake_transport, silent, dispatch=dispatch, clock=self.clock)
+                dispatch.assert_called_once()
+                resume(directory, fake_transport, silent, dispatch=dispatch, clock=self.clock)
+                dispatch.assert_called_once()
+                first, = records(directory, "attempts.jsonl")
+                self.assertEqual(first["outcome"]["error_class"], "transient")
+                self.assertFalse(first["outcome"]["safe_to_retry"])
+                self.assertEqual((first["raw_response"], first["billing_evidence"], first["exposure"]),
+                                 (body, None, "unresolved"))
+                if name == "no overload code":
+                    self.assertNotIn("retry_policy", first["outcome"])
+                else:
+                    self.assertEqual(first["outcome"]["retry_policy"]["decision"],
+                                     "terminal signal requires unbilled evidence")
+                dispatch.return_value = report(http_body("openai", False), 200)
+                counts = resume(directory, fake_transport, silent, dispatch=dispatch, clock=self.clock, resend=True)[1]
+                self.assertEqual(counts, {"answered": 1})
+                self.assertEqual(dispatch.call_count, 2)
+                original, replacement = records(directory, "attempts.jsonl")
+                self.assertEqual(original, first)
+                self.assertEqual((replacement["admission_reason"], replacement["resend_of_attempt_id"]),
+                                 ("resend_received_error", first["attempt_id"]))
+                outstanding, = records(directory)[0]["outstanding_exposure"]
+                self.assertEqual((outstanding["attempt_id"], outstanding["state"]), (first["attempt_id"], "unresolved"))
+
+    def test_conflict_checks_transport_status_and_billing_scope_independently(self):
+        grpc = {"reason": "provider_busy", "message": "Daily quota exceeded."}
+        outcome = received_error("xai", None, grpc, grpc_status="UNAVAILABLE")
+        self.assertEqual((outcome["error_class"], outcome["pressure_reason"]), ("transient", "provider_busy"))
+        self.assertTrue(outcome["terminal_signal"])
+        self.assertFalse(outcome["safe_to_retry"])
+
+        gemini = {"error": {"code": 500, "status": "INTERNAL", "message": "Daily quota exceeded."}}
+        confirmed = received_error("gemini", 500, gemini)
+        self.assertEqual(confirmed["billing_evidence"]["kind"], "documented_unbilled")
+        self.assertTrue(confirmed["safe_to_retry"])
+        for search, response in ((True, gemini), (False, gemini | {"usageMetadata": {"promptTokenCount": 1}})):
+            unconfirmed = received_error("gemini", 500, response, search_requested=search)
+            self.assertEqual(unconfirmed["error_class"], "transient")
+            self.assertIsNone(unconfirmed["billing_evidence"])
+            self.assertFalse(unconfirmed["safe_to_retry"])
+
+    def test_ordinary_overload_and_confirmed_unbilled_conflict_can_retry(self):
+        busy = {"code": "server_is_overloaded", "message": "Provider is busy."}
+        mixed = busy | {"type": "invalid_request_error", "message": "Daily quota exceeded."}
+        unbilled = {"kind": "documented_unbilled", "scope": "entire attempt", "source": "fixture statement"}
+        for name, error, billing, exposure, decision in (
+            ("busy", busy, None, "unresolved", "bounded open exposure"),
+            ("confirmed", mixed, unbilled, "uncharged", "confirmed uncharged"),
+        ):
+            with self.subTest(name):
+                plan, directory = self.campaign(CONFIG.replace("observations", name) + "[operations]\nmax_attempts=2\n")
+                rejected = report({"error": error}, 503) | {"billing_evidence": billing}
+                dispatch = Mock(side_effect=[rejected, report(http_body("openai", False), 200)])
+                self.assertEqual(publish(plan, fake_transport, silent, dispatch=dispatch, clock=self.clock), {"answered": 1})
+                self.assertEqual(dispatch.call_count, 2)
+                first, second = records(directory, "attempts.jsonl")
+                self.assertEqual((first["billing_evidence"], first["exposure"]), (billing, exposure))
+                self.assertTrue(first["outcome"]["safe_to_retry"])
+                self.assertEqual(first["outcome"]["retry_policy"]["decision"], decision)
+                self.assertEqual((second["ordinal"], second["admission_reason"]), (2, "retry"))
+
     def test_native_busy_honors_header_and_allowance_across_invocations(self):
         plan, directory = self.campaign(CONFIG + "[operations]\nmax_attempts=2\nretry_window_seconds=600\n")
         busy = {"error": {"code": "server_is_overloaded"}}
