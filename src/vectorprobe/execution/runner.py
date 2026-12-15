@@ -140,7 +140,8 @@ class Scheduler:
         job, work = self.running.pop(future)
         self.active[job.provider] -= 1
         future.result()
-        status = attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter, self.mode)
+        status = attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter, self.mode,
+                                 self.campaign.rejections)
         if self.on_finish:
             self.on_finish(job, status)
         key = rate_limits.route_key(job.cell.request)
@@ -167,6 +168,8 @@ class Scheduler:
                         break
                     work, queued = pending.popleft()
                     job = self.campaign.jobs[work.job_id]
+                    if work.reason == "initial" and self.campaign.rejections.reason(job.cell):
+                        continue
                     limit = self.policy["providers"][job.provider]["max_in_flight"]
                     now = self.clock.now()
                     if not self.check_route(job, now):
@@ -203,7 +206,8 @@ class Scheduler:
 
 
 def _work(db, campaign, ids, *, resend=False):
-    return [work for job_id in ids if (work := attempts.eligible(db, campaign.jobs[job_id], resend=resend))]
+    return [work for job_id in ids if not campaign.rejections.reason(campaign.jobs[job_id].cell)
+            and (work := attempts.eligible(db, campaign.jobs[job_id], resend=resend))]
 
 
 def _verify_work(campaign, selected):
@@ -231,7 +235,7 @@ def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=
         credentials = {}
         if view.transport == "direct":
             credentials = required_credentials(c.request["provider"] for c in view.additions
-                                               if c.admission.capability == "supported")
+                                               if view.dispatchable(c))
         enable_wal(db)
         upgrade(db, view.transport)
         admit(db, plan, campaign, view, clock.now(), fault)

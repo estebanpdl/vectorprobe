@@ -164,18 +164,21 @@ def proposal_report(command, plan, view):
     coordinates = {c.admission.coordinate for c in plan.cells}
     proposed = [c for c in view.cells if c.admission.coordinate in coordinates]
     data = _base(command, study.id, plan.run_id, view.transport, (c.request for c in proposed))
-    coverage = Counter(c.admission.capability for c in proposed)
+    coverage = Counter()
     new_ids = {c.admission.job_id for c in view.additions}
     existing = Counter(c.request["web_search"] for c in view.cells if c.admission.job_id not in new_ids)
-    locations, unavailable = Counter(), {}
+    locations, unavailable, unconfirmed = Counter(), {}, {}
     for cell in proposed:
-        status = cell.admission.capability
+        rejection = view.rejections.reason(cell)
+        status = "unsupported" if rejection else cell.admission.capability
+        coverage[status] += 1
         profile = (cell.request.get("search_location") or {}).get("profile")
         if study.search_location is not None:
             locations[(profile or "none") if cell.request["web_search"] else None, status] += 1
         if status != "supported":
-            reason = cell.request.get("capability_reason") or "No offline mapping"
-            group_issue(unavailable, cell.request, cell.admission.language, status, reason)
+            reason = rejection or cell.request.get("capability_reason") or "No offline mapping"
+            groups = unconfirmed if status == "unverified" and cell.dispatchable else unavailable
+            group_issue(groups, cell.request, cell.admission.language, status, reason)
     data.update(
         matrix=dict(cells=len(plan.cells), queries=len(study.queries), models=len(study.targets),
                     search_conditions=len(study.search), repetitions=study.repetitions,
@@ -185,13 +188,15 @@ def proposal_report(command, plan, view):
         capabilities={s: coverage[s] for s in ("supported", "unsupported", "unverified")},
         locations=[dict(profile=p, status=s, count=n) for (p, s), n in locations.items()],
         unavailable=list(unavailable.values()),
+        unconfirmed=list(unconfirmed.values()),
         groups_by_cause=groups_by_cause(unavailable.values()),
-        eligible_calls=sum(c.admission.capability == "supported" for c in view.additions),
+        eligible_calls=sum(view.dispatchable(c) for c in view.additions),
+        unverified_calls=sum(c.admission.capability == "unverified" and view.dispatchable(c) for c in view.additions),
     )
     if command != "validate":
         def priced(cells):
             for cell in cells:
-                if cell.admission.capability == "supported":
+                if view.dispatchable(cell):
                     yield cell.request, snapshot(view.budget["catalog"], cell.request)
 
         items = [("new", *pair) for pair in priced(view.additions)]

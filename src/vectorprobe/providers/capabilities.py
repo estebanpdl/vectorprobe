@@ -7,7 +7,7 @@ from ..configuration.schema import StudyError
 from ..configuration.search_locations import qualification
 from ..configuration.settings import ENDPOINTS
 
-MATRIX_VERSION = "2026-11-26.6"
+MATRIX_VERSION = "2026-12-15.1"
 ANTHROPIC_SEARCH = "web_search_20250305"
 DIRECT_MAPPING = "The direct mapping requires its default endpoint, API version and route"
 LEGACY_OPENAI = "openai-responses-fixture/1"
@@ -58,27 +58,35 @@ def assess(request):
         return "unverified", "No offline mapping for this provider"
     if endpoint_conflicts(request):
         return "unsupported", DIRECT_MAPPING
-    if issue := qualification(request):
-        return issue
+    location = qualification(request)
+    if location and location[0] == "unsupported":
+        return location
     eligibility = request.get("reasoning", {}).get("eligibility")
-    if eligibility:
+    if eligibility and eligibility["status"] == "unsupported":
         return eligibility["status"], eligibility["reason"]
     generation = effective_generation(request)
-    unverified = sorted(generation.keys() - CONTROLS[provider])
-    if unverified:
-        return "unverified", "Generation settings outside the fixture matrix: " + ", ".join(unverified)
     try:
         check_generation(provider, request["model"], generation)
     except StudyError as exc:
         return "unsupported", str(exc)
+    unverified = sorted(generation.keys() - CONTROLS[provider])
+    if unverified:
+        return "unverified", "Generation settings outside the fixture matrix: " + ", ".join(unverified)
     if provider == "openrouter":
         try:
             gateway_search.validate_options(request.get("search_options", {}), "search")
-            gateway_catalog.request_endpoint(request)
+            facts = gateway_catalog.request_endpoint(request)
         except StudyError as exc:
-            return ("unverified" if "unverified" in str(exc) else "unsupported"), str(exc)
+            return "unsupported", str(exc)
+        if request["web_search"]:
+            if issue := gateway_search.check_native(facts, request["model"], request.get("search_options", {})):
+                return "unverified", issue
     if issue := search_tool_issue(request):
         return "unsupported", issue
+    if location:
+        return location
+    if eligibility:
+        return eligibility["status"], eligibility["reason"]
     return "supported", "Request mapping qualified with offline fixtures"
 
 

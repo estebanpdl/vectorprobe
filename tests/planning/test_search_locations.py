@@ -82,9 +82,13 @@ class SearchLocationTests(StudyCase):
                 self.assertEqual(plan.cells[0], off)
                 for cell, fields in zip(plan.cells[1:], ({"country": "CO"}, CITY), strict=True):
                     self.assertEqual(cell.request["search_location"]["fields"], fields)
-                    if provider in {"gemini", "mistral", "openrouter"}:
+                    if provider in {"gemini", "mistral"}:
                         self.assertIsNone(cell.request["wire"])
-                        self.assertEqual(cell.admission.capability, "unverified" if provider == "openrouter" else "unsupported")
+                        self.assertEqual(cell.admission.capability, "unsupported")
+                    elif provider == "openrouter":
+                        self.assertEqual(cell.admission.capability, "unverified")
+                        tool, = cell.request["wire"]["tools"]
+                        self.assertEqual(tool["parameters"]["user_location"], {"type": "approximate", **fields})
                     else:
                         tool, = cell.request["wire"]["tools"]
                         if provider == "xai":
@@ -241,9 +245,11 @@ class SearchLocationTests(StudyCase):
         unpaired = compile_plan(self.study(spec))
         self.assertEqual([c.admission.capability for c in unpaired.cells], ["supported", "unverified"])
         missing = compile_plan(self.study(spec.replace('["none","city"]', '["city"]')))
-        never = Mock(side_effect=AssertionError("unexpected dispatch"))
-        self.assertEqual(publish(missing, never, silent, dispatch=never), {"unverified": 1})
-        never.assert_not_called()
+        send = Mock(side_effect=fake_transport)
+        self.assertEqual(publish(replace(missing, study=replace(missing.study, transport="fake")), send, silent),
+                         {"answered": 1})
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[0]["tools"][0]["parameters"]["user_location"], {"type": "approximate", **CITY})
         with patch.dict(search_locations.NATIVE_LOCATION_PROFILES, {(MODEL, PREFERRED): {tuple(sorted(CITY.items()))}}):
             plan = compile_plan(self.study(spec.replace('id = "canopy"', 'id = "qualified"')))
             neutral, named = (c.request for c in plan.cells)
@@ -254,7 +260,7 @@ class SearchLocationTests(StudyCase):
             self.assertEqual(named["wire"]["tools"][0]["parameters"]["user_location"], {"type": "approximate", **CITY})
             auto = compile_plan(self.study(spec.replace('engine="native"', 'engine="exa"').replace('id = "canopy"', 'id = "auto"')))
             self.assertEqual([c.admission.capability for c in auto.cells], ["supported", "unverified"])
-            self.assertIsNone(auto.cells[1].request["wire"])
+            self.assertEqual(auto.cells[1].request["wire"]["tools"][0]["parameters"]["engine"], "exa")
         for engines, disposition in ((["exa", "exa"], "excluded_non_native"), (["native"], "localized_request"),
                                      ([], "engine_uncertain"), (["unrecognized"], "engine_uncertain")):
             body = {"usage": {"server_tool_use_details": {"web_search_requests": 2}},
@@ -279,7 +285,7 @@ class SearchLocationTests(StudyCase):
         non_native = spec.replace("allow_fallbacks=true", "allow_fallbacks=false").replace(
             "web_search=[true]", "web_search=[false,true]").replace('id = "canopy"', 'id = "non-native"')
         self.assertEqual([c.admission.capability for c in compile_plan(self.study(non_native)).cells],
-                         ["supported", "unsupported", "unverified"])
+                         ["supported", "unsupported", "unsupported"])
 
     def test_search_echo_action_conflict_and_dated_neutral_basis(self):
         neutral, named = (c.request for c in compile_plan(self.study(

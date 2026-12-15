@@ -86,6 +86,23 @@ def _manual_budget(model, generation, origins):
     return None
 
 
+def _generic_action(provider, enabled, generation):
+    """Apply an explicit arm using the adapter's controls without inferring a model default."""
+    if provider == "openrouter":
+        return "gateway_enabled" if enabled else "gateway_disabled"
+    if provider == "anthropic":
+        if enabled and "thinking_budget" in generation:
+            return "manual"
+        return "adaptive" if enabled else "disabled"
+    if provider == "gemini":
+        if enabled and "thinking_level" in generation:
+            return "omit"
+        return "dynamic" if enabled else "zero"
+    effort = "high" if provider == "mistral" else "medium"
+    generation.setdefault("reasoning_effort", effort if enabled else "none")
+    return "omit"
+
+
 def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
     provider, model = request["provider"], request["model"]
     generation = request["generation"].copy()
@@ -99,16 +116,28 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
     scoped = scoped or {}
     action = modes.action(assignment, scoped)
     enabled = modes.default_enabled if assignment is None else assignment
+    uncertain = action == "unverified"
+    if uncertain:
+        action = _generic_action(provider, assignment, generation)
     issue = None
-    if action in ("unsupported", "unverified"):
+    if action == "unsupported":
         detail = "default-effort enablement" if assignment else "disabled mode"
         issue = (action, f"{model}: {detail} is {action} on this endpoint")
-        if action == "unsupported" and assignment and modes.default_effort == "none":
+        if assignment and modes.default_effort == "none":
             issue = (action, f"{model} defaults to none. Enabling reasoning requires an explicit non-default effort.")
     if provider == "anthropic" and not issue:
         _required_output(request, entry, generation, origins)
     if assignment is not None and not issue:
-        conflict = modes.conflict(generation, provider, assignment, action, scoped)
+        if uncertain:
+            # A supplied on value need only enable reasoning when no default is known.
+            effort = generation.get("reasoning_effort")
+            conflict = None
+            if ((effort is not None and (effort != "none") != assignment)
+                    or ("thinking_budget" in generation and (generation["thinking_budget"] != 0) != assignment)
+                    or ("thinking_level" in generation and not assignment)):
+                conflict = "Generation settings conflict with the reasoning assignment"
+        else:
+            conflict = modes.conflict(generation, provider, assignment, action, scoped)
         if conflict:
             issue = ("unsupported", conflict)
     if assignment is None:
@@ -166,8 +195,9 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
             capture = {"use_encrypted_content": True}
         elif modes.visibility == "gateway" and model.startswith("openai/") and "reasoning" in facts.get("parameters", []):
             capture = {"reasoning.summary": "auto"}
+    assignment_origin = "generic provider control" if uncertain else "documented assignment"
     for key in generation:
-        origins.setdefault(key, "documented assignment")
+        origins.setdefault(key, assignment_origin)
     for key in ("max_output_tokens", "reasoning_effort", "thinking_budget"):
         origins.setdefault(key, "omitted")
     requested = "provider_default" if assignment is None else "on" if assignment else "off"
@@ -183,7 +213,7 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
             origin = None
         if key == "thinking.type" and action == "manual" and "thinking_budget" in request["generation"]:
             origin = "enabled by explicit TOML budget"
-        control_origins[key] = origin or ("documented provider default" if assignment is None else "documented assignment")
+        control_origins[key] = origin or ("documented provider default" if assignment is None else assignment_origin)
     capture_origin = "requested" if capture else "automatic" if enabled and modes.visibility in ("gateway", "automatic") else None
     reasoning = {"requested": requested, "effective_enabled": enabled, "provider_default": default,
                  "controls": controls, "origins": control_origins, "capture": capture, "capture_origin": capture_origin,
@@ -194,5 +224,7 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
                          "retrieved": entry.get("retrieved"), "manual_budget_source": MANUAL_SOURCE if action == "manual" else None}
     if issue:
         reasoning["eligibility"] = {"status": issue[0], "reason": issue[1]}
+    elif uncertain or (provider == "mistral" and modes.visibility is None and "reasoning_effort" in generation):
+        reasoning["eligibility"] = {"status": "unverified", "reason": f"{model}: reasoning control not confirmed"}
     return {"reasoning": reasoning, "generation_policy": generation_policy,
             "request_timeout": _timeout(request, entry, generation, enabled, timeout)}

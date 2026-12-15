@@ -71,4 +71,4 @@ def check_native(facts, model, options):
     if support is False:
         raise StudyError("The selected endpoint does not support native web search")
     if support is None:
-        raise StudyError("Native web search is unverified for this endpoint. Refresh the model snapshot")
+        return "Native web search is unverified for this endpoint. Refresh the model snapshot"

@@ -260,8 +260,8 @@ models = ["claude-sonnet-5-5", "claude-opus-5-5"]
 models = ["gpt-6.2-sol"]
 [providers.gemini]
 models = ["gemini-4-neon", "gemini-4-argon", "gemini-4-hydrogen"]
-[providers.openrouter]
-models = ["test/a", "test/b", "test/c", "test/d", "test/e", "test/f"]
+[providers.mistral]
+models = ["test-a", "test-b", "test-c", "test-d", "test-e", "test-f"]
 """)
         for verb in ("validate", "estimate", "run", "resume"):
             with self.subTest(verb=verb):
@@ -269,15 +269,20 @@ models = ["test/a", "test/b", "test/c", "test/d", "test/e", "test/f"]
                 self.assertIn("11 unsupported cells in 6 groups (largest 5 shown)", text)
                 self.assertNotIn("claude-sonnet-5-5", text)
                 self.assertIn("1 unsupported cell in 1 more group", text)
-                self.assertIn("12 unverified cells in 6 groups (largest 5 shown)", text)
-                self.assertIn("2 cells   openrouter/test/a   not yet verified: OpenRouter model test/a "
-                              "is absent from the snapshot. Use refresh-models STUDY.toml\n", text)
+                self.assertNotIn("not yet verified", text)
+                if verb != "resume":
+                    self.assertIn("12 cells will be attempted (capability not confirmed)", text)
+                if verb in ("run", "resume"):
+                    self.assertIn("12 cells attempted in this campaign", text)
                 self.assertNotIn("provider:", text)
-                self.assertIn("2 unverified cells in 1 more group", text)
                 self.assertEqual(text.count(f"all groups: {self.report(verb)}"), 1)
                 data = json.loads(self.report(verb).read_bytes())
-                self.assertEqual(len(data["unavailable"]), 23)
-                self.assertEqual([g["count"] for g in data["groups_by_cause"]], [2] * 5 + [1] + [2] * 6)
+                self.assertEqual(len(data["unavailable"]), 11)
+                self.assertEqual([g["count"] for g in data["groups_by_cause"]], [2] * 5 + [1])
+                if verb != "resume":
+                    self.assertEqual(len(data["unconfirmed"]), 12)
+                    self.assertEqual(data["capabilities"], dict(supported=1, unsupported=11, unverified=12))
+                    self.assertEqual(data["eligible_calls"], 13)
 
     def test_distinct_restrictions_and_generation_controls(self):
         cases = [
@@ -333,7 +338,8 @@ country = "CO"
 
     def test_unidentified_skip_and_refusal_are_not_attributed_to_search(self):
         self.write(BASE + ROW + "[run]\nweb_search=[true]\n")
-        with patch("vectorprobe.planning.planner.assess", return_value=("unverified", "No offline mapping")):
+        placeholder = dict(adapter="unimplemented/1", operation=None, wire=None, capability_reason="No offline mapping")
+        with patch("vectorprobe.planning.planner.offline_mapping", return_value=placeholder):
             text, _ = self.cli("validate")
             item, = self.check_json("validate")["unavailable"]
         self.assertIn("1 cell   openai/gpt-6-luna   not yet verified: No offline mapping\n", text)

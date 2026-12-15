@@ -65,6 +65,8 @@ class ReasoningCampaignTests(StudyCase):
         for provider, model, expected in cases:
             with self.subTest(model=model):
                 cfg = study_text(provider, model, [False, True], f'key="{provider}-{model}"\nweb_search=[false,true]')
+                if provider == "anthropic":
+                    cfg += "\n[defaults.generation]\nmax_output_tokens=4096"
                 plan = compile_plan(self.study(cfg))
                 sends = Mock(side_effect=fake_transport)
                 publish(plan, sends, silent)
@@ -73,7 +75,7 @@ class ReasoningCampaignTests(StudyCase):
                 for row in rows:
                     mode = row["reasoning_requested"]
                     self.assertEqual(row["capability"], expected[mode])
-                    self.assertEqual(row["attempt_count"], int(expected[mode] == "supported"))
+                    self.assertEqual(row["attempt_count"], int(expected[mode] != "unsupported"))
                     self.assertEqual(row["reasoning"]["requested"], "on" if mode else "off")
                     if not row["attempt_count"]:
                         self.assertEqual(row["reasoning"]["observed"], "not_applicable")

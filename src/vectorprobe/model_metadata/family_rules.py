@@ -23,7 +23,7 @@ def check_generation(provider, model, values):
     if effort is not None and provider == "mistral":
         from .reasoning_modes import model_modes
         modes = model_modes(provider, model)
-        if (modes.visibility is None or effort not in {"none", "high"}
+        if (effort not in {"none", "high"}
                 or (effort == "none" and modes.off == "unsupported")):
             raise StudyError(f"No established reasoning_effort mapping for {model}")
     elif effort is not None and provider not in {"openai", "xai", "openrouter"}:

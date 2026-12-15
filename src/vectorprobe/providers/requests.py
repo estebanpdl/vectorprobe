@@ -45,7 +45,7 @@ def prepare(request, *, check_matrix=True):
     options = search_settings(request.get("search_options", {}), provider, "search")
     if check_matrix or provider in ("xai", "mistral", "openrouter"):
         capability, reason = assess(request)
-        if capability != "supported":
+        if capability == "unsupported":
             raise StudyError(reason)
     if provider == "xai":
         from .xai.rpc import arguments

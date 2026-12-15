@@ -1,6 +1,6 @@
 """Compare proposals to saved research plans and atomically admit compatible work."""
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 import json
 from pathlib import Path
 
@@ -9,6 +9,7 @@ from ..planning.conditions import capability_error
 from .adapter import wire_request
 from ..reporting.export_schema import EXPORT_SCHEMA_VERSION
 from .journal import check_directory, connect, encode, require_dispatch
+from .rejections import RejectedControls
 from ..planning.planner import Admission, Cell, Comparison, Coordinate, ReasoningCoordinate, Plan, campaign_id, compare_cells, job_identity, research_digest
 from ..accounting.pricing import load_catalog, snapshot
 from ..providers.capabilities import LEGACY_OPENAI
@@ -54,7 +55,7 @@ def verify_cell(cell: Cell, *, active: bool):
         (isinstance(coord, ReasoningCoordinate) and request.get("reasoning", {}).get("requested")
          != ("on" if coord.reasoning_requested else "off"))):
         raise StudyError(f"Saved request digest or coordinate mismatch for {admission.job_id}")
-    if active and admission.capability == "supported":
+    if active and cell.dispatchable:
         mapping = planner.offline_mapping(request)
         if (mapping["wire"] is None or encode(mapping["wire"]) != encode(request["wire"]) or
                 mapping["operation"] != request["operation"]):
@@ -84,6 +85,7 @@ class Campaign:
     jobs: dict[str, Job]
     revision: int
     manifest: dict
+    rejections: RejectedControls = field(default_factory=RejectedControls)
 
 
 def read_campaign(db, expected_run: str | None = None) -> Campaign:
@@ -116,7 +118,7 @@ def read_campaign(db, expected_run: str | None = None) -> Campaign:
         spec = planner.digest("spec", [job.cell.admission.identity_fields() for job in jobs.values()])
         if encode(active_cells) != encode(manifest["cells"]) or spec != latest["spec_digest"]:
             raise StudyError("Saved jobs disagree with the admitted revision")
-        return Campaign(jobs, latest["revision"], manifest)
+        return Campaign(jobs, latest["revision"], manifest, RejectedControls.load(db, jobs))
     except (KeyError, TypeError, ValueError) as exc:
         if isinstance(exc, StudyError):
             raise
@@ -135,7 +137,7 @@ def pin_legacy_prices(db, campaign):
     with db:
         db.execute("""INSERT INTO revisions SELECT ?, spec_digest, ?, ? FROM revisions WHERE revision=?""",
                    (revision, planner.digest("manifest", manifest), encode(manifest), campaign.revision))
-    return Campaign(campaign.jobs, revision, manifest)
+    return replace(campaign, revision=revision, manifest=manifest)
 
 
 @dataclass
@@ -148,6 +150,10 @@ class Preview:
     previous_cap: str | None
     budget: dict
     balance: Balance
+    rejections: RejectedControls
+
+    def dispatchable(self, cell):
+        return cell.dispatchable and not self.rejections.reason(cell)
 
 
 def _upgrade_allowed(db, job: Job, proposed: Cell) -> bool:
@@ -165,10 +171,10 @@ def _upgrade_allowed(db, job: Job, proposed: Cell) -> bool:
             material["search_location"] = (location["profile"], location["fields"])
         return material
     if (old.request["adapter"] != "unimplemented/1" or old.admission.capability != "unverified" or
-            proposed.admission.capability != "supported" or proposed.request["adapter"] == "unimplemented/1" or
+            not proposed.dispatchable or proposed.request["adapter"] == "unimplemented/1" or
             intent(old.request) != intent(proposed.request) or
             replace(old.admission, request_digest=proposed.admission.request_digest,
-                    capability="supported") != proposed.admission):
+                    capability=proposed.admission.capability) != proposed.admission):
         return False
     evidence = db.execute("""SELECT 1 FROM attempts WHERE job_id=?
                              UNION ALL SELECT 1 FROM exposures WHERE job_id=? LIMIT 1""", (job.id, job.id))
@@ -245,7 +251,7 @@ def compare(plan: Plan, campaign: Campaign, db=None, *, budget=None) -> Preview:
                 and "eligibility" not in cell.request.get("reasoning", {}) and not qualification(cell.request)
                 and not (plan.study.search_location and cell.request["web_search"])):
             status, reason = planner.assess(cell.request)
-            if status != "supported":
+            if status == "unsupported":
                 raise capability_error(cell.request, status, reason)
         if job is not None and _target(cell.request) in legacy_targets and job.cell.request["adapter"] == LEGACY_OPENAI:
             cell = _legacy_openai_cell(cell, existing=job is not None)
@@ -274,7 +280,8 @@ def compare(plan: Plan, campaign: Campaign, db=None, *, budget=None) -> Preview:
     _check_location_growth(active.values(), additions)
     previous = campaign.manifest.get("policy", {}).get("budget", {})
     return Preview(comparison, additions, upgrades, [*active.values(), *additions], mode,
-                   previous.get("max_usd"), proposed_budget(plan, previous) if budget is None else budget, balance(db))
+                   previous.get("max_usd"), proposed_budget(plan, previous) if budget is None else budget,
+                   balance(db), campaign.rejections)
 
 
 def preview(plan: Plan) -> Preview:

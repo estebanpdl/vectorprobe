@@ -156,9 +156,11 @@ def _plan_summary(data, path=None):
             attention.append(("Existing", "All proposed cells are already present."))
     rows.append(("Transport", "offline fixture" if data["transport"] == "fake" else "direct"))
     groups = data.get("groups_by_cause", [])
-    if groups:
+    if groups or data.get("unconfirmed"):
         rows.append(("Coverage", ", ".join(f"{n} {s}" for s, n in data["capabilities"].items() if n)))
         attention.extend(_condition_rows(groups))
+    if n := data.get("unverified_calls"):
+        attention.append(("Planned", f"{n} {'cell' if n == 1 else 'cells'} will be attempted (capability not confirmed)"))
     if "pricing" in data:
         _cost_rows(data, rows, attention)
     attention.extend(("Warning", message) for message in data["warnings"])
@@ -206,6 +208,8 @@ def _result_summary(data, directory, detail, warning, rejections=()):
     counts = result["counts"]
     rows = [("Cells", ", ".join(f"{n} {_status(s, n)}" for s, n in counts.items())),
             ("This command", _calls(result["calls"]))]
+    if n := result.get("unverified_attempted"):
+        rows.append(("Unverified", f"{n} {'cell' if n == 1 else 'cells'} attempted in this campaign"))
     if data["transport"] == "fake":
         rows.append(("Fixture spend", "USD 0"))
     else:
@@ -263,6 +267,7 @@ class CampaignReport:
     def __init__(self, as_json):
         self.as_json = as_json
         self.calls = 0
+        self.unverified_attempted = 0
         self.stops = []
         self.issues = {}
         self.rejections = {}
@@ -310,6 +315,8 @@ class CampaignReport:
         self.stops.append(dict(job_id=job_id, reason=reason))
 
     def record(self, row):
+        if row.get("capability") == "unverified" and row.get("dispatch_order") is not None:
+            self.unverified_attempted += 1
         if row["status"] != "answered":
             raw = row.get("raw_response")
             error = raw.get("error") if isinstance(raw, dict) else None
@@ -331,6 +338,7 @@ class CampaignReport:
         files = {name: str(directory / name) for name in
                  ("results.jsonl", "attempts.jsonl", "study.snapshot.json", "journal.sqlite")}
         self.data["results"] = dict(revision=revision, calls=self.calls, counts=dict(sorted(counts.items())),
+                                    unverified_attempted=self.unverified_attempted,
                                     balance=balance_record(balance), stops=self.stops, issues=issues, files=files)
         self.directory = directory
         self.warning = None

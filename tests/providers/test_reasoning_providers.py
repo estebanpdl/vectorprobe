@@ -39,7 +39,10 @@ class ReasoningProviderTests(StudyCase):
                 with self.subTest(provider=provider, coordinate=coord):
                     on = coord.reasoning_requested
                     self.assertEqual(cell.admission.capability, "supported")
-                    if on:
+                    if on and provider == "openrouter":
+                        self.assertEqual(old[coord].admission.capability, "unverified")
+                        self.assertEqual(old[coord].request["wire"]["reasoning"], {"enabled": True})
+                    elif on:
                         self.assertIsNone(old[coord].request["wire"])
                     else:
                         self.assertEqual(cell, old[coord])
@@ -58,6 +61,29 @@ class ReasoningProviderTests(StudyCase):
             req = self.wire("gemini", model, True, extra)
             self.assertEqual(req["wire"]["generationConfig"]["thinkingConfig"][field], expected)
             self.assertEqual(req["reasoning"]["origins"]["thinkingConfig." + field], "explicit TOML")
+
+    def test_unconfirmed_reasoning_controls_reach_all_six_sdk_boundaries(self):
+        deepseek_listing(self.path)
+        cases = [
+            ("openai", "reasoning", {"effort": "none"}, {"effort": "medium"}),
+            ("xai", "reasoning_effort", "EFFORT_NONE", "EFFORT_MEDIUM"),
+            ("mistral", "completion_args", {"reasoning_effort": "none"}, {"reasoning_effort": "high"}),
+            ("gemini", "generationConfig", {"thinkingConfig": {"thinkingBudget": 0}},
+             {"thinkingConfig": {"thinkingBudget": -1}}),
+            ("anthropic", "thinking", {"type": "disabled"}, {"type": "adaptive"}),
+            ("openrouter", "reasoning", {"effort": "none"}, {"enabled": True}),
+        ]
+        for provider, field, off, on in cases:
+            model = DEEPSEEK_PRO if provider == "openrouter" else "future-model"
+            extra = "[defaults.generation]\nmax_output_tokens=8192" if provider == "anthropic" else ""
+            for enabled, expected in ((False, off), (True, on)):
+                with self.subTest(provider=provider, enabled=enabled):
+                    req = self.wire(provider, model, enabled, extra)
+                    if provider != "openrouter" or enabled:
+                        self.assertEqual(req["reasoning"]["eligibility"]["status"], "unverified")
+                        self.assertIn("generic provider control", req["reasoning"]["origins"].values())
+                    self.assertEqual(req["wire"][field], expected)
+                    self.exchange(req, body_for(provider, model))
 
     def wire(self, provider, model, mode, extra=""):
         assignments = None if mode is None else [mode]

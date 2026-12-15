@@ -1,0 +1,151 @@
+"""Coverage, durable attempts, and campaign-specific parameter rejections."""
+
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
+from unittest.mock import Mock, patch
+
+from vectorprobe.cli import main
+from vectorprobe.execution.adapter import TransportReceipt, fake_transport
+from vectorprobe.execution.campaign import preview
+from vectorprobe.execution.runner import publish, resume
+from vectorprobe.planning.planner import compile_plan
+from vectorprobe.providers.openrouter import catalog
+from vectorprobe.configuration.schema import StudyError
+from tests.support import StudyCase, forbid_provider_key_reads
+from tests.support.campaigns import Interrupted, interrupt, records, silent
+from tests.support.openrouter import ENABLED, MODEL, PREFERRED, endpoint
+from tests.support.reasoning import study_text
+
+
+MODEL_ID = "example-unknown-reasoner"
+STUDY = study_text("mistral", MODEL_ID, [False, True])
+
+
+class UnverifiedTests(StudyCase):
+    def cli(self, verb, *, send=fake_transport, code=0):
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err, forbid_provider_key_reads():
+            actual = main([verb, str(self.path)], transport=send)
+        self.assertEqual(actual, code, err.getvalue())
+        return out.getvalue()
+
+    def test_unconfirmed_controls_are_priced_sent_and_reported_verbatim(self):
+        plan = compile_plan(self.study(STUDY))
+        directory = plan.study.output / plan.run_id
+        for verb in ("validate", "estimate"):
+            text = self.cli(verb)
+            self.assertIn("2 cells will be attempted (capability not confirmed)", text)
+            self.assertNotIn("Skipped", text)
+            path = plan.study.output / f"{plan.run_id[:16]}.{verb}.summary.json"
+            report = json.loads(path.read_bytes())
+            self.assertEqual(report["capabilities"], dict(supported=0, unsupported=0, unverified=2))
+            self.assertEqual(report["eligible_calls"], 2)
+            self.assertEqual(report["unverified_calls"], 2)
+            self.assertEqual(report["unavailable"], [])
+            self.assertEqual(report["groups_by_cause"], [])
+            self.assertEqual({g["condition"]["reasoning"] for g in report["unconfirmed"]}, {"on", "off"})
+            if verb == "estimate":
+                self.assertEqual(report["pricing"]["selected"]["calls"], 2)
+        message = '  Unsupported reasoning_effort  "none"\nDétail\u00a0— 試験  '
+        error = {"message": message, "code": 4001, "type": "invalid_request_error"}
+
+        def reply(wire):
+            if wire["completion_args"]["reasoning_effort"] == "none":
+                return TransportReceipt(error, 400)
+            return fake_transport(wire)
+
+        send = Mock(side_effect=reply)
+        for verb in ("run", "resume"):
+            text = self.cli(verb, send=send, code=1)
+            self.assertNotIn("Skipped", text)
+            self.assertIn("2 cells attempted in this campaign", text)
+            report = json.loads((directory / f"{verb}.summary.json").read_bytes())
+            self.assertEqual(report["results"]["counts"], {"received_error": 1, "answered": 1})
+            self.assertEqual(report["results"]["unverified_attempted"], 2)
+            self.assertEqual(report["results"]["calls"], 2 if verb == "run" else 0)
+            off, on = records(directory)
+            self.assertEqual([r["attempt_count"] for r in (off, on)], [1, 1])
+            self.assertEqual(off["capability"], "unverified")
+            self.assertEqual(off["provider_error_message"], message)
+            self.assertEqual(off["provider_error_code"], 4001)
+            self.assertEqual(off["provider_error_type"], error["type"])
+            self.assertEqual(off["raw_response"], error)
+            self.assertEqual(on["answer"], "Offline fixture response.")
+            self.assertEqual(records(directory, "attempts.jsonl")[0]["provider_error_message"], message)
+        self.assertEqual([call.args[0]["completion_args"] for call in send.call_args_list],
+                         [{"reasoning_effort": "none"}, {"reasoning_effort": "high"}])
+        self.assertNotIn("will be attempted", self.cli("validate"))
+
+    def test_only_an_explicit_rejection_holds_back_the_same_arm_in_this_campaign(self):
+        plan = compile_plan(self.study(STUDY + "repetitions=2"))
+        directory = plan.study.output / plan.run_id
+
+        def respond(wire):
+            off = wire["completion_args"]["reasoning_effort"] == "none"
+            error = {"code": "unsupported_parameter" if off else "invalid_request_error",
+                     "param": "completion_args.reasoning_effort", "message": "Original  provider wording."}
+            return TransportReceipt(error, 400)
+
+        send = Mock(side_effect=respond)
+        self.assertEqual(publish(plan, send, silent), {"received_error": 3, "unsupported": 1})
+        rows = records(directory)
+        first, skipped = [row for row in rows if not row["reasoning_requested"]]
+        self.assertEqual(first["status"], "received_error")
+        self.assertEqual(skipped["status"], "unsupported")
+        self.assertIn(first["attempt_id"], skipped["capability_reason"])
+        self.assertEqual(skipped["attempt_count"], 0)
+        self.assertIsNone(skipped["provider_error_message"])
+        self.assertEqual(resume(directory, send, silent)[1], {"received_error": 3, "unsupported": 1})
+        self.assertEqual(records(directory), rows)
+        self.assertEqual(send.call_count, 3)
+        grown = compile_plan(self.study(STUDY + "repetitions=3"))
+        text = self.cli("estimate")
+        self.assertIn("1 cell will be attempted", text)
+        self.assertEqual(sum(preview(grown).dispatchable(c) for c in preview(grown).additions), 1)
+        fresh = compile_plan(self.study(STUDY + 'key="fresh"'))
+        self.assertEqual(publish(fresh, fake_transport, silent), {"answered": 2})
+
+    def test_interrupted_and_legacy_unverified_jobs_resume_with_a_wire_only(self):
+        placeholder = dict(adapter="unimplemented/1", operation=None, wire=None)
+        with patch("vectorprobe.planning.planner.offline_mapping", return_value=placeholder):
+            prior = compile_plan(self.study(STUDY))
+            self.assertEqual(publish(prior, Mock(side_effect=AssertionError), silent), {"unverified": 2})
+        send = Mock(side_effect=fake_transport)
+        self.assertEqual(resume(self.path, send, silent)[1], {"unverified": 2})
+        current = compile_plan(self.study(STUDY))
+        self.assertEqual(len(preview(current).upgrades), 2)
+        self.assertEqual(publish(current, send, silent), {"pending": 2})
+        with self.assertRaises(Interrupted):
+            resume(self.path, send, silent, fault=interrupt("after_prepared"))
+        send.assert_not_called()
+        self.assertEqual(resume(self.path, send, silent)[1], {"answered": 2})
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual([r["job_id"] for r in records(current.study.output / current.run_id)],
+                         [c.admission.job_id for c in prior.cells])
+
+    def test_unknown_gateway_switch_and_mandatory_reasoning_in_a_fallback_pool(self):
+        for meta, expected in (({}, {"answered": 2}), ({"mandatory": True}, {"answered": 1, "unsupported": 1})):
+            with self.subTest(metadata=meta):
+                tag = endpoint(PREFERRED, "Vendor A", reasoning=meta)
+                entry = dict(input=["text"], output=["text"], source="https://example.org", endpoints=[tag])
+                data = dict(format=1, retrieved_at="2026-11-01T00:00:00Z", models={MODEL: entry})
+                catalog.sidecar(self.path).write_text(json.dumps(data), "utf-8")
+                config = ENABLED.replace('transport="direct"', f'key="test-{len(meta)}"\nreasoning=[false,true]')
+                plan = compile_plan(self.study(config))
+                send = Mock(side_effect=fake_transport)
+                self.assertEqual(publish(plan, send, silent), expected)
+                self.assertEqual(send.call_count, expected["answered"])
+                if not meta:
+                    self.assertEqual([c.args[0]["reasoning"] for c in send.call_args_list],
+                                     [{"enabled": False}, {"enabled": True}])
+                else:
+                    self.assertIsNone(plan.cells[0].request["wire"])
+
+    def test_unknown_model_still_needs_required_fields_and_respects_a_scoped_control(self):
+        with self.assertRaisesRegex(StudyError, "max_output_tokens"):
+            compile_plan(self.study(study_text("anthropic", "future-model", [True])))
+        config = study_text("openai", "future-model", [True],
+                            '[providers.openai.model_settings."future-model".reasoning_on]\nreasoning_effort="low"')
+        req = compile_plan(self.study(config)).cells[0].request
+        self.assertEqual(req["wire"]["reasoning"], {"effort": "low"})
+        self.assertEqual(req["reasoning"]["origins"]["reasoning.effort"], "explicit TOML")

@@ -108,6 +108,13 @@ class Cell:
     request: dict
     endpoint_explicit: bool = False
 
+    @property
+    def dispatchable(self):
+        # Older unverified admissions were placeholders with no serialized request.
+        return self.admission.capability == "supported" or (
+            self.admission.capability == "unverified" and self.request["wire"] is not None
+        )
+
 
 @dataclass(frozen=True)
 class Plan:
@@ -131,7 +138,7 @@ def offline_mapping(request: dict) -> dict:
         raise StudyError(f"Unknown saved request mapping {saved} for {provider}")
     capability, reason = assess(request)
     provenance = {"capability_matrix": MATRIX_VERSION, "capability_reason": reason}
-    if saved is None and capability != "supported":
+    if saved is None and capability == "unsupported":
         return {"adapter": "unimplemented/1", "operation": None, "wire": None, **provenance}
     return {"adapter": ADAPTERS[provider], "operation": OPERATIONS[provider],
             "wire": fixture_wire(request), **provenance}
@@ -199,15 +206,9 @@ def _gateway_targets(study, admitted):
                     settings = dict(provider=target.provider, model=target.model, route=route, gateway_zdr=zdr,
                                     generation=target.generation, web_search=any(study.search), search_options=target.search)
                     raise capability_error(settings, "unverified", str(exc)) from exc
-                if study.search_location:
-                    # Resolve the pin without the search tool so the search-off control
-                    # can still run and qualification can account for each search cell.
-                    try:
-                        facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation, False)
-                    except StudyError:
-                        facts = {"unavailable": str(exc)}
-                else:
-                    facts = {"unavailable": str(exc)}
+                # Resolve the pin independently of individual arm restrictions.
+                # A missing listing or invalid pin is still a configuration error.
+                facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, {}, False)
         selected[target.model] = facts, zdr, catalog if target.allow_fallbacks else None
     return selected
 
@@ -245,23 +246,18 @@ def _qualify(request, study, assignment, catalogs, gateway, scoped):
             break
     request = request | admission_policy(request, assignment, entry, timeout=study.operations.request_timeout_seconds,
                                          scoped=scoped)
-    if gateway and "unavailable" in gateway[0]:
-        request["reasoning"]["eligibility"] = {"status": "unverified", "reason": gateway[0]["unavailable"]}
     if gateway and gateway[2] is not None:
-        if "unavailable" in gateway[0]:
-            request.update(gateway_pool=[], gateway_candidates=[])
-        else:
-            gateway_pool.qualify_pool(request, gateway[2], assignment, scoped=scoped)
+        gateway_pool.qualify_pool(request, gateway[2], assignment, scoped=scoped)
     if (assignment is None and "eligibility" not in request["reasoning"] and not search_locations.qualification(request)
             and not (study.search_location and request["web_search"])
             and (request["provider"] == "openrouter" or study.transport == "direct")):
         status, reason = capabilities.assess(request)
-        if status != "supported":
+        if status == "unsupported":
             raise capability_error(request, status, reason)
     request.update(offline_mapping(request))
-    status = "supported"
-    if request["wire"] is None:
-        status = "unsupported" if assess(request)[0] == "unsupported" else "unverified"
+    status, _ = assess(request)
+    if request["wire"] is None and status == "supported":
+        status = "unverified"
     return request, research_digest(request), status
 
 
