@@ -22,7 +22,7 @@ from vectorprobe.execution.runner import publish, resume
 from vectorprobe.manual.publication import import_observations
 from vectorprobe.manual.records import starter
 from vectorprobe.planning.planner import compile_plan, digest
-from vectorprobe.reporting.export_schema import COLUMNS_BY_VERSION, PROVENANCE_COLUMNS
+from vectorprobe.reporting.export_schema import COLUMNS_BY_VERSION, EXPORT_SCHEMA_VERSION, PROVENANCE_COLUMNS
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign, sources_path
 
 
@@ -118,8 +118,8 @@ class QueryJournalTests(StudyCase):
         export_campaign(directory, path)
         old, new = csv_rows(path)
         self.assertEqual((old["schema_version"], old["job_id"], old["query_provenance_id"]),
-                         ("11", historical["job_id"], CSV_NULL))
-        self.assertEqual((new["schema_version"], new["query_provenance_id"]), ("11", key))
+                         (str(EXPORT_SCHEMA_VERSION), historical["job_id"], CSV_NULL))
+        self.assertEqual((new["schema_version"], new["query_provenance_id"]), (str(EXPORT_SCHEMA_VERSION), key))
 
     def test_review_requires_a_utc_draft_time(self):
         for malformed in ("not a date", "2025-04-03T11:00:00"):
@@ -147,9 +147,10 @@ class QueryJournalTests(StudyCase):
         path = folder / "previous.parquet"
         export_campaign(plan.study.output / plan.run_id, path)
         current = pq.read_table(path)
-        self.assertEqual(current.column("schema_version").to_pylist(), [11])
-        self.assertEqual(current.column_names, [c.name for c in COLUMNS_BY_VERSION[11]])
-        previous = current.set_column(0, current.schema.field(0), pa.array([10], type=pa.int64()))
+        self.assertEqual(current.column("schema_version").to_pylist(), [EXPORT_SCHEMA_VERSION])
+        self.assertEqual(current.column_names, [c.name for c in COLUMNS_BY_VERSION[EXPORT_SCHEMA_VERSION]])
+        previous = current.select([c.name for c in COLUMNS_BY_VERSION[11]])
+        previous = previous.set_column(0, current.schema.field(0), pa.array([10], type=pa.int64()))
         for name in ("drafting_model_matches_requested", "drafting_model_matches_returned"):
             self.assertNotIn(name, current.column_names)
             previous = previous.append_column(name, pa.array([True]))

@@ -150,9 +150,9 @@ def _error_field_sources(cell, message_field):
 def show_error(cell: dict, *, key: str) -> None:
     if outcome_key(cell) == "rejected":
         secondary_text("The provider rejected a request parameter.")
-        if control := cell.get("rejected_control"):
-            st.text(f"Control · {control}")
-            st.text(f"Rejected attempt · {cell['attempt_id'][:12]}")
+        st.text(f"Control · {cell['rejected_control']}")
+        if attempt := cell.get("attempt_id"):
+            st.text(f"Rejected attempt · {attempt[:12]}")
     else:
         secondary_text("The provider returned an error.")
     http_status = cell.get("http_status")

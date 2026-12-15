@@ -116,6 +116,7 @@ class RejectedControls:
     attempted: set = field(default_factory=set)
     rejected: dict = field(default_factory=dict)
     failed: dict = field(default_factory=dict)
+    controls: dict = field(default_factory=dict)
 
     @classmethod
     def load(cls, db, jobs):
@@ -139,13 +140,25 @@ class RejectedControls:
         self.attempted.add(job_id)
         self.failed.pop(job_id, None)
         if control := rejected_control(cell.request, outcome, receipt.get("body"), receipt=receipt):
-            self.rejected[_condition(cell)] = f"{control} unsupported in campaign attempt {attempt_id}"
+            self.controls[attempt_id] = control
+            self.rejected[_condition(cell)] = attempt_id
             self.failed[job_id] = attempt_id
         elif self.rejected and outcome.get("status") == "answered":
             self.rejected.pop(_condition(cell), None)
 
-    def reason(self, cell):
+    def _held_by(self, cell):
         if (self.rejected and cell.dispatchable and "generation_policy" in cell.request
                 and cell.admission.job_id not in self.attempted):
             return self.rejected.get(_condition(cell))
         return None
+
+    def reason(self, cell):
+        if attempt := self._held_by(cell):
+            return f"{self.controls[attempt]} unsupported in campaign attempt {attempt}"
+        return None
+
+    def control_fields(self, cell, attempt_id):
+        """Project the decision made with the full wire and receipt, including a lone rejection."""
+        held_by = self._held_by(cell) if attempt_id is None else None
+        return dict(rejected_control=self.controls.get(attempt_id),
+                    held_control=self.controls.get(held_by), held_by_attempt_id=held_by)

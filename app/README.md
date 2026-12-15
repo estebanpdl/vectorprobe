@@ -51,9 +51,11 @@ for coordinate, takes in study.takes.items():
     sources = study.sources[selected.campaign, selected.cell["job_id"]]
 ```
 
-The loader accepts schemas 4 through 11 in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 adds serving evidence. Schema 6 adds requested and reported search location. The API source join follows the selected attempt. Unknown schemas, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
+The loader accepts schemas 4 through 12 in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 adds serving evidence. Schema 6 adds requested and reported search location. The API source join follows the selected attempt. Unknown schemas, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
 
 For questions from reviewed drafts, expand **Question source** in Read to see the passage, original wording, drafting provider and model. The reader accepts the additional comparison fields in schema 10 and leaves them out of the display. Schema 11 keeps the identifiers for analysis.
+
+Schema 12 uses the runner's decision for each selected attempt, even if a parameter rejection has no repeat or the service supplied only a message. The fields `rejected_control`, `held_control` and `held_by_attempt_id` keep this evidence separate from the provider's recorded error. In older exports, the reader can identify a rejection when a held repeat names that attempt. To recover a lone rejection, run `vectorprobe export CAMPAIGN_DIRECTORY cells.parquet --latest-schema` and open the resulting pair.
 
 Schema 7 supplies `provider_error_code`, `provider_error_type`, `upstream_error_code`, `upstream_provider`, `provider_error_message` and `sdk_error_type` on `Take.cell` and each entry in `Take.cell["attempts"]`. The loader decodes `provider_error_evidence` to a dictionary of `{"path", "value"}` records and restores the original integer or string codes. Fields without evidence are nullable. Older schemas expose `None` for the new fields. If two tables contain the same selected receipt, the loader prefers the copy with the newer schema. [Column sources](../docs/export-data-dictionary.md#reported-errors-schema-7)
 

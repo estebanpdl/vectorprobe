@@ -12,7 +12,7 @@ import pyarrow.parquet as pq
 from vectorprobe.execution.adapter import TransportReceipt, fake_transport
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
-from vectorprobe.reporting.export_schema import COLUMNS
+from vectorprobe.reporting.export_schema import COLUMNS, EXPORT_SCHEMA_VERSION
 from vectorprobe.reporting.export_xlsx import write_xlsx
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign, summary_row
 from vectorprobe.execution.journal import connect
@@ -62,6 +62,7 @@ current_revision_number is_current_revision coverage_state manual_campaign_count
 query_provenance_id draft_snapshot_id draft_source_url draft_source_passage draft_claim draft_attribution
 draft_template_version draft_template_sha256 draft_schema_version draft_schema_sha256 draft_original_text
 draft_original_text_sha256 drafting_provider drafting_model draft_time draft_job_id draft_receipt_sha256
+rejected_control held_control held_by_attempt_id
 """.split()
 
 
@@ -114,7 +115,7 @@ class ExportTests(StudyCase):
             self.assertNotIn(marker, str(rows))
             for row, raw in zip(rows, expected):
                 attempt_id = row["attempt_id"] if row["attempt_id"] != CSV_NULL else None
-                self.assertEqual(int(row["schema_version"]), 11)
+                self.assertEqual(int(row["schema_version"]), EXPORT_SCHEMA_VERSION)
                 self.assertEqual(raw["schema_version"], 1)
                 self.assertEqual(row["run_id"], raw["run_id"])
                 self.assertEqual((attempt_id, row["status"]), (raw["attempt_id"], raw["status"]))

@@ -118,8 +118,8 @@ def _structured(value):
 _HOLD = re.compile(r"([A-Za-z0-9_.:]+) unsupported in campaign attempt ([a-f0-9]{64})")
 
 
-def _link_holds(cells):
-    """Link exported campaign holds to their selected error, without changing any receipt fields."""
+def _link_legacy_holds(cells):
+    """Before schema 12, only a linked hold establishes which sent control was rejected."""
     errors = {(c["run_id"], c["attempt_id"]): c for c in cells if c["status"] == "received_error"}
     for cell in cells:
         if cell["status"] != "unsupported" or cell["attempt_id"] or cell.get("attempt_count"):
@@ -216,7 +216,8 @@ def _load(fingerprint):
             group = by_coordinate[coordinate(cell)]
             if key not in group or cell["schema_version"] > group[key].cell["schema_version"]:
                 group[key] = Take(pair.campaign, cell)
-        _link_holds(jobs.values())
+        if cells and cells[0]["schema_version"] < 12:
+            _link_legacy_holds(jobs.values())
         for source in sources:
             if source.get("observation_revision_id") is not None:
                 gui_sources.append(source)

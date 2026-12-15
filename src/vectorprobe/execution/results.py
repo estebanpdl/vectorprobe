@@ -183,6 +183,7 @@ def _result(campaign, job, attempts, revisions, exposures, version):
         "dispatch_order": selected.get("dispatch_order"),
         "capability_matrix": request.get("capability_matrix"), "capability_reason": reason,
         "attempt_id": selected.get("attempt_id"), "attempt_count": len(attempts),
+        **(campaign.rejections.control_fields(job.cell, selected.get("attempt_id")) if version >= 12 else {}),
         "normal_attempts_remaining": max(0, job.normal_limit - len(attempts)),
         "outstanding_exposure": exposures, "billing_evidence": selected.get("billing_evidence"),
         "sdk_version": selected.get("sdk_version"), "request_id": selected.get("request_id"),

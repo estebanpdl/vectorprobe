@@ -53,13 +53,10 @@ MATRIX_CONDITION_WIDTH = 68
 def outcome_key(cell: dict) -> str:
     """Keep ambiguous errors and historical exclusions distinct from a campaign hold."""
     status = cell["status"]
-    if status == "unsupported" and cell.get("held_by_attempt_id"):
+    if status == "unsupported" and cell.get("held_control") and cell.get("held_by_attempt_id"):
         return "held"
-    if status == "received_error":
-        code = cell.get("provider_error_code") or cell.get("error_code")
-        if cell.get("rejected_control") or (cell.get("error_class") == "terminal"
-                                            and code in ("unsupported_parameter", "unsupported_value")):
-            return "rejected"
+    if status == "received_error" and cell.get("rejected_control"):
+        return "rejected"
     return status
 
 

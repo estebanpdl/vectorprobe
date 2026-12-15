@@ -71,6 +71,13 @@ class ControlOutcomeTests(StudyCase):
                 self.assertEqual(int(error["http_status"]), 400)
                 self.assertEqual(int(held["attempt_count"]), 0)
                 self.assertIsNone(held["attempt_id"])
+                if label != "projection":
+                    self.assertEqual(int(held["schema_version"]), 12)
+                self.assertEqual(error["rejected_control"], CONTROL)
+                self.assertIsNone(error["held_by_attempt_id"])
+                self.assertEqual(held["held_by_attempt_id"], error["attempt_id"])
+                self.assertEqual(held["held_control"], CONTROL)
+                self.assertIsNone(held["rejected_control"])
                 self.assertEqual(held["capability_reason"], f"{CONTROL} unsupported in campaign attempt {error['attempt_id']}")
                 for row in rows:
                     for key in ("code", "type", "message"):
@@ -118,8 +125,55 @@ show(load_study(Path({str(self.root)!r})), lambda link: None, True)
                 self.assertFalse(any("HTTP 400" in value for value in texts))
 
     @skipUnless(find_spec("streamlit"), "requires the app extra")
+    def test_lone_errors_use_the_runner_decision_including_message_and_sent_parameters(self):
+        from vectorprobe.app.data import load_study
+        from vectorprobe.app.presentation import OUTCOMES, outcome_key
+
+        for index, (body, control) in enumerate((
+            ({"message": "Unsupported reasoning_effort."}, "reasoning_effort"),
+            ({"code": "unsupported_reasoning_effort", "message": "Invalid."}, "reasoning_effort"),
+            ({"code": "reasoning_effort_unsupported", "message": "Invalid."}, "reasoning_effort"),
+            ({"code": "unsupported_value", "param": "temperature", "message": "Invalid."}, None),
+        )):
+            with self.subTest(error=body):
+                self.write(study_text("mistral", "example-reasoner", [False], f'key="case-{index}"\n'))
+                report = self.command("run", self.path, code=1, transport=lambda wire: TransportReceipt(body, 400))
+                self.assertEqual(report["results"]["counts"], {"received_error": 1})
+                root = self.root / str(index)
+                (root / "exports").mkdir(parents=True)
+                self.command("export", self.path, root / "exports" / "one.parquet")
+                (take,), = load_study(root).takes.values()
+                self.assertEqual(take.cell["rejected_control"], control)
+                self.assertEqual(OUTCOMES[outcome_key(take.cell)].glyph, "R" if control else "✕")
+
+    @skipUnless(find_spec("streamlit"), "requires the app extra")
+    def test_old_export_read_and_latest_schema_rebuild_use_the_same_hold(self):
+        from vectorprobe.app.data import load_study
+        from vectorprobe.app.presentation import outcome_key
+
+        with patch("vectorprobe.execution.campaign.EXPORT_SCHEMA_VERSION", 11):
+            self.campaign()
+        path = self.export("parquet")
+        self.assertNotIn("held_by_attempt_id", pq.read_schema(path).names)
+        self.assertEqual({outcome_key(t[0].cell) for t in load_study(self.root).takes.values()},
+                         {"answered", "rejected", "held"})
+        latest = self.root / "latest"
+        (latest / "exports").mkdir(parents=True)
+        output = latest / "exports" / "cells.parquet"
+        self.command("export", self.path, output, "--latest-schema")
+        table = pq.read_table(output)
+        self.assertEqual(table["schema_version"].to_pylist(), [12] * 4)
+        # Changing the display text cannot create or remove a structured hold.
+        for name in ("reason", "capability_reason"):
+            table = table.set_column(table.schema.get_field_index(name), name, [["different"] * 4])
+        pq.write_table(table, output)
+        rows = {outcome_key(t[0].cell): t[0].cell for t in load_study(latest).takes.values()}
+        self.assertEqual(rows["held"]["held_by_attempt_id"], rows["rejected"]["attempt_id"])
+        self.assertEqual(rows["held"]["held_control"], CONTROL)
+
+    @skipUnless(find_spec("streamlit"), "requires the app extra")
     def test_legacy_gaps_and_unrelated_errors_remain_distinct(self):
-        from vectorprobe.app.data import _link_holds
+        from vectorprobe.app.data import _link_legacy_holds
         from vectorprobe.app.presentation import outcome_key
 
         attempt = "0" * 64
@@ -127,10 +181,10 @@ show(load_study(Path({str(self.root)!r})), lambda link: None, True)
         held = dict(plain, capability_reason=f"{CONTROL} unsupported in campaign attempt {attempt}")
         unrelated = dict(status="received_error", run_id="other", attempt_id=attempt,
                          error_class="terminal", provider_error_code="bad_request")
-        _link_holds([plain, held, unrelated])
+        _link_legacy_holds([plain, held, unrelated])
         self.assertEqual(outcome_key(plain), "unsupported")
         self.assertEqual(outcome_key(held), "held")
         self.assertEqual(outcome_key(unrelated), "received_error")
-        self.assertEqual(outcome_key(dict(unrelated, provider_error_code="unsupported_parameter")), "rejected")
+        self.assertEqual(outcome_key(dict(unrelated, provider_error_code="unsupported_parameter")), "received_error")
         self.assertEqual(outcome_key(dict(unrelated, error_class="retryable", provider_error_code="unsupported_value")),
                          "received_error")

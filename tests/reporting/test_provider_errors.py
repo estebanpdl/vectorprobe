@@ -15,6 +15,7 @@ from vectorprobe.evidence.provider_errors import ERROR_FIELDS, reported_error_fi
 from vectorprobe.execution.adapter import TransportReceipt
 from vectorprobe.execution.runner import publish, resume
 from vectorprobe.planning.planner import compile_plan
+from vectorprobe.reporting.export_schema import EXPORT_SCHEMA_VERSION
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign
 
 
@@ -109,7 +110,7 @@ class ProviderErrorTests(StudyCase):
                 dest = self.root / ("cells." + ext)
                 self.assertEqual(main(["export", "--latest-schema", str(directory), str(dest)]), 0)
                 row, = reader(dest)
-                self.assertEqual(int(row["schema_version"]), 11)
+                self.assertEqual(int(row["schema_version"]), EXPORT_SCHEMA_VERSION)
                 self.assertEqual((row["provider_error_code"], row["error_class"]), ("image_content_policy_violation", "terminal"))
                 self.assertIn(row["upstream_error_code"], (None, CSV_NULL))
                 history = json.loads(row["attempts"]) if ext != "parquet" else row["attempts"]

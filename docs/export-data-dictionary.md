@@ -7,7 +7,7 @@ Run `vectorprobe export INPUT OUTPUT` with an existing destination directory. Th
 | Input | What the export contains |
 | --- | --- |
 | Study TOML **file**, e.g. `study.toml` | One dispatch campaign, located by study ID, run key and output directory. |
-| Dispatch campaign directory | One API campaign in original admission order. Both dispatch locators retain schemas 4–9 by default and project schema 10 into 11. Use `--latest-schema` for current columns. |
+| Dispatch campaign directory | One API campaign in original admission order. Both dispatch locators retain schemas 4–9 and 11 by default and project schema 10 into 12. Use `--latest-schema` for current columns. |
 | Published manual campaign directory under `<output.directory>/manual/<study-digest>/<campaign-id>/` | The batch’s observation revisions and sources, with study-wide manual history used to identify the current revision and calculate coverage. |
 | Study **directory** containing `study.toml` or a single study TOML | All published campaigns for that study ID in its configured output. The current study queries define the manual coverage coordinates and prompt hashes. |
 | Journal-only output directory containing one study | All its published campaigns. Manual coverage uses saved query and language coordinates. For a shared output with multiple study IDs, select the directory containing the intended study TOML. |
@@ -69,7 +69,7 @@ Use scheduled API cells for API coverage and the distinct manual coverage rows f
 
 ## Approved query provenance
 
-Schemas 10 and 11 carry the following nullable fields on each API cell and manual observation imported from a reviewed draft. The values come from the journal. Ordinary questions, coverage rows and historical records without saved provenance have nulls throughout. Answer citations and GUI sources continue to use the companion sources table.
+Schemas 10 through 12 carry the following nullable fields on each API cell and manual observation imported from a reviewed draft. The values come from the journal. Ordinary questions, coverage rows and historical records without saved provenance have nulls throughout. Answer citations and GUI sources continue to use the companion sources table.
 
 | Fields | Meaning |
 | --- | --- |
@@ -89,9 +89,9 @@ The following sections describe API receipts. Export schema version 4 adds the O
 
 Later schema 4 writers append `listed_route_precision` after `attempts`. It records a recognized precision suffix on the preferred OpenRouter endpoint in the dated snapshot. Earlier schema 4 tables omit this column.
 
-Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. Schema 8 adds manual observations and coverage. Schema 9 adds instructed GUI settings. Schema 10 appends approved query provenance. Schema 11 retains that provenance and drops the two model comparison flags.
+Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. Schema 8 adds manual observations and coverage. Schema 9 adds instructed GUI settings. Schema 10 appends approved query provenance. Schema 11 retains that provenance and drops the two model comparison flags. Schema 12 adds the runner's rejection and hold references.
 
-New campaigns, manual exports, combined study exports and re-exports of schema 10 journals use schema 11. Single dispatch campaigns on schemas 4–9 retain their saved schema by default. Pass `--latest-schema` to project those journals into the current columns. Admitting a new sourced cell advances an older campaign to schema 11. A compatible addition with search location advances it to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
+New campaigns, manual exports, combined study exports and re-exports of schema 10 journals use schema 12. Single dispatch campaigns on schemas 4–9 and 11 retain their saved schema by default. Pass `--latest-schema` to project those journals into the current columns. Admitting a new sourced cell advances an older campaign to schema 12. A compatible addition with search location advances it to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
 
 | Schema 6 column | Interpretation |
 | --- | --- |
@@ -135,6 +135,8 @@ The result JSONL carries the same selected-attempt difference and precision. Its
 | `search_requested`, `search_observed` | Flag, text | Assigned search condition and evidence of tool use in the receipt. |
 | `reasoning_requested`, `reasoning_condition`, `echoed_effort`, `reasoning_observed` | Flag, text, text, text | Explicit binary assignment, saved condition (on, off or provider_default), returned effort and observed reasoning use. An omitted assignment has a null flag. |
 | `status`, `finish_reason`, `reason`, `error_class` | Text | Normalized cell outcome, provider finish reason, outcome explanation and error classification. `skipped` marks a study exclusion. An unsent `unsupported` match references the earlier rejection in this campaign. Legacy rows may have been withheld by earlier rules. |
+| `rejected_control` | Text | Schema 12. The control identified by the runner for the selected rejected attempt, even if no matching cell came later. The runner checks the serialized request, terminal response and route. An error code alone is insufficient. |
+| `held_control`, `held_by_attempt_id` | Text | Schema 12. On a matching unsent repeat, the control and the earlier rejected attempt in this run. Join on `run_id` and the rejected row's `attempt_id`. The repeat's own `attempt_id` is null and `attempt_count` is zero. |
 
 ### Reported errors (schema 7)
 
