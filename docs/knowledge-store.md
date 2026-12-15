@@ -154,5 +154,11 @@ pools, even if the catalog is unavailable. When you extend an older pinned
 campaign, new repetitions record the fingerprint of the sidecar or bundled
 listing if it matches the saved endpoint facts. If the source is missing or
 has changed, the new repetition marks the saved facts as `inherited` and
-omits the digest. Earlier admissions keep their original fields. Give a
-changed route or pool a new [run key](study-reference.md).
+omits the digest. Earlier admissions keep their original fields.
+
+Without a listing, a route prefix must still identify the saved endpoint
+unambiguously among the recorded tags. For a new repetition, Vectorprobe
+uses the latest saved pool for that query, model, search setting, reasoning
+setting and location. Each endpoint keeps its original source and retrieval
+time. Refresh the model before adding a condition that has no matching
+pool. Give a changed route or pool a new [run key](study-reference.md).

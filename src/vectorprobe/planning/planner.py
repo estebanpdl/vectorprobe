@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from functools import cache
 from itertools import product
 from typing import Iterable
@@ -176,13 +176,54 @@ def same_intent(old, proposed):
             and gateway_pool.material_pool(old) == gateway_pool.material_pool(proposed))
 
 
+class _SavedRoutes:
+    """Resolve missing listings against the admissions for this model."""
+
+    def __init__(self, target, requests):
+        self.target = target
+        self.requests = requests
+        self.latest = {}
+        tags = set()
+        for coord, request in requests.items():
+            # The coordinate includes the query, search, reasoning and location.
+            key = replace(coord, repetition_index=1)
+            if key not in self.latest or coord.repetition_index > self.latest[key].repetition_index:
+                self.latest[key] = coord
+            tags.add(request["gateway_endpoint"]["tag"])
+            for field in ("gateway_pool", "gateway_candidates"):
+                tags.update(row["tag"] for row in request.get(field, ()))
+        self.route = None
+        if target.route:
+            self.route = gateway_catalog.resolve_route(target.model, target.route, [{"tag": tag} for tag in tags])
+
+    def for_cell(self, coord):
+        source = coord if coord in self.requests else self.latest.get(replace(coord, repetition_index=1))
+        if source is None:
+            raise gateway_catalog.RouteError(f"No saved route for {self.target.model} and this condition. "
+                                             "Use refresh-models STUDY.toml")
+        request = self.requests[source]
+        facts = request["gateway_endpoint"]
+        if self.route and self.route != facts["tag"]:
+            raise gateway_catalog.RouteError(f'route "{self.target.route}" differs from the saved endpoint '
+                                             f'for {self.target.model}. Use a new run key')
+        zdr = self.target.zdr if self.target.zdr is not None else requires_zdr(request)
+        gateway_catalog.validate_endpoint(facts, {}, False, zdr)
+        pool = None
+        if self.target.allow_fallbacks:
+            if not request.get("gateway_pool"):
+                raise gateway_catalog.RouteError(f"No saved fallback pool for {self.target.model}")
+            pool = gateway_pool.SavedPool(request["gateway_pool"])
+        reference = {"origin": "inherited", "retrieved_at": facts.get("retrieved_at")}
+        return source, (facts, zdr, pool, reference)
+
+
 def _gateway_targets(study, admitted):
     targets = [t for t in study.targets if t.provider == "openrouter"]
     if not targets:
         return {}
     saved = {}
     saved_zdr = set()
-    pools = {}
+    admissions = {}
     references = {}
     for cell in admitted.values():
         req = cell.request
@@ -192,8 +233,7 @@ def _gateway_targets(study, admitted):
             if facts := req.get("gateway_endpoint"):
                 saved[model] = facts
                 references[model] = req.get("gateway_catalog")
-            for row in req.get("gateway_pool", ()):
-                pools.setdefault(model, {})[row["tag"]] = row
+                admissions.setdefault(model, {})[cell.admission.coordinate] = req
             if requires_zdr(req):
                 saved_zdr.add(model)
 
@@ -245,14 +285,8 @@ def _gateway_targets(study, admitted):
         catalog = listing.data
         route = target.route or (prior and prior["tag"])
         rows = catalog["models"].get(target.model, {}).get("endpoints")
-        if not rows and pinned and target.allow_fallbacks and target.model in pools:
-            # With no surviving listing, requalify only routes documented in
-            # this campaign. Fresh campaigns never consult these saved facts.
-            gateway_catalog.validate_endpoint(prior, {}, False, zdr)
-            stamp = prior["retrieved_at"]
-            listing = {"endpoints": list(pools[target.model].values()), "source": prior["source"]}
-            inherited = {"retrieved_at": stamp, "models": {target.model: listing}}
-            selected[target.model] = prior, zdr, inherited, {"origin": "inherited", "retrieved_at": stamp}
+        if not rows and prior:
+            selected[target.model] = _SavedRoutes(target, admissions[target.model])
             continue
         if not route and not zdr and not rows:
             stamp = listing.unavailable_at(target.model) or catalog["retrieved_at"]
@@ -349,11 +383,17 @@ def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) 
         mappings = {}
         source = provenance_fields(query)
         admission_type = SourcedAdmission if source else Admission
-        gateway = gateways.get(target.model) if target.provider == "openrouter" else None
+        selection = gateways.get(target.model) if target.provider == "openrouter" else None
         for repetition in range(1, study.repetitions + 1):
             offset = (group + repetition - 1) % len(conditions) if study.reasoning != (None,) else 0
             for search, assignment, profile in conditions[offset:] + conditions[:offset]:
                 coord = coordinate(query.id, target.provider, target.model, search, repetition, assignment, profile)
+                condition = (search, assignment, profile)
+                gateway = selection
+                if isinstance(selection, _SavedRoutes):
+                    # Cache by the admission supplying the facts. Repetitions
+                    # can have distinct endpoint pools and retrieval dates.
+                    condition, gateway = selection.for_cell(coord)
                 request = _request(study, query, target, search, gateway, profile, assignment)
                 if system_prompts is not None:
                     request["system_prompt"] = system_prompts[query.id]
@@ -370,7 +410,6 @@ def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) 
                         if (mapping["wire"], mapping["operation"]) == (prior.request["wire"], prior.request["operation"]):
                             cells.append(prior)
                             continue
-                condition = (search, assignment, profile)
                 if condition not in mappings:
                     mappings[condition] = _qualify(request, study, assignment, catalogs, gateway,
                                                    target.reasoning_settings.get(assignment))

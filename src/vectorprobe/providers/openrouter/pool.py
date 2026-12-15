@@ -1,10 +1,19 @@
 """Qualify OpenRouter endpoints against the single request that the gateway will receive."""
 
+from dataclasses import dataclass
+
 from . import catalog as gateway_catalog, search as gateway_search
 from ...planning.request_policy import admission_policy, effective_generation
 from ...configuration.schema import StudyError
 from ...model_metadata.rules import for_request
 from ...configuration.search_locations import gateway_issue
+
+
+@dataclass(frozen=True)
+class SavedPool:
+    """Already dated endpoint facts from a single journal admission."""
+
+    endpoints: list[dict]
 
 
 def material_pool(request):
@@ -61,11 +70,12 @@ def _qualify_endpoint(request, facts, assignment, scoped):
 
 def qualify_pool(request, catalog, assignment, *, scoped=None):
     model, preferred = request["model"], request.get("route")
-    rows = catalog["models"].get(model, {}).get("endpoints", [])
+    inherited = isinstance(catalog, SavedPool)
+    rows = catalog.endpoints if inherited else catalog["models"].get(model, {}).get("endpoints", [])
     allowed, considered = [], []
     for row in sorted(rows, key=lambda r: (r["tag"] != preferred, r["tag"])):
         tag = row["tag"]
-        facts = gateway_catalog.dated_endpoint(catalog, model, row)
+        facts = row if inherited else gateway_catalog.dated_endpoint(catalog, model, row)
         precision, source = gateway_catalog.listed_precision(facts)
         failure = warning = None
         try:
