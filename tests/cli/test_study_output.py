@@ -23,6 +23,7 @@ class StudyOutputTests(StudyCase):
         super().setUp()
         plan = compile_plan(self.study())
         self.run_id = plan.run_id
+        self.model = plan.cells[0].request["model"]
         self.output = plan.study.output
         self.directory = self.output / self.run_id
         self.enterContext(forbid_provider_key_reads())
@@ -62,6 +63,8 @@ class StudyOutputTests(StudyCase):
   New work   1 call
   Transport  offline fixture
 
+  Basis      openai/{self.model}   baseline rules 15 Dec
+
   Details    {self.report("validate")}
 """)
         data = self.check_json("validate")
@@ -81,6 +84,9 @@ class StudyOutputTests(StudyCase):
   List estimate  USD 0.00003310
   Upper bound    USD 0.621000000
   Fixture spend  USD 0
+
+  Basis          openai/{self.model}   baseline rules 15 Dec
+  Output         openai/{self.model}   aggregate output heuristic; no evidenced split
 
   Details        {self.report("estimate")}
 """)

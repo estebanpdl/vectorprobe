@@ -68,6 +68,18 @@ def _directory(*, create=False):
     return path
 
 
+def inventory():
+    directory = _directory()
+    if directory is None:
+        return []
+    files = []
+    for path in sorted(directory.iterdir()):
+        if _FILENAME.fullmatch(path.name):
+            protection.check_private(path)
+            files.append({"file": path.name, "bytes": path.stat().st_size})
+    return files
+
+
 def current_snapshot():
     directory = _directory()
     if directory is None or protection.inspect_path(directory / "current") is None:

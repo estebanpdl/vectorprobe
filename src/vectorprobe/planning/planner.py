@@ -2,13 +2,14 @@
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from functools import cache
 from itertools import product
 from typing import Iterable
 
 from ..execution.adapter import wire_request
 from ..knowledge import catalog as knowledge
+from ..knowledge.evidence import apply_evidence, load_history
 from ..providers.openrouter import catalog as gateway_catalog, pool as gateway_pool
 from ..configuration import search_locations
 from ..configuration.queries import provenance_fields
@@ -123,6 +124,8 @@ class Plan:
     study: Study
     run_id: str
     cells: tuple[Cell, ...]
+    history: dict = field(default_factory=dict, compare=False, repr=False)
+    knowledge_warning: str | None = None
 
 
 def campaign_id(study_id: str, key: str) -> str:
@@ -297,6 +300,7 @@ def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) 
     run_id = campaign_id(study.id, study.key)
     saved = _saved_cells(study, run_id)
     gateways = _gateway_targets(study, saved)
+    history, warning = load_history() if system_prompts is None else ({}, None)
     catalogs = [load_catalog()]
     if study.budget.price_catalog:
         catalogs.insert(0, load_catalog(study.budget.price_catalog))
@@ -336,6 +340,11 @@ def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) 
                     mappings[condition] = _qualify(request, study, assignment, catalogs, gateway,
                                                    target.reasoning_settings.get(assignment))
                 request, fingerprint, capability = mappings[condition]
+                if not prior or prior.request["adapter"] == "unimplemented/1":
+                    request, capability = apply_evidence(request, capability, history)
+                elif (prior.admission.request_digest == fingerprint and
+                      prior.request.get("capability_source", {}).get("source_kind") == "learned"):
+                    capability = prior.admission.capability
                 job_id = job_identity(run_id, coord, fingerprint)
                 admission = admission_type(run_id, job_id, coord, fingerprint, query.language, query.narrative,
                                            query.variant, query.tags, capability, **source)
@@ -343,7 +352,7 @@ def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) 
                     cells.append(prior)
                     continue
                 cells.append(Cell(admission, request, target.endpoint_explicit))
-    return Plan(study, run_id, tuple(cells))
+    return Plan(study, run_id, tuple(cells), history, warning)
 
 
 @dataclass(frozen=True)

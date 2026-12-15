@@ -22,6 +22,8 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     parser_class = _AuthParser if auth else argparse.ArgumentParser
     parser = parser_class(prog="vectorprobe", description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
+    from .knowledge.commands import configure
+    configure(commands)
     blueprint = commands.add_parser("blueprint", help="Preview, capture or verify named public sources",
                                     allow_abbrev=False)
     blueprint.add_argument("input", type=Path, metavar="INPUT")
@@ -102,6 +104,9 @@ def _dispatch(argv, transport, dispatch):
     argv = sys.argv[1:] if argv is None else argv
     args = _parser(auth=argv[:1] == ["auth"]).parse_args(argv)
     try:
+        if args.command == "knowledge":
+            from .knowledge.commands import run
+            return run(args)
         if args.command == "blueprint":
             from .blueprint.commands import run
             return run(args, dispatch=dispatch)

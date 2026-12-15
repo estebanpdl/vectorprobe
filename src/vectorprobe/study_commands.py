@@ -8,6 +8,7 @@ from .auth.schema import AuthError
 from .cli_output import balance_rows, display_path, json_text, one_line, progress, save_summary, summary
 from .configuration.schema import StudyError
 from .configuration.study import load_study
+from .knowledge.commands import prediction_rows
 from .evidence.provider_errors import reported_error_fields
 from .execution.campaign import preview
 from .execution.journal import check_directory, encode
@@ -160,6 +161,8 @@ def _plan_summary(data, path=None):
         elif not change["new"]:
             attention.append(("Existing", "All proposed cells are already present."))
     rows.append(("Transport", "offline fixture" if data["transport"] == "fake" else "direct"))
+    if command in ("validate", "estimate"):
+        attention.extend(prediction_rows(data))
     groups = data.get("groups_by_cause", [])
     if groups or data.get("unconfirmed"):
         rows.append(("Coverage", ", ".join(f"{n} {s}" for s, n in data["capabilities"].items() if n)))
@@ -173,7 +176,8 @@ def _plan_summary(data, path=None):
             reason = group["reasons"][0].removeprefix(group["model"] + ": ")
             if source := group.get("source_kind"):
                 date = f" {group['date']}" if group.get("date") else ""
-                reason += f" ({source}{date})"
+                citation = f" / {group['source']}" if source == "learned" else ""
+                reason += f" ({source}{date}{citation})"
                 url = group.get("source")
                 if isinstance(url, str) and url.startswith(("https://", "http://")):
                     reason += " " + one_line(url)

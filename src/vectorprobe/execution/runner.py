@@ -141,7 +141,8 @@ class Scheduler:
         self.active[job.provider] -= 1
         future.result()
         status = attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter, self.mode,
-                                 self.campaign.rejections)
+                                 self.campaign.rejections,
+                                 study_id=self.campaign.manifest["study_id"] if self.journal_filename == "journal.sqlite" else None)
         if self.on_finish:
             self.on_finish(job, status)
         key = rate_limits.route_key(job.cell.request)
@@ -254,7 +255,7 @@ def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=
         upgrade(db, view.transport)
         admit(db, plan, campaign, view, clock.now(), fault)
         campaign = read_campaign(db, plan.run_id)
-        attempts.recover(db, campaign, clock.now(), clock.jitter)
+        attempts.recover(db, campaign, clock.now(), clock.jitter, study_id=campaign.manifest["study_id"])
         work = _work(db, campaign, (c.admission.job_id for c in view.additions))
         _verify_work(campaign, work)
         Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
@@ -273,7 +274,7 @@ def resume(locator, transport, preflight, *, resend=False, retry_unsupported=Fal
         enable_wal(db)
         upgrade(db, campaign.manifest["transport_mode"])
         campaign = pin_legacy_prices(db, campaign)
-        attempts.recover(db, campaign, clock.now(), clock.jitter)
+        attempts.recover(db, campaign, clock.now(), clock.jitter, study_id=campaign.manifest["study_id"])
         candidates = _work(db, campaign, campaign.jobs, resend=True, retry_unsupported=retry_unsupported)
         uncertain = Counter(w.reason for w in candidates if w.resend_of is not None)
         preflight(campaign, uncertain, resend, outstanding(db))

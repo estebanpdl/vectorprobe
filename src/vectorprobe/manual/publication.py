@@ -9,6 +9,7 @@ from ..auth.protection import sync_directory
 from ..configuration.schema import StudyError
 from ..configuration.study import load_study, output_locator
 from ..execution.journal import writer_lock
+from ..knowledge.ledger import record_manual
 from .evidence import STAGING_PREFIX, evidence_availability
 from .intake import prepare_import
 from .journal import (Revision, campaign_id, content_id, namespace, published_campaigns,
@@ -161,4 +162,5 @@ def import_observations(study_file: Path, path: Path) -> ImportResult:
             sync_directory(stage)
             stage.rename(destination)
             sync_directory(root)
+            record_manual(study.id, run_id, revisions)
             return ImportResult(destination, revisions, plan_warnings=warnings)
