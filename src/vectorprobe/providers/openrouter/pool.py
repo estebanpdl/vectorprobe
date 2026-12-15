@@ -67,28 +67,26 @@ def qualify_pool(request, catalog, assignment, *, scoped=None):
         tag = row["tag"]
         facts = gateway_catalog.dated_endpoint(catalog, model, row)
         precision, source = gateway_catalog.listed_precision(facts)
-        reason = None
+        failure = warning = None
         try:
-            uncertainty = _qualify_endpoint(request, facts, assignment, scoped)
+            warning = _qualify_endpoint(request, facts, assignment, scoped)
         except (KeyError, TypeError, AttributeError):
-            reason = "incomplete endpoint capability or pricing evidence"
+            failure = "incomplete endpoint capability or pricing evidence"
         except StudyError as exc:
-            reason = str(exc)
-        else:
-            if uncertainty and tag != preferred:
-                reason = uncertainty
-            else:
-                allowed.append(facts)
-                if uncertainty:
-                    request["reasoning"].setdefault("eligibility", {"status": "unverified", "reason": uncertainty})
-        if reason and tag == preferred:
+            failure = str(exc)
+        if tag == preferred:
             # Structural validity and any ZDR requirement were checked at selection.
-            # A capability warning must not remove the requested endpoint.
-            request["reasoning"].setdefault("eligibility", {"status": "unverified", "reason": reason})
+            if issue := failure or warning:
+                request["reasoning"].setdefault("eligibility", {"status": "unverified", "reason": issue})
             allowed.append(facts)
-            reason = None
+            disposition = "preferred"
+        elif failure:
+            disposition = failure
+        else:
+            allowed.append(facts)
+            disposition = f"alternate (unconfirmed: {warning})" if warning else "alternate"
         considered.append({"tag": tag, "precision": precision, "precision_source": source,
-                           "disposition": reason or ("preferred" if tag == preferred else "alternate")})
+                           "disposition": disposition})
     if not allowed or allowed[0]["tag"] != preferred:
         raise StudyError(f"Missing preferred endpoint {preferred} for {model}")
     request.update(gateway_pool=allowed, gateway_candidates=considered)
