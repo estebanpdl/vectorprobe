@@ -36,7 +36,7 @@ def _token_summary(tokens):
 def prediction_rows(data):
     """Group equal sources in the console. Keep every condition in the JSON report."""
     groups = {}
-    for item in data["predictions"]:
+    for item in data.get("predictions", ()):
         source = prediction_label(item)
         model = f"{item['provider']}/{item['model']}"
         if item.get("route"):
