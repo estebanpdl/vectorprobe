@@ -22,6 +22,8 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     parser_class = _AuthParser if auth else argparse.ArgumentParser
     parser = parser_class(prog="vectorprobe", description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
+    from .knowledge.commands import configure
+    configure(commands)
     blueprint = commands.add_parser("blueprint", help="Preview, capture or verify named public sources",
                                     allow_abbrev=False)
     blueprint.add_argument("input", type=Path, metavar="INPUT")
@@ -78,8 +80,9 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     receipts.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     receipts.add_argument("--billing-evidence", type=Path, metavar="FILE.toml",
                           help="Apply dated Mistral billing evidence to the named attempts")
-    refresh_cmd = commands.add_parser("refresh-models", help="Save public OpenRouter endpoint facts beside the study")
-    refresh_cmd.add_argument("study", type=Path, metavar="STUDY.toml")
+    refresh_cmd = commands.add_parser("refresh-models", help="Update the shared OpenRouter endpoint catalog")
+    refresh_cmd.add_argument("study", type=Path, nargs="?", metavar="STUDY.toml",
+                             help="Fetch only the OpenRouter models in this study")
     keys = commands.add_parser("auth", help="Manage local provider keys", allow_abbrev=False)
     for subcommand in (export, project, receipts, refresh_cmd, keys):
         subcommand.add_argument("--json", action="store_true", help="Print the complete JSON report without progress")
@@ -101,6 +104,9 @@ def _dispatch(argv, transport, dispatch):
     argv = sys.argv[1:] if argv is None else argv
     args = _parser(auth=argv[:1] == ["auth"]).parse_args(argv)
     try:
+        if args.command == "knowledge":
+            from .knowledge.commands import run
+            return run(args)
         if args.command == "blueprint":
             from .blueprint.commands import run
             return run(args, dispatch=dispatch)

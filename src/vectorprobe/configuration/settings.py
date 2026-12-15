@@ -54,6 +54,10 @@ class Target:
     def generation_for(self, assignment: bool | None) -> dict:
         return self.generation | self.reasoning_settings.get(assignment, {})
 
+    def skip_for(self, search, assignment, profile):
+        axes = {"web_search": search, "reasoning": assignment, "search_location": profile}
+        return next((rule for rule in self.skip if all(axes[k] == v for k, v in rule.items())), None)
+
 
 def generation_settings(raw: dict, where: str, *, keys=GENERATION_KEYS) -> dict:
     values = table(raw, where, keys).copy()
@@ -152,6 +156,11 @@ def _skip_conditions(value, where):
     return tuple(value)
 
 
+def gateway_alias(model):
+    return (model.endswith((":online", ":nitro", ":floor")) or "@" in model or "~" in model
+            or model in {"openrouter/auto", "openrouter/free", "openrouter/bodybuilder", "openrouter/fusion"})
+
+
 def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[Target]:
     where = f"providers.{provider}"
     allowed = {"models", "endpoint", "region", "generation", "search", "model_settings", "limits"}
@@ -184,8 +193,7 @@ def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[T
         effective = generation | generation_settings(opts.get("generation", {}), f"{name}.generation")
         if not assigned:
             check_generation(provider, model, effective)
-        if provider == "openrouter" and (model.endswith((":online", ":nitro", ":floor")) or "@" in model or "~" in model
-                                        or model in {"openrouter/auto", "openrouter/free", "openrouter/bodybuilder", "openrouter/fusion"}):
+        if provider == "openrouter" and gateway_alias(model):
             raise StudyError(f"{name}: select one literal model without a routing or search alias")
         route = text(opts["route"], f"{name}.route") if "route" in opts else None
         effective_search = search | search_settings(opts.get("search", {}), provider, f"{name}.search")

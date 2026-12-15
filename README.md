@@ -109,7 +109,11 @@ The built-in catalog can bound these direct search-off routes with an explicit o
 
 Add a literal model ID to the selected provider’s `models` list. OpenAI, Anthropic, Gemini, xAI and Mistral use provider-specific endpoints. Preflight checks the configured controls, including known sampling and reasoning restrictions. Direct account access is established by the provider response.
 
-For OpenRouter, `vectorprobe refresh-models study.toml` retrieves public metadata and writes `study.openrouter.json` beside the TOML. Validation and estimation run offline. A model-specific `route` matches an exact tag first, then a unique case-sensitive prefix. An ambiguous or missing pin fails validation with alternatives. An unlisted model can run without a pin. Strict `zdr = true` requires a listed ZDR endpoint. The campaign saves the selected facts and retrieval time. Check the served route on each receipt.
+Run `vectorprobe refresh-models study.toml` to update the [shared OpenRouter catalog](docs/knowledge-store.md) for the models in a study. Omit the study to refresh all listed text models. The command fetches public metadata without credentials. Validation and estimation work offline with the shared catalog, an existing study snapshot or the bundled baseline.
+
+Use `vectorprobe knowledge show` to inspect what Vectorprobe has learned from received direct responses and imported GUI observations. A new study can use a matching API response to refine capability warnings and output estimates. Past rejections never prevent a new campaign from trying a control. The private [knowledge store](docs/knowledge-store.md) also supports export, import and selective removal. Review provider error text and location fields before sharing.
+
+A model-specific `route` matches an exact tag first, then a unique case-sensitive prefix. An ambiguous or missing pin fails validation with alternatives. An unlisted model can run without a pin. Strict `zdr = true` requires a listed ZDR endpoint. The campaign saves the selected facts, retrieval time and snapshot digest. Check the served route on each receipt.
 
 The local catalog supplies dated USD prices. A direct model without a published price can run under an unlimited budget. Its receipt keeps token counts and any provider-reported charge. This example supplies prices for a selected model.
 
@@ -159,7 +163,7 @@ The API export keeps one row per admitted cell, including unfinished work and un
 
 In a study export, each manual observation revision has its own row. Schema 9 records the instructed search and reasoning settings alongside the displayed controls. Join sources by `observation_revision_id` and read them in `rank` order. Use the `manual_coverage` rows to count observed queries per surface. [Manual fields and coverage](docs/export-data-dictionary.md#manual-observations-and-coverage)
 
-For a saved dispatch campaign, `vectorprobe export CAMPAIGN_DIRECTORY summary.parquet --latest-schema` reads the original journal and emits the current columns. By default, schemas 4–9 retain their saved columns and schema 10 journals export as schema 11. To refresh `attempts.jsonl` and `results.jsonl` from the same receipts, run `vectorprobe reproject CAMPAIGN_DIRECTORY`. Both commands open the journal read-only.
+For a saved dispatch campaign, `vectorprobe export CAMPAIGN_DIRECTORY summary.parquet --latest-schema` reads the original journal and emits the current columns. Schemas 4–9 and 11 retain their saved columns by default. New campaigns and re-exports of schema 10 journals use schema 12, which identifies the rejected control and any repeat held after that attempt. To refresh `attempts.jsonl` and `results.jsonl` from the same receipts, run `vectorprobe reproject CAMPAIGN_DIRECTORY`. Both commands open the journal read-only.
 
 Each dispatch campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. Offline attempts carry `cost_kind = "fixture"`.
 
@@ -167,7 +171,7 @@ For direct campaigns, `run`, `resume` and `estimate` show settled spend, any out
 
 To update an existing campaign from saved receipts, run `vectorprobe reconcile CAMPAIGN_DIRECTORY` or `vectorprobe reconcile STUDY.toml`. The command recalculates derived search evidence, gateway classification and accounting locally, then rebuilds `results.jsonl`, `attempts.jsonl` and `study.snapshot.json`. Run `vectorprobe export` again for each CSV, XLSX or Parquet pair you want to refresh. When rehearsing on a copy, pass the copied campaign directory. A copied TOML with an absolute output path still points to its original campaign.
 
-`reconcile`, `reproject`, `export`, `manual template`, `manual import`, `auth` and `refresh-models` also accept `--json`. See the [command summaries](docs/terminal-output.md#manage-local-records) for examples and report locations.
+`reconcile`, `reproject`, `export`, `manual template`, `manual import`, `auth`, `knowledge` and `refresh-models` also accept `--json`. See the [command summaries](docs/terminal-output.md#manage-local-records) for examples and report locations.
 
 For a successful Mistral attempt, `vectorprobe reconcile CAMPAIGN_DIRECTORY --billing-evidence FILE.toml` accepts one `[[attempts]]` table per receipt. Supply the exported `attempt_id`, a `date`, a statement or invoice `source` and the documented `cached_input_tokens` or total `connector_charge_usd`, or both. Omit unknown components. The exports retain each supplied value and its source in `accounting.mistral_billing_evidence`. A receipt with a missing cache split keeps its token lower bound.
 

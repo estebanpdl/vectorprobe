@@ -6,6 +6,8 @@ from decimal import Decimal
 from .execution.journal import encode
 from .accounting.pricing import money, quote, snapshot, total_usd, usd
 from .planning.conditions import UNAVAILABLE, describe_condition
+from .knowledge.evidence import lookup, prediction_source
+from .knowledge.observations import condition
 
 
 def balance_record(current):
@@ -67,6 +69,7 @@ def _group(key, quotes):
         non_reasoning_usd=_amount(q.non_reasoning_usd for q in quotes),
         reasoning_usd=_amount(q.reasoning_usd for q in quotes),
         output_assumptions=list(dict.fromkeys(q.output_basis for q in quotes)),
+        learned_tokens=list({encode(q.learned_tokens): q.learned_tokens for q in quotes if q.learned_tokens}.values()),
         known_subtotal_usd=_amount(q.subtotal for q in quotes),
         upper_usd=_amount(q.bound for q in quotes),
         missing=sorted({msg for q in quotes for msg in q.missing}),
@@ -74,14 +77,15 @@ def _group(key, quotes):
     )
 
 
-def _costs(items, mode, budget, balance):
+def _costs(items, mode, budget, balance, history=None):
     groups = defaultdict(list)
     quotes, additional = [], []
     for reason, request, prices in items:
         profile = (request.get("search_location") or {}).get("profile")
         key = (reason, request["provider"], request["model"], request.get("route"), request["web_search"],
                request.get("reasoning", {}).get("requested", "provider_default"), profile)
-        estimate = quote(request, prices)
+        learned = lookup(history, request)
+        estimate = quote(request, prices, learned_tokens=learned["tokens"] if learned else None)
         groups[key].append(estimate)
         quotes.append(estimate)
         if not reason.startswith("prepared "):
@@ -103,11 +107,12 @@ def _costs(items, mode, budget, balance):
                 individually_blocked=blocked, groups=[_group(key, group) for key, group in groups.items()])
 
 
-def _pricing(data, budget, balance, items, rates, *, upgrades=()):
+def _pricing(data, budget, balance, items, rates, *, upgrades=(), history=None):
     assumptions = [
         "Input uses UTF-8 bytes divided by four, rounded up, plus the model, route and search allowance. "
         "Without a measured allowance it adds 16 framing tokens and applicable tool overhead.",
-        "Output uses 64 tokens unless a dated scenario or lower output limit applies. Direct reservations "
+        "Estimates use median output from matching answers when available. Otherwise output uses 64 tokens "
+        "unless a dated scenario or lower output limit applies. Direct reservations "
         "use published model limits. Retrieved text and actual output can change costs.",
     ]
     if any(req["provider"] == "openrouter" and req["web_search"] for _, req, _ in items):
@@ -115,8 +120,8 @@ def _pricing(data, budget, balance, items, rates, *, upgrades=()):
                            "Overrides can change the fee. Exa assumes the configured result count or five by default.")
     return dict(catalog=budget["catalog"]["version"], cap_usd=budget.get("max_usd"),
                 balance=balance_record(balance), zero_rates=_zero_rates(rates), assumptions=assumptions,
-                selected=_costs(items, data["transport"], budget, balance),
-                later_resume=_costs(upgrades, data["transport"], budget, balance) if upgrades else None)
+                selected=_costs(items, data["transport"], budget, balance, history),
+                later_resume=_costs(upgrades, data["transport"], budget, balance, history) if upgrades else None)
 
 
 def _base(command, study_id, run_id, transport, requests):
@@ -168,6 +173,9 @@ def proposal_report(command, plan, view):
     coordinates = {c.admission.coordinate for c in plan.cells}
     proposed = [c for c in view.cells if c.admission.coordinate in coordinates]
     data = _base(command, study.id, plan.run_id, view.transport, (c.request for c in proposed))
+    if plan.knowledge_warning:
+        data["warnings"].append(plan.knowledge_warning)
+    predictions = {}
     coverage = Counter()
     new_ids = {c.admission.job_id for c in view.additions}
     existing = Counter(c.request["web_search"] for c in view.cells if c.admission.job_id not in new_ids)
@@ -176,6 +184,12 @@ def proposal_report(command, plan, view):
         rejection = view.rejections.reason(cell)
         status = "unsupported" if rejection else cell.admission.capability
         coverage[status] += 1
+        if not rejection and cell.dispatchable:
+            request = cell.request
+            item = dict(provider=request["provider"], model=request["model"], route=request.get("route"),
+                        condition=condition(request), status=status, **prediction_source(request))
+            group = predictions.setdefault(encode(item), item)
+            group["count"] = group.get("count", 0) + 1
         profile = (cell.request.get("search_location") or {}).get("profile")
         if study.search_location is not None:
             locations[(profile or "none") if cell.request["web_search"] else None, status] += 1
@@ -192,7 +206,7 @@ def proposal_report(command, plan, view):
         capabilities={s: coverage[s] for s in ("supported", "unsupported", "unverified", "skipped")
                       if s != "skipped" or coverage[s]},
         locations=[dict(profile=p, status=s, count=n) for (p, s), n in locations.items()],
-        unavailable=list(unavailable.values()),
+        predictions=list(predictions.values()), unavailable=list(unavailable.values()),
         unconfirmed=list(unconfirmed.values()),
         groups_by_cause=groups_by_cause(unavailable.values()),
         eligible_calls=sum(view.dispatchable(c) for c in view.additions),
@@ -206,7 +220,8 @@ def proposal_report(command, plan, view):
 
         items = [("new", *pair) for pair in priced(view.additions)]
         upgrades = [("upgrade", *pair) for pair in priced(view.upgrades)]
-        data["pricing"] = _pricing(data, view.budget, view.balance, items, priced(view.cells), upgrades=upgrades)
+        data["pricing"] = _pricing(data, view.budget, view.balance, items, priced(view.cells), upgrades=upgrades,
+                                   history=plan.history if command == "estimate" else None)
         data["pricing"]["previous_cap_usd"] = view.previous_cap
     return data
 

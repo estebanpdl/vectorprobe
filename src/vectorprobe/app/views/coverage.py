@@ -17,7 +17,7 @@ from ..data import StudyData
 from ..text import inline_text
 from ..presentation import (
     MATRIX_CONDITION_WIDTH, MATRIX_ROUTE_WIDTH, MATRIX_ROW_HEIGHT, OTHER_OUTCOME, OUTCOMES,
-    counts_line, is_visible, question_panel, secondary_text,
+    counts_line, is_visible, outcome_key, question_panel, secondary_text,
 )
 from ..streamlit_app import APP_DIR
 from .cell import show_error
@@ -109,7 +109,7 @@ def _ledger_slot(study, question, route, condition, reps, show_not_sent):
         if not takes or not is_visible(takes[0], show_not_sent):
             glyphs.append("·")
             continue
-        outcome = OUTCOMES.get(takes[0].cell["status"], OTHER_OUTCOME)
+        outcome = OUTCOMES.get(outcome_key(takes[0].cell), OTHER_OUTCOME)
         glyphs.append(outcome.glyph)
         outcomes.append(outcome)
         extra_takes += len(takes) - 1
@@ -164,10 +164,11 @@ def _show_api_coverage(study, question, index, queries, multiple_questions, open
         f"Columns show language, search, then reasoning (+/−). Repetitions left to right · {rep_order}. "
         "+n = additional takes. Select an error to see its details."
     )
-    secondary_text(
-        " · ".join(f"{outcome.glyph} {outcome.label}" for outcome in (*OUTCOMES.values(), OTHER_OUTCOME))
-        + ' · † Provider default · “·” no visible row'
-    )
+    legend = {OUTCOMES.get(outcome_key(study.takes[coord][0].cell), OTHER_OUTCOME) for coord in visible_coords
+              if is_visible(study.takes[coord][0], show_not_sent)}
+    labels = [f"{outcome.glyph} {outcome.label}" for outcome in (*OUTCOMES.values(), OTHER_OUTCOME)
+              if outcome in legend]
+    secondary_text(" · ".join([*labels, "† Provider default", "“·” no visible row"]))
 
     conditions = [Condition(*values) for values in product(queries, question.search_values(), question.reasoning_arms())]
     columns = {condition.heading(): condition for condition in conditions}

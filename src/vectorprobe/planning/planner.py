@@ -2,18 +2,20 @@
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from itertools import product
 from typing import Iterable
 
 from ..execution.adapter import wire_request
-from ..providers.openrouter import catalog as gateway_catalog, pool as gateway_pool
+from ..knowledge.evidence import apply_evidence, load_history
+from ..providers.openrouter import pool as gateway_pool
 from ..configuration import search_locations
 from ..configuration.queries import provenance_fields
 from ..providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess, assess_with_source
 from ..providers.requests import OPERATIONS, fixture_wire
 from ..accounting.pricing import load_catalog, snapshot
 from .conditions import capability_error
+from .gateway_routes import gateway_resolver, requires_zdr
 from .request_policy import admission_policy
 from ..configuration.schema import StudyError
 from ..configuration.study import Study
@@ -67,7 +69,7 @@ def research_digest(request: dict) -> str:
     if not isinstance(request, dict):
         raise ValueError("expected a saved request object")
     provenance = {"adapter", "sdk", "sdk_version", "capability_matrix", "capability_reason", "gateway_endpoint",
-                  "capability_source", "gateway_snapshot", "gateway_zdr", "gateway_candidates",
+                  "capability_source", "gateway_snapshot", "gateway_catalog", "gateway_zdr", "gateway_candidates",
                   "reasoning", "generation_policy", "request_timeout"}
     material = {key: value for key, value in request.items() if key not in provenance}
     location = material.pop("search_location", None)
@@ -121,6 +123,8 @@ class Plan:
     study: Study
     run_id: str
     cells: tuple[Cell, ...]
+    history: dict = field(default_factory=dict, compare=False, repr=False)
+    knowledge_warning: str | None = None
 
 
 def campaign_id(study_id: str, key: str) -> str:
@@ -155,10 +159,6 @@ def _saved_cells(study, run_id):
         return {job.cell.admission.coordinate: job.cell for job in jobs}
 
 
-def requires_zdr(request):
-    return bool(request.get("gateway_zdr") or (request.get("wire") or {}).get("provider", {}).get("zdr"))
-
-
 def same_intent(old, proposed):
     fields = ("provider", "model", "api_version", "endpoint", "region", "route", "generation", "system_prompt",
               "prompt", "web_search", "search_options")
@@ -171,54 +171,21 @@ def same_intent(old, proposed):
             and gateway_pool.material_pool(old) == gateway_pool.material_pool(proposed))
 
 
-def _gateway_targets(study, admitted):
-    targets = [t for t in study.targets if t.provider == "openrouter"]
-    if not targets:
-        return {}
-    saved = {}
-    saved_zdr = set()
-    for cell in admitted.values():
-        req = cell.request
-        if req["provider"] == "openrouter":
-            if facts := req.get("gateway_endpoint"):
-                saved[req["model"]] = facts
-            if requires_zdr(req):
-                saved_zdr.add(req["model"])
-    path = gateway_catalog.sidecar(study.source_path) if study.source_path else None
-    catalog = None
-    selected = {}
-    for target in targets:
-        prior = saved.get(target.model)
-        zdr = target.zdr if target.zdr is not None else target.model in saved_zdr
-        if prior and not target.allow_fallbacks and (target.route is None or target.route == prior["tag"]):
-            facts = prior
-        else:
-            if catalog is None:
-                catalog = gateway_catalog.read_snapshot(path if path and path.exists() else gateway_catalog.BUNDLED)
-            route = target.route or (prior and prior["tag"])
-            if not route and not zdr and not catalog["models"].get(target.model, {}).get("endpoints"):
-                selected[target.model] = gateway_catalog.snapshot_source(catalog), False, None
-                continue
-            facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation,
-                                                    any(study.search), reasoning=study.reasoning, searches=study.search,
-                                                    options=target.search, reasoning_settings=target.reasoning_settings,
-                                                    rules=target.rules)
-        selected[target.model] = facts, zdr, catalog if target.allow_fallbacks else None
-    return selected
-
-
-def _request(study, query, target, search, gateway, profile, assignment):
+def _request(study, query, target, coord, resolve_gateway, profile, assignment, prior):
+    search = coord.search_requested
+    condition = (search, assignment, profile)
     request = {"provider": target.provider, "model": target.model, "api_version": target.api_version,
                "endpoint": target.endpoint, "region": target.region, "route": target.route,
                "generation": target.generation_for(assignment), "system_prompt": study.system_prompt, "prompt": query.text,
                "web_search": search, "search_options": target.search if search else {}}
     if target.rules:
         request["model_rules"] = target.rules
-    axes = {"web_search": search, "reasoning": assignment, "search_location": profile}
-    for skip in target.skip:
-        if all(axes[k] == v for k, v in skip.items()):
-            request["study_skip"] = skip
-            break
+    skip = target.skip_for(search, assignment, profile)
+    if skip is not None:
+        request["study_skip"] = skip
+    gateway = None
+    if target.provider == "openrouter":
+        condition, gateway = resolve_gateway(target, coord, prior, request, condition)
     if search:
         location = search_locations.design(target.provider, profile, study.search_locations.get(profile, {}))
         if gateway and profile == "none" and study.search_location:
@@ -228,14 +195,16 @@ def _request(study, query, target, search, gateway, profile, assignment):
                 location["paired_profiles"] = paired
         request["search_location"] = location
     if gateway:
-        facts, zdr, _ = gateway
+        facts, zdr, _, reference = gateway
+        if reference:
+            request["gateway_catalog"] = reference
         if "tag" in facts:
             request.update(route=facts["tag"], gateway_endpoint=facts)
         else:
             request.update(gateway_unlisted=True, gateway_defaults=target.allow_fallbacks, gateway_snapshot=facts)
         if zdr:
             request["gateway_zdr"] = True
-    return request
+    return request, condition, gateway
 
 
 def _qualify(request, study, assignment, catalogs, gateway, scoped):
@@ -272,7 +241,7 @@ def _qualify(request, study, assignment, catalogs, gateway, scoped):
 def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) -> Plan:
     run_id = campaign_id(study.id, study.key)
     saved = _saved_cells(study, run_id)
-    gateways = _gateway_targets(study, saved)
+    history, warning = load_history() if system_prompts is None else ({}, None)
     catalogs = [load_catalog()]
     if study.budget.price_catalog:
         catalogs.insert(0, load_catalog(study.budget.price_catalog))
@@ -281,20 +250,21 @@ def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) 
         conditions = [conditions[i] for i in (0, 3, 1, 2)]
     conditions = [(search, assignment, profile) for search, assignment in conditions
                   for profile in ((study.search_location or ("none",)) if search else (None,))]
+    resolve_gateway = gateway_resolver(study, saved, conditions)
     cells = []
     for group, (query, target) in enumerate(product(study.queries, study.targets)):
         mappings = {}
         source = provenance_fields(query)
         admission_type = SourcedAdmission if source else Admission
-        gateway = gateways.get(target.model) if target.provider == "openrouter" else None
         for repetition in range(1, study.repetitions + 1):
             offset = (group + repetition - 1) % len(conditions) if study.reasoning != (None,) else 0
             for search, assignment, profile in conditions[offset:] + conditions[:offset]:
                 coord = coordinate(query.id, target.provider, target.model, search, repetition, assignment, profile)
-                request = _request(study, query, target, search, gateway, profile, assignment)
+                prior = saved.get(coord)
+                request, condition, gateway = _request(study, query, target, coord, resolve_gateway,
+                                                       profile, assignment, prior)
                 if system_prompts is not None:
                     request["system_prompt"] = system_prompts[query.id]
-                prior = saved.get(coord)
                 if (prior and not target.allow_fallbacks and prior.request["adapter"] != "unimplemented/1"
                         and getattr(prior.admission, "provenance_id", None) == source.get("provenance_id")
                         and same_intent(prior.request, request)):
@@ -307,11 +277,15 @@ def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) 
                         if (mapping["wire"], mapping["operation"]) == (prior.request["wire"], prior.request["operation"]):
                             cells.append(prior)
                             continue
-                condition = (search, assignment, profile)
                 if condition not in mappings:
                     mappings[condition] = _qualify(request, study, assignment, catalogs, gateway,
                                                    target.reasoning_settings.get(assignment))
                 request, fingerprint, capability = mappings[condition]
+                if not prior or prior.request["adapter"] == "unimplemented/1":
+                    request, capability = apply_evidence(request, capability, history)
+                elif (prior.admission.request_digest == fingerprint and
+                      prior.request.get("capability_source", {}).get("source_kind") == "learned"):
+                    capability = prior.admission.capability
                 job_id = job_identity(run_id, coord, fingerprint)
                 admission = admission_type(run_id, job_id, coord, fingerprint, query.language, query.narrative,
                                            query.variant, query.tags, capability, **source)
@@ -319,7 +293,7 @@ def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) 
                     cells.append(prior)
                     continue
                 cells.append(Cell(admission, request, target.endpoint_explicit))
-    return Plan(study, run_id, tuple(cells))
+    return Plan(study, run_id, tuple(cells), history, warning)
 
 
 @dataclass(frozen=True)

@@ -1,11 +1,7 @@
 """Serialized, protected credential mutations with explicit recovery states."""
 
-from contextlib import contextmanager
-import errno
 import json
 import os
-import sys
-import time
 import uuid
 
 from . import protection
@@ -38,54 +34,6 @@ class CredentialStore:
             raise
         except (OSError, ValueError, UnicodeError, RecursionError):
             raise AuthError("Credential store cannot be read or is corrupt") from None
-
-    @contextmanager
-    def _locked(self, home):
-        protection.ensure_home(home)
-        path = home / ".credentials.lock"
-        try:
-            fd = protection.open_private(path, create=True, writable=True)
-        except FileExistsError:
-            fd = protection.open_private(path, writable=True)
-        acquired = False
-        try:
-            deadline = time.monotonic() + self.lock_timeout
-            while True:
-                try:
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    if os.name == "nt":
-                        import msvcrt
-                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-                    else:
-                        import fcntl
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    acquired = True
-                    break
-                except OSError as exc:
-                    if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
-                        raise
-                    if time.monotonic() >= deadline:
-                        raise AuthError("Credential store is busy; retry later") from None
-                    time.sleep(min(0.025, max(0, deadline - time.monotonic())))
-            protection.check_private(home, directory=True)
-            protection.check_private(path, fd=fd)
-            yield
-        finally:
-            pending_error = sys.exc_info()[0] is not None
-            try:
-                if acquired:
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    if os.name == "nt":
-                        import msvcrt
-                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-                    else:
-                        import fcntl
-                        fcntl.flock(fd, fcntl.LOCK_UN)
-            except OSError:
-                if not pending_error:
-                    raise
-            finally:
-                os.close(fd)
 
     def _replace(self, home, data):
         target = home / "credentials.json"
@@ -127,7 +75,9 @@ class CredentialStore:
             home = protection.home_path()
             if value is None and protection.inspect_path(home) is None:
                 return "absent"
-            with self._locked(home):
+            protection.ensure_home(home)
+            with protection.private_lock(home / ".credentials.lock", timeout=self.lock_timeout,
+                                         busy="Credential store is busy; retry later"):
                 data = self._read_home(home)
                 if value is None:
                     if provider not in data:

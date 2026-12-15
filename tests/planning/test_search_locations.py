@@ -12,6 +12,7 @@ from vectorprobe.configuration import search_locations
 from vectorprobe.execution.adapter import TransportReceipt, fake_transport
 from vectorprobe.execution.campaign import preview
 from vectorprobe.cli import main
+from vectorprobe.reporting.export_schema import EXPORT_SCHEMA_VERSION
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign
 from vectorprobe.planning.planner import Plan, compile_plan
 from vectorprobe.accounting.pricing import BUILTIN, load_catalog, quote, snapshot
@@ -231,7 +232,7 @@ class SearchLocationTests(StudyCase):
             path = self.root / ("sample." + ext)
             export_campaign(directory, path)
             row, = (csv_rows(path) if ext == "csv" else xlsx_rows(path) if ext == "xlsx" else pq.read_table(path).to_pylist())
-            self.assertEqual((int(row["schema_version"]), row["search_location_profile"]), (11, "city"))
+            self.assertEqual((int(row["schema_version"]), row["search_location_profile"]), (EXPORT_SCHEMA_VERSION, "city"))
             self.assertEqual(json.loads(row["search_location_requested"]), CITY)
             self.assertIn(row["search_location_reported"], (None, CSV_NULL))
             self.assertEqual(json.loads(row["search_location_evidence"]), evidence)

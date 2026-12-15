@@ -43,7 +43,7 @@ ATTEMPT_FIELDS = (
 
 PROVIDER_ERROR_COLUMNS = tuple(Column(name) for name in ERROR_VALUES) + (Column("provider_error_evidence", "json"),)
 ATTEMPT_FIELDS_V7 = ATTEMPT_FIELDS + (Column("error_class", source="outcome.error_class"), *PROVIDER_ERROR_COLUMNS)
-EXPORT_SCHEMA_VERSION = 11
+EXPORT_SCHEMA_VERSION = 12
 
 COLUMNS_V4 = (
     # Researcher view
@@ -194,9 +194,10 @@ PROVENANCE_COLUMNS = (
 COLUMNS_V10 = COLUMNS_V9 + PROVENANCE_COLUMNS + (
     Column("drafting_model_matches_requested", "bool"), Column("drafting_model_matches_returned", "bool"),
 )
-COLUMNS = COLUMNS_V9 + PROVENANCE_COLUMNS
+COLUMNS_V11 = COLUMNS_V9 + PROVENANCE_COLUMNS
+COLUMNS = COLUMNS_V11 + (Column("rejected_control"), Column("held_control"), Column("held_by_attempt_id"))
 COLUMNS_BY_VERSION = {4: COLUMNS_V4, 5: COLUMNS_V5, 6: COLUMNS_V6, 7: COLUMNS_V7, 8: COLUMNS_V8,
-                      9: COLUMNS_V9, 10: COLUMNS_V10, 11: COLUMNS}
+                      9: COLUMNS_V9, 10: COLUMNS_V10, 11: COLUMNS_V11, 12: COLUMNS}
 
 STRUCTS = {"blocks": BLOCK_FIELDS, "occurrences": OCCURRENCE_FIELDS, "attempts": ATTEMPT_FIELDS,
            "attempts_v7": ATTEMPT_FIELDS_V7,

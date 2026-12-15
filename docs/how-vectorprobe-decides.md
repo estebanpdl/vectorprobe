@@ -15,13 +15,30 @@ prediction. Only a received message can appear after `provider said:`.
    existing mappings. Its date does not certify a fresh check of every source.
    Within a provider, patterns match from the start of the model ID in file
    order. Later values win and effort exclusions accumulate.
-3. For OpenRouter, the planner uses the study's local endpoint snapshot or the
-   bundled listing. An exact tag wins over a unique literal prefix. A bad or
+3. For OpenRouter, the planner looks up each model in the [shared catalog](knowledge-store.md).
+   It can also read an existing study snapshot or the bundled baseline.
+   An exact tag wins over a unique literal prefix. A bad or
    ambiguous pin fails validation. A new model can run unpinned unless strict
    ZDR is required. Check the served endpoint in the receipt.
 4. Each adapter translates the request into API fields. Missing required input,
    incompatible study settings and fields the adapter cannot encode are
    configuration errors. Normal credential checks and spend limits still apply.
+
+## What a prediction means
+
+For each new request, a study rule override wins. Otherwise Vectorprobe checks
+[observations from direct responses](knowledge-store.md) for the same model,
+route, API, adapter and controls. The latest matching answer clears earlier
+warnings. A terminal rejection identifying an unsupported control adds a
+warning with its date and campaign. It never holds a cell in a new campaign.
+Without decisive evidence, the planner uses the dated rules or endpoint
+listing, then a generic attempt. The original wire request and any existing
+admission stay intact.
+
+`validate` and `estimate` group the sources under `Basis` and record them by
+condition in `predictions`. For output estimates, `Output` identifies the
+assumption or the sample of earlier answers. The median informs the expected
+cost. The 90th percentile describes the sample. Neither changes a reservation.
 
 ## When capability is uncertain
 

@@ -27,29 +27,24 @@ def _credential(args, report):
 def _refresh(args, report):
     from .providers.openrouter.catalog import public_json, refresh
 
-    study = load_study(args.study)
-    models = list(dict.fromkeys(t.model for t in study.targets if t.provider == "openrouter"))
-    calls = enumerate(["model catalog", "retention policies", *models], 1)
-
-    def fetch(url):
-        index, label = next(calls)
-        status = "failed"
-        try:
-            value = public_json(url)
-            status = "received"
-            return value
-        finally:
-            if not args.json:
-                progress("Call", index, len(models) + 2, status, label)
-
-    path, data = refresh(args.study, models, fetch=fetch)
-    endpoints = sum(len(model["endpoints"]) for model in data["models"].values())
-    report.update(models=len(data["models"]), endpoints=endpoints, retrieved_at=data["retrieved_at"], file=str(path))
+    path, data = refresh(args.study, fetch=public_json, progress=None if args.json else progress)
+    refreshed = [model for model in data["models"].values() if model["retrieved_at"] == data["retrieved_at"]]
+    endpoints = sum(len(model["endpoints"]) for model in refreshed)
+    skipped = data["skipped_models"]
+    report.update(models=len(refreshed), endpoints=endpoints, retrieved_at=data["retrieved_at"],
+                  file=str(path) if path else None, skipped=len(skipped), skipped_models=skipped)
     if not args.json:
         print()
-    _show(args, report, "OpenRouter catalog", [("Models", report["models"]), ("Endpoints", endpoints),
-                                               ("Retrieved", data["retrieved_at"])],
-          files=[("Snapshot", display_path(path))])
+    rows = [("Models", report["models"]), ("Endpoints", endpoints)]
+    if path:
+        rows.append(("Retrieved", data["retrieved_at"]))
+    sample = ", ".join(skipped[:10])
+    if len(skipped) > 10:
+        sample += f", … {len(skipped) - 10} more, use --json for all IDs"
+    attention = [("Skipped", f"{len(skipped)} ({sample})")] if skipped else []
+    files = [("Snapshot", display_path(path) if path else "No update. All selected models failed.")]
+    _show(args, report, "OpenRouter catalog", rows, attention, files)
+    return 0 if path else 1
 
 
 def _export(args, report):
@@ -148,7 +143,7 @@ def run(args):
     elif args.command == "auth":
         _credential(args, report)
     elif args.command == "refresh-models":
-        _refresh(args, report)
+        return _refresh(args, report)
     elif args.command == "export":
         _export(args, report)
     else:

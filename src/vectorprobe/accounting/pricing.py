@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, localcontext
 import json
+from math import ceil
 from operator import itemgetter
 from pathlib import Path
 
@@ -261,9 +262,10 @@ class Quote:
     output_basis: str
     assumed_search_engine: str | None = None
     search_basis: str | None = None
+    learned_tokens: dict | None = None
 
 
-def quote(request, prices, *, gateway_credits_confirmed=False):
+def quote(request, prices, *, gateway_credits_confirmed=False, learned_tokens=None):
     entry = prices["entry"] or {}
     provider = request["provider"]
     search = request["web_search"]
@@ -332,6 +334,22 @@ def quote(request, prices, *, gateway_credits_confirmed=False):
         search_basis = (f"{sample['date']} | {sample['receipts']} receipts for {scope}. "
                         f"{sample['source']}. Input floor {sample['input_floor']}, "
                         f"output sample {sample['output']}, {searches} estimated search units per call.")
+    if learned_tokens:
+        from ..knowledge.evidence import token_label
+
+        # Normalized output already includes reasoning. Never bill the split a second time.
+        expected_out = ceil(learned_tokens["output"]["median"])
+        split = learned_tokens["reasoning"]
+        thoughts = min(expected_out, ceil(split["median"])) if split else None
+        if maximum_out is not None:
+            if provider in ("gemini", "xai") and thoughts is not None:
+                expected_out = min(expected_out, maximum_out + thoughts)
+            elif provider not in ("gemini", "xai"):
+                expected_out = min(expected_out, maximum_out)
+        if thoughts is not None:
+            thoughts = min(thoughts, expected_out)
+        visible = expected_out - thoughts if thoughts is not None else None
+        basis = "Median output " + token_label(learned_tokens)
     missing, limits = [], []
     subtotal = money(entry.get("usd_per_request")) or Decimal(0)
     for name, count in (("input", expected_in), ("output", expected_out)):
@@ -403,4 +421,4 @@ def quote(request, prices, *, gateway_credits_confirmed=False):
     tool_cost = priced_units(search_rate, searches) if search_rate is not None else None
     return Quote(expected_in, expected_out, maximum_out, searches, tool_cost if search else Decimal(0), subtotal,
                  missing, None if limits else bound, limits, visible, thoughts, component(visible), component(thoughts),
-                 basis, gateway.engine if gateway else None, search_basis)
+                 basis, gateway.engine if gateway else None, search_basis, learned_tokens)

@@ -1,0 +1,288 @@
+"""Exercise learning through receipt commit, interrupted recovery, replay, and CLI exchange."""
+
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
+from unittest.mock import Mock, patch
+
+from tests.support import ROW, StudyCase, forbid_provider_key_reads
+from tests.support.blueprint_models import DRAFT_MODEL, DRAFT_STUDY, write_draft_prices
+from tests.support.campaigns import Interrupted, interrupt, silent
+from tests.support.reasoning import study_text
+from vectorprobe.auth import protection
+from vectorprobe.auth.store import CredentialStore
+from vectorprobe.cli import main
+from vectorprobe.configuration.schema import StudyError
+from vectorprobe.execution.adapter import fake_transport
+from vectorprobe.execution.runner import publish, resume
+from vectorprobe.knowledge import ledger
+from vectorprobe.knowledge.evidence import lookup, rebuild
+from vectorprobe.planning.planner import compile_plan
+
+
+DIRECT = DRAFT_STUDY + ROW + '\n[budget]\nprice_catalog="prices.json"\n[run]\ntransport="direct"\n'
+ERROR = dict(code="unsupported_parameter", type="invalid_request_error",
+             param="reasoning.effort", message="Unsupported effort. Espera…")
+
+
+def answer(req, output=17, reasoning=5):
+    body = fake_transport(req["wire"])
+    body["usage"] = {"input_tokens": 12, "output_tokens": output,
+                     "output_tokens_details": {"reasoning_tokens": reasoning}}
+    return dict(receipt="received", raw_response=body, http_status=200, transport_mode="direct")
+
+
+def reject(error=ERROR, *, status=400):
+    return dict(receipt="received_error", http_status=status, raw_response={"error": error},
+                transport_mode="direct")
+
+
+class KnowledgeTests(StudyCase):
+    def setUp(self):
+        super().setUp()
+        write_draft_prices(self.root)
+        self.enterContext(forbid_provider_key_reads())
+        self.enterContext(patch.object(CredentialStore, "read", return_value={"openai": "test-only-key"}))
+        self.enterContext(patch("vectorprobe.providers.direct.subprocess.run", side_effect=AssertionError))
+        self.home = protection.home_path()
+        self.file = self.home / "knowledge" / "observations.jsonl"
+
+    def invoke(self, *args, code=0, dispatch=None, machine=True):
+        argv = list(map(str, args)) + (["--json"] if machine else [])
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            rc = main(argv, dispatch=dispatch)
+        self.assertEqual(rc, code, err.getvalue())
+        if not out.getvalue() and code:
+            return err.getvalue()
+        if machine:
+            self.assertEqual(err.getvalue(), "")
+            return json.loads(out.getvalue())
+        return out.getvalue()
+
+    def test_received_answers_and_median_cost_leave_bounds_and_admissions_intact(self):
+        cfg = DIRECT.replace("[study]", '[study]\nsystem_prompt="private system text"')
+        self.write(cfg)
+        initial = self.invoke("estimate", self.path)["pricing"]["selected"]
+        self.assertFalse(self.file.exists())
+        samples = iter([(10, 2), (20, 4), (200, 12)])
+        self.write(cfg + "repetitions=3\n")
+        result = self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req, *next(samples)))
+        self.assertEqual(result["results"]["counts"], {"answered": 3})
+        self.assertEqual(self.invoke("resume", self.path)["results"]["calls"], 0)
+        protection.check_private(self.file)
+        raw = self.file.read_text("utf-8")
+        for text in ("Where do leaves", "private system text", "Offline fixture response", "test-only-key", "raw_request"):
+            self.assertNotIn(text, raw)
+        rows = ledger.read()
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0]["usage"], {"input": 12, "output": 10, "reasoning": 2})
+        self.assertIsNotNone(rows[0]["cost_usd"])
+        self.assertEqual(rows[0]["campaign"], result["run_id"])
+        self.assertEqual(rows[0]["adapter"], "openai-direct/1")
+        self.write(cfg + 'key="next"\n')
+        report = self.invoke("estimate", self.path)
+        selected = report["pricing"]["selected"]
+        self.assertEqual(selected["upper_usd"], initial["upper_usd"])
+        self.assertNotEqual(selected["estimated_usd"], initial["estimated_usd"])
+        group, = selected["groups"]
+        self.assertEqual((group["expected_output"], group["expected_reasoning"], group["expected_non_reasoning"]),
+                         (20, 4, 16))
+        tokens, = group["learned_tokens"]
+        self.assertEqual(tokens["output"], {"count": 3, "median": 20, "p90": 200})
+        self.assertEqual(tokens["reasoning"]["p90"], 12)
+        text = self.invoke("estimate", self.path, machine=False)
+        self.assertIn("based on 3 past answers", text)
+        self.assertIn("200 p90", text)
+        self.assertIn("learned ", text)
+        self.assertIn(result["run_id"][:8], text)
+        self.write(cfg + 'key="changed"\nweb_search=[true]\n')
+        other = self.invoke("estimate", self.path)
+        self.assertFalse(other["pricing"]["selected"]["groups"][0]["learned_tokens"])
+        self.assertEqual(raw, self.file.read_text("utf-8"))
+
+    def test_prior_rejection_warns_but_never_holds_and_later_answer_clears_it(self):
+        cfg = study_text("openai", "future-model", [False], 'transport="direct"\nrepetitions=2\n')
+        self.write(cfg)
+        rejected = self.invoke("run", self.path, dispatch=Mock(return_value=reject()), code=1)
+        self.assertEqual(rejected["results"]["counts"], {"received_error": 1, "unsupported": 1})
+        row, = ledger.read()
+        self.assertEqual(row["error"], {k: ERROR[k] for k in ("code", "type", "message")})
+        self.assertEqual(row["control"], "reasoning.effort")
+        self.assertEqual(row["condition"]["effort"], "none")
+        self.write(cfg + 'key="new-study"\n')
+        for verb in ("validate", "estimate"):
+            data = self.invoke(verb, self.path)
+            self.assertEqual((data["eligible_calls"], data["unverified_calls"]), (2, 2))
+            self.assertEqual(data["unconfirmed"][0]["source_kind"], "learned")
+            text = self.invoke(verb, self.path, machine=False)
+            self.assertIn(rejected["run_id"][:8], text)
+            self.assertIn("previously rejected reasoning.effort", text)
+        new = self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))
+        self.assertEqual(new["results"]["calls"], 2)
+        self.write(cfg + 'key="third"\n')
+        fresh = self.invoke("validate", self.path)
+        self.assertEqual(fresh["predictions"][0]["outcome"], "accepted")
+        self.assertEqual(fresh["capabilities"]["supported"], 2)
+        self.assertFalse(fresh["unconfirmed"])
+        self.assertNotIn("Vectorprobe expects", self.invoke("validate", self.path, machine=False))
+        override = '[providers.openai.model_settings."future-model".rules]\noff="unsupported"\n'
+        self.write(cfg + 'key="fourth"\n' + override)
+        self.assertEqual(self.invoke("validate", self.path)["unconfirmed"][0]["source_kind"], "study TOML")
+        self.write(cfg)
+        self.assertEqual(self.invoke("resume", self.path, code=1)["results"]["calls"], 0)
+        retry = self.invoke("resume", self.path, "--retry-unsupported", dispatch=lambda req, *_a, **_k: answer(req))
+        self.assertEqual(retry["results"]["calls"], 2)
+        self.assertEqual(len(ledger.read()), 5)
+
+    def test_fixture_unknown_and_unsent_attempts_never_enter_history(self):
+        publish(compile_plan(self.study(DRAFT_STUDY + ROW)), fake_transport, silent)
+        for kind in ("fake", "missing", "unsent"):
+            cfg = DIRECT + f'key="{kind}"\n'
+            reply = (answer(compile_plan(self.study(cfg)).cells[0].request) | {"transport_mode": "fake"}
+                     if kind == "fake" else {"receipt": kind, "transport_mode": "direct"})
+            publish(compile_plan(self.study(cfg)), fake_transport, silent, dispatch=Mock(return_value=reply))
+        self.assertFalse(self.file.exists())
+
+    def test_recovery_records_the_durable_receipt_once(self):
+        plan = compile_plan(self.study(DIRECT))
+        send = Mock(return_value=answer(plan.cells[0].request))
+        with self.assertRaises(Interrupted):
+            publish(plan, fake_transport, silent, fault=interrupt("after_receipt"), dispatch=send)
+        self.assertFalse(self.file.exists())
+        with patch("vectorprobe.execution.attempts.rate_limits.record_route", side_effect=Interrupted), \
+                self.assertRaises(Interrupted):
+            resume(self.path, fake_transport, silent, dispatch=send)
+        original = self.file.read_bytes()
+        resume(self.path, fake_transport, silent, dispatch=send)
+        self.assertEqual(self.file.read_bytes(), original)
+        self.assertEqual(len(ledger.read()), 1)
+        send.assert_called_once()
+
+    def test_policy_errors_and_prompt_echoes_do_not_teach_a_control(self):
+        self.write(DIRECT)
+        error = dict(type="invalid_request_error", code="content_policy_violation",
+                     message="Bad prompt: Where do leaves emerge?")
+        self.invoke("run", self.path, dispatch=Mock(return_value=reject(error)), code=1)
+        row, = ledger.read()
+        self.assertIsNone(row["error"]["message"])
+        group, = rebuild([row]).values()
+        self.assertIsNone(group["latest"])
+        self.assertIsNone(group["tokens"])
+        self.assertNotIn("Where do leaves", self.file.read_text("utf-8"))
+
+    def test_incomplete_tail_is_ignored_then_repaired_and_reported_once(self):
+        self.write(DIRECT)
+        self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))
+        first, = ledger.read()
+        with self.file.open("ab") as stream:
+            stream.write(b'{"study_id":"broken \xe2\x80')
+        self.assertEqual(ledger.read(), [first])
+        self.write(DIRECT + 'key="next"\n')
+        self.assertEqual(self.invoke("validate", self.path)["predictions"][0]["source_kind"], "learned")
+        self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))
+        self.assertEqual(len(ledger.read()), 2)
+        report = self.invoke("knowledge", "show")
+        self.assertEqual(report["observations"], 2)
+        self.assertTrue(report["recovered_incomplete_record"])
+        self.assertFalse(self.invoke("knowledge", "show")["recovered_incomplete_record"])
+        self.assertNotIn(b"broken", self.file.read_bytes())
+        with self.file.open("ab") as stream:
+            stream.write(b'{"partial":')
+        self.assertIn("incomplete final record", self.invoke("knowledge", "show", machine=False))
+        self.assertNotIn("Recovery", self.invoke("knowledge", "show", machine=False))
+        self.assertEqual(self.invoke("knowledge", "forget", "--all")["removed"], 2)
+        self.assertEqual(self.file.read_bytes(), b"")
+
+    def test_corrupt_complete_line_stops_recovery_without_altering_the_file(self):
+        self.write(DIRECT)
+        self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))
+        row, = ledger.read()
+        raw = self.file.read_bytes() + b'bad\n{"partial":'
+        self.file.write_bytes(raw)
+        for action in (ledger.read, ledger.read_for_display, lambda: ledger.append([row]),
+                       lambda: ledger.forget(None, None)):
+            with self.assertRaises(StudyError):
+                action()
+            self.assertEqual(self.file.read_bytes(), raw)
+
+    def test_truncated_prompt_echo_is_absent_from_observations_and_exchange(self):
+        prompt = "The experiment tracks the colour of new leaves over a whole growing season in three cities."
+        self.write(DIRECT.replace("Where do leaves emerge?", prompt))
+        quote = prompt[:60].upper().replace(" ", " \n ")
+        error = ERROR | {"message": f'Invalid content "{quote}…"'}
+        self.invoke("run", self.path, dispatch=Mock(return_value=reject(error)), code=1)
+        row, = ledger.read()
+        self.assertEqual(row["error"], dict(code=ERROR["code"], type=ERROR["type"], message=None))
+        path = self.root / "knowledge.json"
+        self.invoke("knowledge", "export", path)
+        self.assertNotIn("EXPERIMENT", path.read_text("utf-8"))
+
+    def test_latest_decisive_evidence_wins_by_time_and_specific_route(self):
+        self.write(DIRECT)
+        self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))
+        row, = ledger.read()
+        req = compile_plan(self.study(DIRECT)).cells[0].request
+        stale = row | dict(outcome="rejected", observed_at="2020-01-01T00:00:00Z",
+                          control="temperature", error=dict(code=400, type=None, message="Unsupported temperature."))
+        history = rebuild([row, stale])
+        facts = lookup(history, req)
+        self.assertEqual((facts["count"], facts["accepted"], facts["rejected"]), (2, 1, 1))
+        self.assertEqual(facts["latest"]["outcome"], "accepted")
+        self.assertEqual(facts["first_seen"], stale["observed_at"])
+        self.assertEqual(facts["last_seen"], row["observed_at"])
+        self.assertIsNone(lookup(history, req | {"api_version": "other"}))
+        self.assertIsNone(lookup(history, req | {"route": "other"}))
+        self.assertIsNone(lookup(history, req | {"search_location": {"profile": "other"}}))
+        self.assertIsNone(lookup(history, req | {"generation_policy": {"effective": {"temperature": 0.4}}}))
+        self.assertEqual(lookup(rebuild([stale]), req)["latest"]["outcome"], "rejected")
+
+    def test_unknown_and_fallback_upstreams_do_not_teach_the_preferred_route(self):
+        self.write(DIRECT)
+        self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))
+        row, = ledger.read()
+        condition = row["condition"] | dict(allowed_routes=["preferred", "other"], allow_fallbacks=True)
+        gateway = row | dict(provider="openrouter", route="preferred", condition=condition)
+        for upstream in ("other", None):
+            facts, = rebuild([gateway | dict(served_route=upstream)]).values()
+            self.assertNotEqual(facts["route"], "preferred")
+            self.assertEqual(facts["route"], upstream)
+
+    def test_knowledge_write_failure_never_repeats_or_hides_a_received_answer(self):
+        plan = compile_plan(self.study(DIRECT))
+        send = Mock(return_value=answer(plan.cells[0].request))
+        with patch.object(ledger, "append", side_effect=OSError("private path")), redirect_stderr(StringIO()) as err:
+            counts = publish(plan, fake_transport, silent, dispatch=send)
+        self.assertEqual(counts, {"answered": 1})
+        self.assertIn("receipt saved in campaign", err.getvalue())
+        self.assertNotIn("private path", err.getvalue())
+        resume(self.path, fake_transport, silent, dispatch=send)
+        send.assert_called_once()
+
+    def test_share_round_trip_validates_schema_and_merges_provenance(self):
+        self.write(DIRECT)
+        self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))
+        path = self.root / "exchange.json"
+        def command(*args, **kwargs):
+            return self.invoke("knowledge", *args, **kwargs)
+        self.assertEqual(command("export", path)["observations"], 1)
+        protection.check_private(path)
+        self.assertEqual(command("import", path)["observations"], 0)
+        self.assertEqual(command("show", "--provider", "openai", "--model", DRAFT_MODEL)["observations"], 1)
+        self.assertEqual(command("show", "--provider", "anthropic")["observations"], 0)
+        self.assertIn("accepted", command("show", machine=False))
+        self.assertIn("--all", command("forget", code=2))
+        self.assertEqual(command("forget", "--provider", "openai", "--model", DRAFT_MODEL)["removed"], 1)
+        self.assertEqual(command("import", path)["observations"], 1)
+        self.assertEqual(command("import", path)["observations"], 0)
+        row, = ledger.read()
+        self.assertEqual(len(row["imports"]), 1)
+        self.assertIn("imported_at", row["imports"][0])
+        contents = json.loads(path.read_bytes())
+        contents["observations"].append(row | {"receipt": "bad", "prompt": "private"})
+        bad = self.root / "bad.json"
+        bad.write_text(json.dumps(contents), encoding="utf-8")
+        with self.assertRaises(StudyError):
+            ledger.import_file(bad)
+        self.assertEqual(ledger.read(), [row])
+        self.assertEqual(command("forget", "--all")["removed"], 1)
+        self.assertTrue(next(self.root.rglob("journal.sqlite")).is_file())

@@ -166,7 +166,7 @@ def receive(db, attempt_id, observation: TransportReceipt, now, latency, started
             raise StudyError("Receipt has no outstanding dispatch marker")
 
 
-def finish(db, job, attempt, jitter, mode, rejections):
+def finish(db, job, attempt, jitter, mode, rejections, *, study_id=None, recovering=False):
     observed = json.loads(attempt["observation"])
     result = normalize(job, observed)
     upstream = (observed.get("sdk_receipt") or {}).get("returned_upstream")
@@ -199,6 +199,11 @@ def finish(db, job, attempt, jitter, mode, rejections):
                                           delay_seconds=eligible_at - now, retry_at=eligible_at,
                                           server_minimum_seconds=minimum,
                                           defer_to_resume=minimum > rate_limits.MAX_WAIT_SECONDS)
+    if study_id is not None and not fixture:
+        from ..knowledge.ledger import record_api
+
+        # The received state is durable. Recovery checks the receipt ID if finalization is interrupted.
+        record_api(study_id, job, attempt, observed, result, accounting, cost, recovering=recovering)
     with db:
         rate_limits.record_route(db, job.cell.request, result, now, eligible_at)
         db.execute("UPDATE attempts SET state='finished', outcome=?, retry_at=? WHERE attempt_id=?",
@@ -212,7 +217,7 @@ def finish(db, job, attempt, jitter, mode, rejections):
     return result["status"]
 
 
-def recover(db, campaign, now, jitter):
+def recover(db, campaign, now, jitter, *, study_id=None):
     rows = db.execute("SELECT * FROM attempts WHERE state IN ('dispatched','received') ORDER BY rowid").fetchall()
     for attempt in rows:
         job = campaign.jobs[attempt["job_id"]]
@@ -223,4 +228,5 @@ def recover(db, campaign, now, jitter):
             missing = TransportReceipt(http_status=None, delivery="missing", issue="Dispatch marker has no durable receipt")
             receive(db, attempt["attempt_id"], missing, now, None)
             attempt = latest(db, attempt["job_id"])
-        finish(db, job, attempt, jitter, campaign.manifest["transport_mode"], campaign.rejections)
+        finish(db, job, attempt, jitter, campaign.manifest["transport_mode"], campaign.rejections,
+               study_id=study_id, recovering=True)

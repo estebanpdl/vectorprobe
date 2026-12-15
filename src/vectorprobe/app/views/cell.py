@@ -10,7 +10,8 @@ import streamlit as st
 from ..coordinates import ModelRoute, take_picker_key
 from ..data import Coordinate, StudyData, Take
 from ..presentation import (
-    NOT_SENT, OTHER_OUTCOME, OUTCOMES, SOURCE_CAVEAT, SOURCE_MARKS, is_visible, recorded_prompt, secondary_text,
+    NOT_SENT, OTHER_OUTCOME, OUTCOMES, SOURCE_CAVEAT, SOURCE_MARKS, is_visible, outcome_key, recorded_prompt,
+    secondary_text,
 )
 from ..question_source import show_question_source
 from ..text import inline_text, neutralize_markdown
@@ -119,7 +120,8 @@ def _details(cell):
             st.text(f"Cost · {Decimal(str(cost)):.4g} USD · {kind}")
         else:
             st.text("Cost unknown")
-        for label, field in (("Job", "job_id"), ("Attempt", "attempt_id"), ("Finished", "ended_at"),
+        for label, field in (("Job", "job_id"), ("Attempt", "attempt_id"), ("Held by attempt", "held_by_attempt_id"),
+                             ("Finished", "ended_at"),
                              ("Output tokens", "output_tokens")):
             value = cell.get(field)
             if value is not None:
@@ -146,7 +148,13 @@ def _error_field_sources(cell, message_field):
 
 
 def show_error(cell: dict, *, key: str) -> None:
-    secondary_text("The provider returned an error.")
+    if outcome_key(cell) == "rejected":
+        secondary_text("The provider rejected a request parameter.")
+        st.text(f"Control · {cell['rejected_control']}")
+        if attempt := cell.get("attempt_id"):
+            st.text(f"Rejected attempt · {attempt[:12]}")
+    else:
+        secondary_text("The provider returned an error.")
     http_status = cell.get("http_status")
     diagnostics = [f"HTTP {http_status}"] if http_status is not None else []
     if (error_type := cell.get("provider_error_type")) is not None:
@@ -176,6 +184,12 @@ def _gap(cell, label, key):
     if status == "received_error":
         show_error(cell, key=key)
         return
+    if outcome_key(cell) == "held":
+        secondary_text("A matching request was rejected earlier in this campaign. This repeat was never sent.")
+        st.text(f"Control · {cell['held_control']}")
+        st.text(f"Rejected attempt · {cell['held_by_attempt_id'][:12]}")
+        st.text("Attempts · 0")
+        return
     if status in GAP_COPY:
         secondary_text(GAP_COPY[status])
     if status in NOT_SENT:
@@ -202,7 +216,7 @@ def _select_take(study_id, coordinate, takes):
     for index, (take, name) in enumerate(zip(takes, names), 1):
         if name_counts[name] > 1:
             name += f" · {index}"
-        glyph = OUTCOMES.get(take.cell["status"], OTHER_OUTCOME).glyph
+        glyph = OUTCOMES.get(outcome_key(take.cell), OTHER_OUTCOME).glyph
         labels.append(f"{glyph} {name}")
     help_text = "\n\n".join(f"Take {i} · {inline_text(take.campaign)}" for i, take in enumerate(takes, 1))
     index = st.pills("Take", range(len(takes)), default=0, required=True, format_func=labels.__getitem__,
@@ -243,12 +257,13 @@ def show_cell(
     cell = selected.cell
     recorded_prompt(cell.get("prompt"), panel_prompt)
 
-    status = cell["status"]
+    status = outcome_key(cell)
     outcome = OUTCOMES.get(status, OTHER_OUTCOME)
     label = f"{outcome.glyph} {outcome.label}" + (f" · {status}" if status not in OUTCOMES else "")
     if status == "answered" and (answer := cell.get("answer")):
         with st.container(border=True, key=f"answer-{key}"):
             st.markdown(neutralize_markdown(answer))
+            secondary_text(label)
     else:
         with st.container(border=True, key=f"gap-{key}"):
             _gap(cell, label, key)

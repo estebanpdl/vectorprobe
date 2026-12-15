@@ -1,0 +1,183 @@
+# Shared model knowledge
+
+Vectorprobe keeps an owner-only directory at `~/.vectorprobe/knowledge/`,
+separate from provider credentials. Its `catalog/` contains public OpenRouter
+listings. Its `observations.jsonl` contains evidence from your campaigns.
+Validation and estimates read these files offline. They work with an empty
+store and never add predictions to it.
+
+## Inspect past responses
+
+```sh
+vectorprobe knowledge show
+vectorprobe knowledge show --provider openai --model example-reasoner
+vectorprobe knowledge show --provider surface --json
+```
+
+For each API condition, check the first and last observation dates, accepted
+and rejected counts, how many records came from imports and the most recent
+decisive reply. A generic failure contributes no evidence about support for a
+particular control. The unfiltered summary also lists catalog snapshots and
+their combined size. Each knowledge command accepts `--json`.
+
+### What goes into the store
+
+As `run` and `resume` process received direct responses, they append one row
+per receipt. Each row records the UTC time, study and campaign IDs, receipt
+reference, provider, model, requested and served route when known, API and
+adapter version, controls, outcome, reported token counts and available cost
+information. Rejections carry the provider's code, type and message. The
+projection omits prompts, answers, raw requests and credentials. It drops
+error fields containing an entire prompt, system instruction or answer, or
+a shared span of 30 characters after normalizing whitespace and case.
+Shorter fragments and paraphrases can remain. Review error fields, study
+identifiers and location details before sharing a file.
+
+A newline completes each record. After an interruption, planning reads the
+complete records and ignores the unfinished tail. The next append, removal
+or `knowledge show` discards that tail under the store lock. The next display
+reports the recovery once, including `recovered_incomplete_record` in JSON.
+Damage to a completed record stops the read and leaves the file intact.
+
+A manual import records each new revision as a surface observation with its
+displayed model, search and reasoning controls, date and outcome. These
+observations never count toward API predictions. Fixture responses, requests
+with uncertain delivery, held cells and study exclusions add no observations.
+A write failure leaves the campaign receipt intact. Vectorprobe warns about
+the missing observation and continues without resending the request.
+
+### How a new study uses the evidence
+
+A matching API condition includes the provider, model, route, endpoint, API
+version, adapter, reasoning and effort, search and location, generation
+settings and routing constraints. An answer from a fallback endpoint cannot
+establish support on the preferred one. Study rule overrides take precedence.
+An earlier explicit rejection warns at any age. Only a rejection in the
+current campaign can hold back subsequent calls. See
+[how Vectorprobe decides](how-vectorprobe-decides.md).
+
+For a matching condition, `estimate` uses the median reported output from
+past answers and shows the sample size, most recent sample date and
+nearest-rank 90th percentile. It summarizes reported reasoning separately
+without billing those tokens twice. A missing sample leaves the existing
+estimate in place. These observations can span different prompts. Small
+samples and changes in workload can make the estimates less representative.
+The study's limits and the upper bound for dispatch stay in force.
+
+## Share or remove observations
+
+```sh
+vectorprobe knowledge export pilot.json
+vectorprobe knowledge import pilot.json
+vectorprobe knowledge forget --provider openai --model example-reasoner
+vectorprobe knowledge forget --provider surface
+```
+
+Export writes all observations to a new private file outside the application
+home. Keep the exchange file and its parent outside that directory. Use a
+regular file with no links or junctions in its path. Catalog files and
+credentials stay on the source machine. Import only files you trust.
+Vectorprobe validates the batch, merges new observations and
+adds the file's SHA-256 digest and import time to their provenance. Repeating
+an import adds no duplicates. Conflicting records for the same receipt and
+time fail the import.
+
+`forget` permanently removes observations matching every supplied filter.
+Use `--model` alone to match an exact model across providers, or `--all` alone
+to clear every observation. This leaves campaign journals, catalog snapshots,
+credentials and previous exports intact. Reimporting a saved file can restore
+the observations.
+
+## Refresh the catalog
+
+```sh
+vectorprobe refresh-models study.toml
+vectorprobe refresh-models
+```
+
+Use the first command to fetch only the OpenRouter models named in the study.
+It replaces their endpoint listings while keeping the other models and their
+original retrieval dates. It leaves the study directory unchanged.
+
+The second command rebuilds the catalog from the public model index. It
+selects literal model IDs that accept and return text, excluding routing and
+search aliases. Both commands request the model index, the zero data retention
+listing and an endpoint listing per selected model. They send no prompts or
+credentials. A full refresh can make many requests.
+
+A full refresh reports failed listings by model ID and retains any previous
+entry with its original date. A valid empty endpoint list removes the old
+routes and records the model and retrieval time in `empty_models`. If a model
+with known routes disappears from the full index, `delisted_models` records
+when it disappeared. Later omissions preserve both kinds of evidence.
+Fresh plans ignore older sidecar and bundled routes for these models until
+a refresh returns endpoints for them. Models the shared catalog has never
+covered retain the usual fallback order. The console
+summary shows up to ten skipped IDs. Use `--json` for the complete list.
+Transient HTTP 429 and 5xx responses allow up to two retries. If the server
+requests a delay over 60 seconds, Vectorprobe stops retrying that listing.
+A failed study model stops a targeted refresh. If every listing fails, the
+command exits with status 1 and keeps the previous selection.
+Add `--json` for the file path, UTC time,
+model and endpoint counts, `skipped` count and `skipped_models` IDs.
+
+A successful refresh saves a new `openrouter-<UTC>.json` snapshot. The
+`current` file points to it by filename, timestamp and SHA-256 digest.
+Vectorprobe writes the snapshot before replacing the pointer. An interrupted
+download leaves the previous selection intact. Older files remain available.
+A missing or damaged file referenced by `current` stops planning with a
+diagnostic. A full refresh can rebuild a damaged catalog. Fix unsafe
+permissions before trying again.
+
+## Check which facts a campaign used
+
+For a new plan, a matching shared listing takes precedence. When it has no
+entry for the model, the planner can read an existing `<study>.openrouter.json`
+beside the TOML. Otherwise it uses the bundled listing for models covered
+there. If the model is absent, an unpinned request can still run unless
+strict ZDR is required. See [how routing works](how-vectorprobe-decides.md).
+
+The campaign journal records `request.gateway_catalog` for OpenRouter cells
+that use a listing or saved route. In `study.snapshot.json`, look under
+`cells[].request`.
+
+| Field | Meaning |
+| --- | --- |
+| `gateway_catalog.origin` | `shared`, `sidecar`, `bundled` or `inherited` |
+| `gateway_catalog.sha256` | SHA-256 of the snapshot bytes when available |
+| `gateway_catalog.retrieved_at` | UTC timestamp of the snapshot or inherited endpoint facts |
+| `gateway_endpoint.retrieved_at` | Date of the chosen model's listing, which can be older after a targeted refresh |
+
+The digest identifies the listing used for planning. Check the receipt for
+the route that actually served the request. A refresh keeps the saved
+requests intact. Use `resume` to continue with the admitted routes and fallback
+pools, even if the catalog is unavailable. When you extend an older pinned
+campaign, new repetitions record the fingerprint of the sidecar or bundled
+listing if it matches the saved endpoint facts. If the source is missing or
+has changed, the new repetition marks the saved facts as `inherited` and
+omits the digest. Earlier admissions keep their original fields.
+
+Without a listing, a new repetition uses the latest admission for that
+query, model, search setting, reasoning setting and location. A route prefix
+must identify the saved endpoint unambiguously among that admission's tags.
+Each endpoint in its pool keeps its original source and retrieval time.
+Refresh the model before adding a dispatchable condition that has no
+matching admission. Give a changed route or pool a new [run key](study-reference.md).
+
+New skipped cells record the requested pin and fallback setting in
+`gateway_skip_settings`. An unchanged exclusion keeps its recorded request
+even after its endpoint retires. Changing the endpoint, fallback setting or
+matching exclusion requires a new run key. A new exclusion needs no fallback
+pool or wire request and can be added to an existing model without a listing.
+
+Older skipped requests may record only the resolved endpoint tag. An exact
+match can replay without a listing. For a shorter pin, Vectorprobe checks the
+study sidecar or current shared listing. An exact tag takes precedence over
+a prefix match. For example, if both `example` and `example/region` are
+listed, changing the latter to `example` selects a different endpoint. If
+there is no listing, only the tags saved for that admission count. A prefix
+must identify the saved endpoint uniquely. If it is ambiguous, missing or
+resolves to a different tag, use a new run key. An older exclusion with
+neither a recorded pin nor a tag cannot verify an explicit pin, so it also
+requires a new run key for that pin. Vectorprobe compares legacy fallback
+settings only when recorded.

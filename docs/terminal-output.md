@@ -21,6 +21,18 @@ A cell is one combination of query, model and study conditions. `New work`
 counts eligible additions to the campaign. The plan includes existing cells
 and any conditions the study explicitly excludes.
 
+Both planning commands show the basis for each prediction. These examples
+come from two different conditions in a simulated campaign.
+
+```text
+  Basis      openai/example-reasoner   learned 15 Dec (canopy / 6da0c13f, 1 rejection)
+  Basis      openai/example-reasoner   learned 15 Dec (canopy / 6da0c13f, 3 answers)
+```
+
+A `baseline rules` date identifies bundled advice. `no evidence: will attempt`
+means the model lacks matching evidence. Use the report's `predictions` list
+to match each source to its condition.
+
 ### Read the capability counts
 
 ```text
@@ -31,7 +43,7 @@ and any conditions the study explicitly excludes.
 
 An unverified cell with a valid request is included in the estimate and
 scheduled for dispatch. `Vectorprobe expects:` introduces a local prediction
-from [the model rules or endpoint snapshot](how-vectorprobe-decides.md).
+from [prior responses, model rules or endpoint listings](how-vectorprobe-decides.md).
 `(rules 2026-12-15)` gives the date the rule was recorded.
 `(OpenRouter snapshot 2026-12-15)` gives the retrieval date of the endpoint
 listing or the model index searched for an absent model. A warning caused by
@@ -92,6 +104,11 @@ The list estimate uses expected usage. An unbounded call lacks a finite maximum
 and can block direct dispatch under a cap. A partial estimate covers only the
 components with known prices. Check the report for each model's assumptions,
 missing rates and limits.
+
+For example, an `Output` line can show `based on 3 past answers, 15 Dec`,
+with output and reasoning medians and 90th percentiles. Look in
+`pricing.selected.groups[].learned_tokens` for the sample details. See
+[what the knowledge store retains](knowledge-store.md).
 
 Both planning commands can create the configured output directory. They write
 `<first 16 characters of run_id>.<command>.summary.json` there and leave the
@@ -284,9 +301,15 @@ of `store` or `missing`.
 
 ### Refresh public model data
 
-`refresh-models` requires network access and literal OpenRouter model IDs in
-the study. This example uses simulated public responses. The snapshot holds
-the full listing, prices and endpoint facts.
+Run `refresh-models` with a study to update its OpenRouter models or without
+one to request all public text models. Both forms need network access.
+The counts cover the models and endpoints fetched in this invocation.
+The [shared snapshot](knowledge-store.md) also retains other models after a
+targeted update. A full refresh shows up to ten skipped IDs and retains their
+previous entries where available. An empty endpoint list drops that model.
+A total failure returns status 1. The report includes `skipped` and the full
+`skipped_models` list. This example uses simulated public responses and abbreviates
+the home directory as `~`.
 
 ```text
 $ vectorprobe refresh-models models.toml
@@ -298,7 +321,7 @@ OpenRouter catalog
 
   Models     1
   Endpoints  3
-  Retrieved  2026-12-14T21:44:22+00:00
+  Retrieved  2026-12-14T21:44:22.184321+00:00
 
-  Snapshot   models.openrouter.json
+  Snapshot   ~/.vectorprobe/knowledge/catalog/openrouter-20261214T214422.184321Z.json
 ```

@@ -6,7 +6,14 @@ The first visit follows your system's Light or Dark setting. Open the menu in th
 
 Read opens on the first question and selects the first axis with at least two values, checking Language, Search, Reasoning and Model in order. Values follow campaign and admission order. Two values appear side by side. With three or more, choose which two to compare. Error cards show the recorded HTTP status, provider fields and message when available. Expand **Error field sources** to see which fields and response paths supplied the values.
 
-Coverage uses the same condition order and opens a selected cell and repetition in Read. Selecting an error opens its details first. Choose **Open in Read** to see the full cell.
+Coverage uses the same condition order and opens a selected cell and repetition in Read. Select a repetition above the grid, then a model and condition. Each symbol represents one repetition, in order.
+
+- **● Supported (answered)** means this request produced an answer. Check the recorded controls and reasoning evidence to see whether the service applied a setting.
+- **R Rejected** identifies an explicit parameter rejection. Select it for the recorded HTTP status, code, type and message. **Open in Read** places it beside the other condition.
+- **H Held in campaign** marks a matching repeat that was never sent. Its card names the control and the earlier rejected attempt. The short attempt reference matches the rejection card. Expand **Cell details** for the full ID.
+- **✕ Error** covers other received errors. Historical unsupported cells without a campaign reference and study exclusions keep their original labels.
+
+The sidebar toggle for unsent cells also hides held repeats. The reader derives these labels from the export and leaves the saved capability prediction and outcome unchanged.
 
 Sources groups cited, returned and media rows from the default takes by exported domain. Filter by condition, model route and evidence kind, then select a domain to see its repetition matrix and source rows. Select a row and choose **Open in Read** to view that take. Titles and URLs are plain text.
 
@@ -44,9 +51,11 @@ for coordinate, takes in study.takes.items():
     sources = study.sources[selected.campaign, selected.cell["job_id"]]
 ```
 
-The loader accepts schemas 4 through 11 in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 adds serving evidence. Schema 6 adds requested and reported search location. The API source join follows the selected attempt. Unknown schemas, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
+The loader accepts schemas 4 through 12 in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 adds serving evidence. Schema 6 adds requested and reported search location. The API source join follows the selected attempt. Unknown schemas, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
 
 For questions from reviewed drafts, expand **Question source** in Read to see the passage, original wording, drafting provider and model. The reader accepts the additional comparison fields in schema 10 and leaves them out of the display. Schema 11 keeps the identifiers for analysis.
+
+Schema 12 uses the runner's decision for each selected attempt, even if a parameter rejection has no repeat or the service supplied only a message. The fields `rejected_control`, `held_control` and `held_by_attempt_id` keep this evidence separate from the provider's recorded error. In older exports, the reader can identify a rejection when a held repeat names that attempt. To recover a lone rejection, run `vectorprobe export CAMPAIGN_DIRECTORY cells.parquet --latest-schema` and open the resulting pair.
 
 Schema 7 supplies `provider_error_code`, `provider_error_type`, `upstream_error_code`, `upstream_provider`, `provider_error_message` and `sdk_error_type` on `Take.cell` and each entry in `Take.cell["attempts"]`. The loader decodes `provider_error_evidence` to a dictionary of `{"path", "value"}` records and restores the original integer or string codes. Fields without evidence are nullable. Older schemas expose `None` for the new fields. If two tables contain the same selected receipt, the loader prefers the copy with the newer schema. [Column sources](../docs/export-data-dictionary.md#reported-errors-schema-7)
 

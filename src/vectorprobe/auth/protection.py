@@ -1,8 +1,12 @@
 """Private credential filesystem operations; errors contain no user data."""
 
+from contextlib import contextmanager
+import errno
 import os
 from pathlib import Path
 import stat
+import sys
+import time
 
 from .schema import AuthError
 
@@ -63,7 +67,7 @@ def check_private(path, *, directory=False, fd=None):
     try:
         if fd is not None:
             opened = os.fstat(fd)
-            if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+            if not os.path.samestat(opened, info) or (not directory and opened.st_nlink != 1):
                 raise AuthError("Credential path changed while opening")
             info = opened
         if os.name == "nt":
@@ -124,6 +128,9 @@ def open_private(path, *, create=False, writable=False):
         inspect_path(path)
         from .windows import create_file
         fd = create_file(path, flags)
+    elif os.name == "nt" and not writable:
+        from .windows import open_reader
+        fd = open_reader(path, flags)
     else:
         fd = os.open(path, flags, 0o600)
     try:
@@ -132,6 +139,54 @@ def open_private(path, *, create=False, writable=False):
     except BaseException:
         os.close(fd)
         raise
+
+
+@contextmanager
+def private_lock(path, *, timeout=3.0, busy):
+    """Serialize writers using a private lock file distinct from the data being replaced."""
+    try:
+        fd = open_private(path, create=True, writable=True)
+    except FileExistsError:
+        fd = open_private(path, writable=True)
+    acquired = False
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise AuthError(busy) from None
+                time.sleep(min(0.025, max(0, deadline - time.monotonic())))
+        check_private(path.parent, directory=True)
+        check_private(path, fd=fd)
+        yield
+    finally:
+        pending_error = sys.exc_info()[0] is not None
+        try:
+            if acquired:
+                os.lseek(fd, 0, os.SEEK_SET)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            if not pending_error:
+                raise
+        finally:
+            os.close(fd)
 
 
 def sync_directory(path):

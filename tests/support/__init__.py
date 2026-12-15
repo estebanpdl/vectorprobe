@@ -62,6 +62,10 @@ class StudyCase(TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.path = self.root / "study.toml"
+        # A refresh or receipt in one study must never change a later test's predictions.
+        home = Path(self.enterContext(TemporaryDirectory())) / "private"
+        self.addCleanup(os.environ.__setitem__, "VECTORPROBE_HOME", os.environ["VECTORPROBE_HOME"])
+        os.environ["VECTORPROBE_HOME"] = str(home)
 
     def write(self, data=BASE + ROW):
         self.path.write_text(data, encoding="utf-8")
