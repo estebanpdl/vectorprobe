@@ -82,15 +82,55 @@ def owner_sddl(directory=False):
     return f"O:{sid}D:P(A;{inherit};FA;;;{sid})"
 
 
-@contextmanager
-def path_handle(path):
+def _open_existing(path, access, flags=0):
     _, kernel = _api()
-    # OPEN_REPARSE_POINT prevents a final link from being followed by this handle.
-    handle = kernel.CreateFileW(os.fspath(path), 0x20000, 0x7, None, 3, 0x02200000, None)
+    # Share read, write and delete so an atomic replacement can publish a new
+    # file while the reader continues to use the old one. Never follow a link.
+    handle = kernel.CreateFileW(os.fspath(path), access, 0x7, None, 3, flags | 0x00200000, None)
     if handle == ctypes.c_void_p(-1).value:
         _fail()
+    return kernel, handle
+
+
+@contextmanager
+def path_handle(path):
+    kernel, handle = _open_existing(path, 0x20000, 0x02000000)
     try:
         yield handle
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def open_reader(path, flags):
+    import msvcrt
+
+    kernel, handle = _open_existing(path, 0x80000000)
+    try:
+        return msvcrt.open_osfhandle(handle, flags)
+    except BaseException:
+        kernel.CloseHandle(handle)
+        raise
+
+
+def replace_open_file(staged, target):
+    """Replace a shared-open destination without invalidating existing readers."""
+    name = os.fspath(target)
+    length = len(name.encode("utf-16-le"))
+
+    class RenameInfo(ctypes.Structure):
+        _fields_ = [("flags", w.DWORD), ("root", w.HANDLE), ("length", w.DWORD),
+                    ("name", w.WCHAR * (length // 2 + 1))]
+
+    # FileRenameInfoEx with REPLACE_IF_EXISTS and POSIX_SEMANTICS permits
+    # existing handles to keep reading the old file after the name changes.
+    info = RenameInfo(0x1 | 0x2, None, length, name)
+    kernel, handle = _open_existing(staged, 0x10000 | 0x20000)  # DELETE | READ_CONTROL
+    try:
+        check_handle(handle)
+        rename = kernel.SetFileInformationByHandle
+        rename.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+        if not rename(handle, 22, ctypes.byref(info), ctypes.sizeof(info)):
+            _fail()
     finally:
         kernel.CloseHandle(handle)
 

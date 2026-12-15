@@ -241,6 +241,30 @@ class SharedCatalogTests(StudyCase):
         self.assertNotEqual(files[0][0], files[1][0])
         self.assertEqual(set(current_snapshot().data["models"]), {MODEL, OTHER})
 
+    def test_targeted_publication_while_private_pointer_reader_is_open(self):
+        first, _ = refresh(MODEL)
+        with os.fdopen(protection.open_private(self.pointer), "rb") as reader:
+            second, _ = refresh(OTHER)
+            self.assertEqual(json.load(reader)["file"], first.name)
+            self.assertEqual(json.loads(self.pointer.read_bytes())["file"], second.name)
+            self.assertEqual(set(current_snapshot().data["models"]), {MODEL, OTHER})
+        self.assertEqual(set(self.directory.glob("openrouter-*.json")), {first, second})
+
+    def test_replacement_during_pointer_validation_rechecks_new_file(self):
+        refresh(MODEL)
+        check = protection.check_private
+        pending = True
+
+        def overlap(path, **kwargs):
+            nonlocal pending
+            if pending and path == self.pointer and kwargs.get("fd") is not None:
+                pending = False
+                refresh(OTHER)
+            check(path, **kwargs)
+
+        with patch.object(protection, "check_private", side_effect=overlap):
+            self.assertEqual(set(current_snapshot().data["models"]), {MODEL, OTHER})
+
     def test_invalid_inputs_and_interrupted_publication_keep_current(self):
         first, _ = refresh(MODEL)
         saved = self.pointer.read_bytes()
@@ -252,6 +276,24 @@ class SharedCatalogTests(StudyCase):
         self.assertEqual(self.pointer.read_bytes(), saved)
         self.assertEqual(current_snapshot().sha256, sha256(first.read_bytes()).hexdigest())
         self.assertFalse(list(self.directory.glob("*.tmp")))
+        self.assertEqual(list(self.directory.glob("openrouter-*.json")), [first])
+
+    def test_failed_snapshot_sync_cleans_up_without_replacing_current(self):
+        first, _ = refresh(MODEL)
+        saved = self.pointer.read_bytes()
+        with patch.object(protection, "sync_directory", side_effect=[None, OSError("sync failed")]), \
+                self.assertRaisesRegex(StudyError, "sync failed"):
+            refresh(OTHER)
+        self.assertEqual(self.pointer.read_bytes(), saved)
+        self.assertEqual(list(self.directory.glob("openrouter-*.json")), [first])
+        self.assertFalse(list(self.directory.glob("*.tmp")))
+
+    def test_directory_sync_failure_after_replacement_keeps_selected_snapshot(self):
+        refresh(MODEL)
+        with patch.object(protection, "sync_directory", side_effect=[None, None, OSError("sync failed")]), \
+                self.assertRaisesRegex(StudyError, "sync failed"):
+            refresh(OTHER)
+        self.assertEqual(set(current_snapshot().data["models"]), {MODEL, OTHER})
 
     def test_pointer_cannot_escape_and_snapshot_bytes_are_verified(self):
         path, _ = refresh(MODEL)

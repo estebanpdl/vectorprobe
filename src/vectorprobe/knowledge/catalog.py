@@ -4,11 +4,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import os
 import re
 
 from ..auth import protection
+from ..auth.schema import AuthError
 from ..configuration.schema import StudyError, unique_json_object
-from .storage import knowledge_directory, read_private, replace_private, write_new
+from .storage import knowledge_directory, read_private, replace_private
 
 
 _FILENAME = re.compile(r"openrouter-[0-9]{8}T[0-9]{6}\.[0-9]{6}Z\.json")
@@ -88,12 +90,30 @@ def inventory():
     return files
 
 
-def current_snapshot():
-    directory = _directory()
-    if directory is None or protection.inspect_path(directory / "current") is None:
+def _pointer_bytes(path):
+    before = protection.inspect_path(path)
+    if before is None:
         return None
     try:
-        pointer = json.loads(read_private(directory / "current"), object_pairs_hook=unique_json_object)
+        return read_private(path)
+    except AuthError:
+        # A publication between open and validation changes the file identity.
+        # Retry once against the new pointer with all private checks intact.
+        after = protection.inspect_path(path)
+        if after is None or os.path.samestat(before, after):
+            raise
+        return read_private(path)
+
+
+def current_snapshot():
+    directory = _directory()
+    if directory is None:
+        return None
+    try:
+        raw = _pointer_bytes(directory / "current")
+        if raw is None:
+            return None
+        pointer = json.loads(raw, object_pairs_hook=unique_json_object)
         name = pointer["file"]
         if not isinstance(name, str) or not _FILENAME.fullmatch(name):
             raise ValueError("invalid snapshot name")
@@ -133,7 +153,7 @@ def publish(models, sources, *, targeted, skipped=(), empty=()):
         data = {"format": 1, "retrieved_at": stamp, "sources": sources, "models": rows,
                 "empty_models": confirmed, "skipped_models": list(skipped)}
         raw = (json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
-        write_new(path, raw)
         pointer = {"file": path.name, "sha256": sha256(raw).hexdigest(), "retrieved_at": stamp}
-        replace_private(directory / "current", (json.dumps(pointer) + "\n").encode("utf-8"))
+        replace_private(directory / "current", (json.dumps(pointer) + "\n").encode("utf-8"),
+                        snapshot=(path, raw))
         return path, data

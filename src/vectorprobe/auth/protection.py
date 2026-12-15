@@ -67,7 +67,7 @@ def check_private(path, *, directory=False, fd=None):
     try:
         if fd is not None:
             opened = os.fstat(fd)
-            if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+            if not os.path.samestat(opened, info) or (not directory and opened.st_nlink != 1):
                 raise AuthError("Credential path changed while opening")
             info = opened
         if os.name == "nt":
@@ -128,6 +128,9 @@ def open_private(path, *, create=False, writable=False):
         inspect_path(path)
         from .windows import create_file
         fd = create_file(path, flags)
+    elif os.name == "nt" and not writable:
+        from .windows import open_reader
+        fd = open_reader(path, flags)
     else:
         fd = os.open(path, flags, 0o600)
     try:
