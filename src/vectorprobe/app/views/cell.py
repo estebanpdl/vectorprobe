@@ -262,8 +262,8 @@ def show_cell(
     label = f"{outcome.glyph} {outcome.label}" + (f" · {status}" if status not in OUTCOMES else "")
     if status == "answered" and (answer := cell.get("answer")):
         with st.container(border=True, key=f"answer-{key}"):
-            secondary_text(label)
             st.markdown(neutralize_markdown(answer))
+            secondary_text(label)
     else:
         with st.container(border=True, key=f"gap-{key}"):
             _gap(cell, label, key)
