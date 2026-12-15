@@ -139,14 +139,17 @@ OpenRouter cells. In `study.snapshot.json`, look under `cells[].request`.
 
 | Field | Meaning |
 | --- | --- |
-| `gateway_catalog.origin` | `shared`, `sidecar` or `bundled` |
-| `gateway_catalog.sha256` | SHA-256 of the exact snapshot file bytes |
-| `gateway_catalog.retrieved_at` | UTC timestamp of the snapshot |
+| `gateway_catalog.origin` | `shared`, `sidecar`, `bundled` or `inherited` |
+| `gateway_catalog.sha256` | SHA-256 of the snapshot bytes when available |
+| `gateway_catalog.retrieved_at` | UTC timestamp of the snapshot or inherited endpoint facts |
 | `gateway_endpoint.retrieved_at` | Date of the chosen model's listing, which can be older after a targeted refresh |
 
 The digest identifies the listing used for planning. Check the receipt for
 the route that actually served the request. A refresh keeps the saved
 requests intact. Use `resume` to continue with the admitted routes and fallback
-pools, even if the catalog is unavailable. Older campaigns can lack these
-fingerprints and still use their original sidecars. Give a changed route or
-pool a new [run key](study-reference.md).
+pools, even if the catalog is unavailable. When you extend an older pinned
+campaign, new repetitions record the fingerprint of the sidecar or bundled
+listing if it matches the saved endpoint facts. If the source is missing or
+has changed, the new repetition marks the saved facts as `inherited` and
+omits the digest. Earlier admissions keep their original fields. Give a
+changed route or pool a new [run key](study-reference.md).

@@ -182,20 +182,42 @@ def _gateway_targets(study, admitted):
         return {}
     saved = {}
     saved_zdr = set()
+    pools = {}
     references = {}
     for cell in admitted.values():
         req = cell.request
         if req["provider"] == "openrouter":
-            references[req["model"]] = req.get("gateway_catalog")
+            model = req["model"]
+            references.setdefault(model, req.get("gateway_catalog"))
             if facts := req.get("gateway_endpoint"):
-                saved[req["model"]] = facts
+                saved[model] = facts
+                references[model] = req.get("gateway_catalog")
+            for row in req.get("gateway_pool", ()):
+                pools.setdefault(model, {})[row["tag"]] = row
             if requires_zdr(req):
-                saved_zdr.add(req["model"])
+                saved_zdr.add(model)
 
     # Read each source at most once per plan, even if a refresh publishes a new pointer meanwhile.
     path = gateway_catalog.sidecar(study.source_path) if study.source_path else None
     current = cache(knowledge.current_snapshot)
     local = cache(knowledge.local_snapshot)
+
+    def pin_reference(model, facts):
+        reference = references[model]
+        if reference and reference.get("origin") != "inherited":
+            return reference
+        # A pre-fingerprint pin can predate the shared store. A matching tag
+        # alone cannot establish the date, price or capabilities it carried.
+        source = (path, "sidecar") if path and path.exists() else (gateway_catalog.BUNDLED, "bundled")
+        try:
+            original = local(*source)
+            candidate = gateway_catalog.select_endpoint(original.data, model, facts["tag"], False, {}, False)
+        except StudyError:
+            pass
+        else:
+            if candidate == facts:
+                return original.reference()
+        return {"origin": "inherited", "retrieved_at": facts.get("retrieved_at")}
 
     def snapshot_for(model):
         legacy = model in references and (references[model] or {}).get("origin", "sidecar") == "sidecar"
@@ -215,13 +237,24 @@ def _gateway_targets(study, admitted):
     for target in targets:
         prior = saved.get(target.model)
         zdr = target.zdr if target.zdr is not None else target.model in saved_zdr
-        if prior and not target.allow_fallbacks and (target.route is None or target.route == prior["tag"]):
-            selected[target.model] = prior, zdr, None, references[target.model]
+        pinned = prior and (target.route is None or target.route == prior["tag"])
+        if pinned and not target.allow_fallbacks:
+            selected[target.model] = prior, zdr, None, pin_reference(target.model, prior)
             continue
         listing = snapshot_for(target.model)
         catalog = listing.data
         route = target.route or (prior and prior["tag"])
-        if not route and not zdr and not catalog["models"].get(target.model, {}).get("endpoints"):
+        rows = catalog["models"].get(target.model, {}).get("endpoints")
+        if not rows and pinned and target.allow_fallbacks and target.model in pools:
+            # With no surviving listing, requalify only routes documented in
+            # this campaign. Fresh campaigns never consult these saved facts.
+            gateway_catalog.validate_endpoint(prior, {}, False, zdr)
+            stamp = prior["retrieved_at"]
+            listing = {"endpoints": list(pools[target.model].values()), "source": prior["source"]}
+            inherited = {"retrieved_at": stamp, "models": {target.model: listing}}
+            selected[target.model] = prior, zdr, inherited, {"origin": "inherited", "retrieved_at": stamp}
+            continue
+        if not route and not zdr and not rows:
             stamp = catalog.get("empty_models", {}).get(target.model, catalog["retrieved_at"])
             source = gateway_catalog.snapshot_source({"sources": catalog.get("sources"), "retrieved_at": stamp})
             selected[target.model] = source, False, None, listing.reference()

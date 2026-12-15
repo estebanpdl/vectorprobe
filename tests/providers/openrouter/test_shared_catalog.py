@@ -358,6 +358,60 @@ class SharedCatalogTests(StudyCase):
         self.assertNotIn(str(self.home), json.dumps(saved))
         self.assertIn(ref["sha256"], (directory / "study.snapshot.json").read_text("utf-8"))
 
+    def _legacy_pin(self, *, bundled=False):
+        source = self.root / "baseline.toml" if bundled else self.path
+        write_draft_route(source)
+        if bundled:
+            self.enterContext(patch.object(catalog, "BUNDLED", catalog.sidecar(source)))
+        cfg = STUDY.replace(MODEL, MODELS["openrouter"])
+        plan = compile_plan(self.study(cfg))
+        reference = plan.cells[0].request.pop("gateway_catalog")
+        with patch("vectorprobe.execution.campaign.EXPORT_SCHEMA_VERSION", 11):
+            publish(plan, fake_transport, silent)
+        return plan, cfg + "[run]\nrepetitions=2\n", reference
+
+    def test_new_repetition_fingerprints_matching_sidecar_and_retains_historical_admission(self):
+        plan, extended, reference = self._legacy_pin()
+        self.assertEqual(reference["origin"], "sidecar")
+        refresh(MODELS["openrouter"])
+        grown = compile_plan(self.study(extended))
+        first, second = grown.cells
+        self.assertEqual(first, plan.cells[0])
+        self.assertEqual(second.request["gateway_catalog"], reference)
+        self.assertEqual(second.request["gateway_endpoint"], first.request["gateway_endpoint"])
+        publish(grown, fake_transport, silent)
+        directory = plan.study.output / plan.run_id
+        with connect(directory, readonly=True) as db:
+            jobs = read_campaign(db).jobs
+            self.assertEqual(jobs[first.admission.job_id].cell, first)
+            self.assertEqual(jobs[second.admission.job_id].cell, second)
+        with patch("vectorprobe.knowledge.catalog.local_snapshot", side_effect=AssertionError):
+            resume(directory, Mock(side_effect=AssertionError), silent)
+
+    def test_new_repetition_fingerprints_matching_bundled_listing(self):
+        plan, extended, reference = self._legacy_pin(bundled=True)
+        self.assertEqual(reference["origin"], "bundled")
+        first, second = compile_plan(self.study(extended)).cells
+        self.assertEqual(first, plan.cells[0])
+        self.assertEqual(second.request["gateway_catalog"], reference)
+
+    def test_missing_or_different_sidecar_cannot_supply_a_digest_for_saved_facts(self):
+        plan, extended, _ = self._legacy_pin()
+        sidecar = catalog.sidecar(self.path)
+        data = json.loads(sidecar.read_bytes())
+        data["models"][MODELS["openrouter"]]["endpoints"][0]["prices"]["prompt"] = "9"
+        sidecar.write_text(json.dumps(data), encoding="utf-8")
+        refresh(MODELS["openrouter"])
+        for state in ("changed", "missing"):
+            with self.subTest(state=state):
+                if state == "missing":
+                    sidecar.unlink()
+                first, second = compile_plan(self.study(extended)).cells
+                self.assertEqual(first, plan.cells[0])
+                self.assertEqual(second.request["gateway_endpoint"], first.request["gateway_endpoint"])
+                self.assertEqual(second.request["gateway_catalog"], {
+                    "origin": "inherited", "retrieved_at": first.request["gateway_endpoint"]["retrieved_at"]})
+
     def test_legacy_campaign_keeps_its_pool_when_a_shared_listing_appears(self):
         path, _ = refresh(MODEL)
         sidecar = catalog.sidecar(self.path)
@@ -381,3 +435,8 @@ class SharedCatalogTests(StudyCase):
             catalog.refresh(fetch=data.__getitem__)
             self.assertEqual(compile_plan(study).cells, plan.cells)
             self.assertIsNone(compile_plan(fresh.study).cells[0].request["route"])
+            sidecar.unlink()
+            grown = compile_plan(self.study(STUDY + "allow_fallbacks=true\n[run]\nrepetitions=2\n"))
+            self.assertEqual(grown.cells[0], plan.cells[0])
+            self.assertEqual(grown.cells[1].request["gateway_pool"], plan.cells[0].request["gateway_pool"])
+            self.assertEqual(grown.cells[1].request["gateway_catalog"]["origin"], "inherited")
