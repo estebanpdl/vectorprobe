@@ -8,6 +8,7 @@ from .auth.schema import AuthError
 from .cli_output import balance_rows, display_path, json_text, one_line, progress, save_summary, summary
 from .configuration.schema import StudyError
 from .configuration.study import load_study
+from .evidence.provider_errors import reported_error_fields
 from .execution.campaign import preview
 from .execution.journal import check_directory, encode
 from .execution.runner import publish, resume
@@ -76,6 +77,10 @@ def _skip_sentence(group):
     settings = [f"{names.get(axis, axis.replace('_', ' '))} {value}" for axis, value in group["cause"].items()]
     outcome = "not yet verified" if group["status"] == "unverified" else "not supported"
     if not settings:
+        # Groups without a setting share a single offline diagnostic.
+        for reason in group["reasons"]:
+            if reason and reason.strip():
+                return f"{outcome}: {reason}"
         return f"{outcome} (condition not identified)"
     if len(settings) == 1:
         return f"{settings[0]} is {outcome}"
@@ -87,14 +92,12 @@ def _condition_row(item):
     model = f"{item['provider']}/{item['model']}"
     if item["status"] in UNAVAILABLE:
         label, description = "Skipped", _skip_sentence(item)
-        # Offline rules prefix diagnostics with the model already printed in this row.
-        reasons = [reason.removeprefix(item["model"] + ": ") for reason in item["reasons"]]
     else:
         label = _status(item["status"]).capitalize()
         description = condition_label(item["condition"], item["cause_axis"])
-        reasons = [item["reason"]]
-    quoted = ", ".join(json.dumps(reason, ensure_ascii=False) for reason in reasons)
-    return label, f"{count} {'cell' if count == 1 else 'cells'}   {model}   {description}   (provider: {quoted})"
+        if message := item.get("provider_message"):
+            description += f"   (provider: {json.dumps(message, ensure_ascii=False)})"
+    return label, f"{count} {'cell' if count == 1 else 'cells'}   {model}   {description}"
 
 
 def _group_total(status, groups, *, more=False):
@@ -166,6 +169,17 @@ def _failure_reason(row):
             "outcome_unknown": "no durable receipt"}.get(row["status"], "see the attempt receipt")
 
 
+def _response_message(row):
+    """Only quote text from a response, never a local fallback or shortened summary."""
+    if row["status"] != "received_error":
+        return row.get("reason")
+    if "provider_error_message" in row:
+        return row["provider_error_message"]
+    # Older projections predate the separate provider error fields.
+    fields = reported_error_fields(row["effective_request"]["provider"], row.get("raw_response"), {})
+    return fields["provider_error_message"]
+
+
 def _retained_skips(proposed, issues):
     """A campaign group can include both proposed and previously admitted cells."""
     def key(item):
@@ -181,7 +195,7 @@ def _retained_skips(proposed, issues):
     return groups_by_cause(retained)
 
 
-def _result_summary(data, directory, detail, warning):
+def _result_summary(data, directory, detail, warning, rejections=()):
     result = data["results"]
     counts = result["counts"]
     rows = [("Cells", ", ".join(f"{n} {_status(s, n)}" for s, n in counts.items())),
@@ -211,7 +225,6 @@ def _result_summary(data, directory, detail, warning):
         attention.extend(_condition_rows(retained, label="Retained", truncate=bool(detail)))
     else:
         attention.extend(_condition_rows(groups, truncate=bool(detail)))
-    rejections = [item for item in result["issues"] if "condition" in item and item["status"] not in UNAVAILABLE]
     attention.extend(_condition_row(item) for item in rejections[:GROUP_LIMIT])
     if len(rejections) > GROUP_LIMIT:
         attention.append(("Check", f"{len(rejections) - GROUP_LIMIT} more rejection groups in results.jsonl."))
@@ -246,6 +259,7 @@ class CampaignReport:
         self.calls = 0
         self.stops = []
         self.issues = {}
+        self.rejections = {}
 
     def _start(self, data):
         self.data = data
@@ -293,10 +307,15 @@ class CampaignReport:
         if row["status"] != "answered":
             raw = row.get("raw_response")
             error = raw.get("error") if isinstance(raw, dict) else None
-            reason = row["capability_reason"] if row["status"] in UNAVAILABLE else _failure_reason(row)
-            group_issue(self.issues, row["effective_request"], row["language"], row["status"], reason,
-                        code=row.get("error_code"), parameter=error.get("param") if isinstance(error, dict) else None,
-                        terminal=row.get("error_class") == "terminal")
+            request, language, status = row["effective_request"], row["language"], row["status"]
+            reason = row["capability_reason"] if status in UNAVAILABLE else _failure_reason(row)
+            fields = dict(code=row.get("error_code"), parameter=error.get("param") if isinstance(error, dict) else None,
+                          terminal=row.get("error_class") == "terminal")
+            group_issue(self.issues, request, language, status, reason, **fields)
+            if not self.as_json and status in {"received_error", "refused", "filtered"}:
+                # Distinct replies can have the same shortened reason in the report.
+                replies = self.rejections.setdefault(_response_message(row), {})
+                group_issue(replies, request, language, status, reason, **fields)
 
     def complete(self, directory, revision, counts, balance):
         issues = list(self.issues.values())
@@ -325,7 +344,9 @@ class CampaignReport:
         else:
             if self.calls:
                 print()
-            _result_summary(self.data, self.directory, self.detail, self.warning)
+            rejections = [dict(item, provider_message=message) for message, groups in self.rejections.items()
+                          for item in groups.values() if "condition" in item]
+            _result_summary(self.data, self.directory, self.detail, self.warning, rejections)
 
 
 def run(args, transport, dispatch):

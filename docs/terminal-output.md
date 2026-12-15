@@ -32,16 +32,25 @@ It turns reasoning off and runs 20 repetitions with web search on and
   Coverage   40 unsupported
 
   Skipped    40 unsupported cells in 1 group (all shown)
-  Skipped    40 cells   openai/gpt-6.2-sol   reasoning off is not supported   (provider: "disabled mode is unsupported on this endpoint")
+  Skipped    40 cells   openai/gpt-6.2-sol   reasoning off is not supported
 
   Details    all groups: results/<run_id_prefix>.validate.summary.json
 ```
 
 The offline rules reject reasoning off in both cases, so one line covers
-all 40 cells. The sentence names the settings that explain the skip, followed
-by the quoted diagnostic. A combination can read `reasoning off and web search on`.
-A location restriction can read `search location co`. When preflight cannot
-identify the setting, the line says `condition not identified`.
+all 40 cells. The sentence names the settings that explain the skip. A
+combination can read `reasoning off and web search on`. A location restriction
+can read `search location co`. The report keeps the original rule text.
+
+If no setting explains a skip, the terminal shows the offline diagnostic.
+For example, a model can be missing from the local snapshot.
+
+```text
+  Skipped    80 cells   openrouter/qwen/qwen4-max   not yet verified: OpenRouter model qwen/qwen4-max is absent from the snapshot. Use refresh-models STUDY.toml
+```
+
+A skip says `condition not identified` only when both the setting and the
+diagnostic are missing. Skipped cells never reach a provider.
 
 Unsupported and unverified cells have separate totals. The terminal lists
 the five largest groups for each status. Add the displayed cell counts to
@@ -72,8 +81,12 @@ the 20 cells with search on.
 `condition` records the assignments and any implicated controls. An omitted
 reasoning assignment reads `provider_default`. Search-off cells have a null
 location. `cause_axis` lists the keys that explain the failure. An empty
-list displays as `condition not identified`. A refusal after dispatch appears
-in `results.issues` with the same condition fields and keeps its own outcome.
+list means the diagnostic could not be attributed to a particular setting.
+
+After dispatch, `run` and `resume` use `(provider: "…")` only to quote
+text from a response. A rejection can include `(provider: "Unsupported language")`.
+Quotes and line breaks are JSON-escaped to keep each message on one line.
+The refusal or error keeps its own outcome and condition fields in `results.issues`.
 
 ## Estimate the cost
 

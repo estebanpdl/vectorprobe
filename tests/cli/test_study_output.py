@@ -154,8 +154,7 @@ models = ["gpt-6.2-sol"]
                     for search, location in (("on", "none"), ("off", None))]
         merged = dict(**target, count=40, cause={"reasoning": "off"}, reasons=[reason])
         lines = ["40 unsupported cells in 1 group (all shown)",
-                 '40 cells   openai/gpt-6.2-sol   reasoning off is not supported   '
-                 '(provider: "disabled mode is unsupported on this endpoint")']
+                 "40 cells   openai/gpt-6.2-sol   reasoning off is not supported"]
         never = Mock(side_effect=AssertionError("unexpected dispatch"))
         for verb in ("validate", "estimate", "run", "resume"):
             with self.subTest(verb=verb):
@@ -164,7 +163,8 @@ models = ["gpt-6.2-sol"]
                 self.assertEqual([row.split(maxsplit=1)[1] for row in text.splitlines()
                                   if row.strip().startswith("Skipped")], lines)
                 self.assertIn(f"all groups: {self.report(verb)}", text)
-                self.assertEqual(text.count("disabled mode"), 1)
+                self.assertNotIn("provider:", text)
+                self.assertNotIn("disabled mode", text)
                 report = json.loads(self.report(verb).read_bytes())
                 self.assertCountEqual(report["unavailable"], expected)
                 self.assertEqual(report["groups_by_cause"], [merged])
@@ -207,8 +207,8 @@ models = ["gemini-2.5-flash-lite"]
   Coverage   2 unsupported
 
   Skipped    2 unsupported cells in 2 groups (all shown)
-  Skipped    1 cell   anthropic/claude-haiku-4-5   web search on and tool version alternate are not supported   (provider: "The configured search tool version has no direct mapping")
-  Skipped    1 cell   gemini/gemini-2.5-flash-lite   search location co is not supported   (provider: "This search tool has no mapping for the supplied location fields")
+  Skipped    1 cell   anthropic/claude-haiku-4-5   web search on and tool version alternate are not supported
+  Skipped    1 cell   gemini/gemini-2.5-flash-lite   search location co is not supported
 
   Details    all groups: {self.report("validate")}
 """)
@@ -270,6 +270,9 @@ models = ["test/a", "test/b", "test/c", "test/d", "test/e", "test/f"]
                 self.assertNotIn("claude-sonnet-5-5", text)
                 self.assertIn("1 unsupported cell in 1 more group", text)
                 self.assertIn("12 unverified cells in 6 groups (largest 5 shown)", text)
+                self.assertIn("2 cells   openrouter/test/a   not yet verified: OpenRouter model test/a "
+                              "is absent from the snapshot. Use refresh-models STUDY.toml\n", text)
+                self.assertNotIn("provider:", text)
                 self.assertIn("2 unverified cells in 1 more group", text)
                 self.assertEqual(text.count(f"all groups: {self.report(verb)}"), 1)
                 data = json.loads(self.report(verb).read_bytes())
@@ -333,8 +336,7 @@ country = "CO"
         with patch("vectorprobe.planning.planner.assess", return_value=("unverified", "No offline mapping")):
             text, _ = self.cli("validate")
             item, = self.check_json("validate")["unavailable"]
-        self.assertIn('1 cell   openai/gpt-6-luna   not yet verified (condition not identified)   '
-                      '(provider: "No offline mapping")', text)
+        self.assertIn("1 cell   openai/gpt-6-luna   not yet verified: No offline mapping\n", text)
         self.assertNotIn("web search", text)
         self.assertEqual(item["cause_axis"], [])
         msg = {"type": "message", "content": [{"type": "refusal", "refusal": "Unable to answer"}]}
@@ -343,7 +345,7 @@ country = "CO"
         self.assertIn("search = on", progress)
         for output in (text, self.cli("resume")[0]):
             self.assertIn("Refused", output)
-            self.assertIn("condition not identified", output)
+            self.assertIn('condition not identified   (provider: "Unable to answer")', output)
             self.assertNotIn("Skipped", output)
         data = self.check_json("resume")
         self.assertEqual(data["unavailable"], [])
@@ -354,10 +356,12 @@ country = "CO"
 
     def test_explicit_language_rejection_is_grouped_by_requested_language(self):
         self.write(BASE + ROW + SECOND)
-        failure = {"error": {"param": "language", "message": "Unsupported language"}}
+        message = 'Unsupported  language "es"\n' + "Long message. " * 8
+        failure = {"error": {"param": "language", "message": message}}
         text, _ = self.cli("run", transport=Mock(return_value=failure), code=1)
-        self.assertIn("language = en", text)
-        self.assertIn("language = es", text)
+        for output in (text, self.cli("resume", code=1)[0]):
+            for language in ("en", "es"):
+                self.assertIn(f"language = {language}   (provider: {json.dumps(message)})", output)
         raw, _ = self.cli("resume", "--json", code=1)
         issues = json.loads(raw)["results"]["issues"]
         self.assertEqual([item["condition"]["language"] for item in issues], ["en", "es"])

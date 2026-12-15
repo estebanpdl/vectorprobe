@@ -1,13 +1,14 @@
-"""Counts and provider diagnostics in skipped-cell summaries."""
+"""Counts and offline diagnostics in skipped-cell summaries."""
 
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 from pathlib import Path
 import re
 from unittest import TestCase
 
 from vectorprobe.preflight import groups_by_cause
-from vectorprobe.study_commands import _condition_rows, _plan_summary, _result_summary, _retained_skips
+from vectorprobe.study_commands import CampaignReport, _condition_rows, _plan_summary, _result_summary, _retained_skips
 
 
 def skip(model, count, *, status="unsupported", reason="No mapping", **cause):
@@ -48,10 +49,15 @@ class SkipGroupTests(TestCase):
         items = [skip("a", 1), skip("a", 2, reason="Missing endpoint")]
         self.assertEqual(_condition_rows(groups_by_cause(items)), [
             ("Skipped", "3 unsupported cells in 2 groups (all shown)"),
-            ("Skipped", '2 cells   example/a   not supported (condition not identified)   '
-                        '(provider: "Missing endpoint")'),
-            ("Skipped", '1 cell   example/a   not supported (condition not identified)   (provider: "No mapping")'),
+            ("Skipped", "2 cells   example/a   not supported: Missing endpoint"),
+            ("Skipped", "1 cell   example/a   not supported: No mapping"),
         ])
+
+    def test_only_empty_diagnostics_need_the_unidentified_fallback(self):
+        for reason in ("", "  ", None):
+            with self.subTest(reason=reason):
+                rows = _condition_rows(groups_by_cause([skip("a", 1, reason=reason)]))
+                self.assertEqual(rows[-1], ("Skipped", "1 cell   example/a   not supported (condition not identified)"))
 
     def test_merge_preserves_each_distinct_message_and_separates_status_and_value(self):
         items = [skip("a", 2, reason='Keep "this"  spacing.', language="es"),
@@ -63,11 +69,10 @@ class SkipGroupTests(TestCase):
         self.assertEqual(groups[0]["reasons"], ['Keep "this"  spacing.', "Otra razón."])
         self.assertEqual(_condition_rows(groups), [
             ("Skipped", "5 unsupported cells in 2 groups (all shown)"),
-            ("Skipped", '4 cells   example/a   language es is not supported   '
-                        r'(provider: "Keep \"this\"  spacing.", "Otra razón.")'),
-            ("Skipped", '1 cell   example/a   language en is not supported   (provider: "No mapping")'),
+            ("Skipped", "4 cells   example/a   language es is not supported"),
+            ("Skipped", "1 cell   example/a   language en is not supported"),
             ("Skipped", "1 unverified cell in 1 group (all shown)"),
-            ("Skipped", '1 cell   example/a   language es is not yet verified   (provider: "No mapping")'),
+            ("Skipped", "1 cell   example/a   language es is not yet verified"),
         ])
 
     def test_retained_cells_exclude_the_proposed_share_of_the_same_condition(self):
@@ -76,6 +81,36 @@ class SkipGroupTests(TestCase):
         retained = _retained_skips(proposed, campaign)
         self.assertEqual([(g["model"], g["count"]) for g in retained], [("a", 3), ("b", 1)])
         self.assertEqual(campaign[0]["count"], 5)
+
+    def render_rejections(self, status, rows):
+        request = dict(provider="openai", model="example", web_search=False)
+        report = CampaignReport(as_json=False)
+        report.data = dict(command="resume", study_id="sample", transport="fake", groups_by_cause=[])
+        for row in rows:
+            report.record(dict(effective_request=request, language="en", status=status, error_class="terminal", **row))
+        issues = list(report.issues.values())
+        report.data["results"] = dict(counts={status: len(rows)}, calls=0, stops=[], issues=issues)
+        report.directory, report.detail, report.warning = Path("campaign"), None, None
+        with redirect_stdout(StringIO()) as out:
+            report.show()
+        return out.getvalue(), issues
+
+    def test_local_fallback_is_never_quoted_as_a_response(self):
+        for status in ("received_error", "refused", "filtered"):
+            with self.subTest(status=status):
+                text, issues = self.render_rejections(status, [dict(raw_response={}, raw_issue="Local diagnostic")])
+                self.assertIn("example", text)
+                self.assertNotIn("provider:", text)
+                self.assertNotIn("Local diagnostic", text)
+                self.assertEqual(issues[0]["reason"], "Local diagnostic")
+
+    def test_legacy_responses_with_identical_short_summaries_keep_both_quotes(self):
+        messages = ["Unsupported language. " * 6 + tag for tag in ("es", "en")]
+        rows = [dict(raw_response={"error": {"message": msg}}, error_message=msg) for msg in messages]
+        text, issues = self.render_rejections("received_error", rows)
+        self.assertEqual([issue["count"] for issue in issues], [2])
+        for message in messages:
+            self.assertIn(f'1 cell   openai/example   language = en   (provider: {json.dumps(message)})', text)
 
     def test_failed_report_write_leaves_no_hidden_groups_or_broken_link(self):
         items = [skip(f"model-{i}", 1, reasoning="on") for i in range(7)]
