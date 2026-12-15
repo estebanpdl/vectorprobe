@@ -1,10 +1,83 @@
 # Shared model knowledge
 
-Vectorprobe keeps public OpenRouter endpoint information under
-`~/.vectorprobe/knowledge/catalog/`. This directory and its files are private
-to the current user. The catalog is separate from provider credentials.
-Validation, cost estimation and fixture campaigns can use the catalog offline.
-They do not create a catalog when none exists.
+Vectorprobe keeps an owner-only directory at `~/.vectorprobe/knowledge/`,
+separate from provider credentials. Its `catalog/` contains public OpenRouter
+listings. Its `observations.jsonl` contains evidence from your campaigns.
+Validation and estimates read these files offline. They work with an empty
+store and never add predictions to it.
+
+## Inspect past responses
+
+```sh
+vectorprobe knowledge show
+vectorprobe knowledge show --provider openai --model example-reasoner
+vectorprobe knowledge show --provider surface --json
+```
+
+For each API condition, check the first and last observation dates, accepted
+and rejected counts, how many records came from imports and the most recent
+decisive reply. A generic failure contributes no evidence about support for a
+particular control. The unfiltered summary also lists catalog snapshots and
+their combined size. Each knowledge command accepts `--json`.
+
+### What goes into the store
+
+As `run` and `resume` process received direct responses, they append one row
+per receipt. Each row records the UTC time, study and campaign IDs, receipt
+reference, provider, model, requested and served route when known, API and
+adapter version, controls, outcome, reported token counts and available cost
+information. Rejections carry the provider's code, type and message. The
+projection omits prompts, answers, raw requests and credentials. It drops
+error fields containing the full prompt, instructions or answer. A service can
+still quote a fragment in an error. Review error fields, study identifiers and
+location details before sharing a file.
+
+A manual import records each new revision as a surface observation with its
+displayed model, search and reasoning controls, date and outcome. These
+observations never count toward API predictions. Fixture responses, requests
+with uncertain delivery, held cells and study exclusions add no observations.
+A write failure leaves the campaign receipt intact. Vectorprobe warns about
+the missing observation and continues without resending the request.
+
+### How a new study uses the evidence
+
+A matching API condition includes the provider, model, route, endpoint, API
+version, adapter, reasoning and effort, search and location, generation
+settings and routing constraints. An answer from a fallback endpoint cannot
+establish support on the preferred one. Study rule overrides take precedence.
+An earlier explicit rejection warns at any age. Only a rejection in the
+current campaign can hold back subsequent calls. See
+[how Vectorprobe decides](how-vectorprobe-decides.md).
+
+For a matching condition, `estimate` uses the median reported output from
+past answers and shows the sample size, most recent sample date and
+nearest-rank 90th percentile. It summarizes reported reasoning separately
+without billing those tokens twice. A missing sample leaves the existing
+estimate in place. These observations can span different prompts. Small
+samples and changes in workload can make the estimates less representative.
+The study's limits and the upper bound for dispatch stay in force.
+
+## Share or remove observations
+
+```sh
+vectorprobe knowledge export pilot.json
+vectorprobe knowledge import pilot.json
+vectorprobe knowledge forget --provider openai --model example-reasoner
+vectorprobe knowledge forget --provider surface
+```
+
+Export writes all observations to a new private file outside the application
+home. Catalog files and credentials stay on the source machine. Import only
+files you trust. Vectorprobe validates the batch, merges new observations and
+adds the file's SHA-256 digest and import time to their provenance. Repeating
+an import adds no duplicates. Conflicting records for the same receipt and
+time fail the import.
+
+`forget` permanently removes observations matching every supplied filter.
+Use `--model` alone to match an exact model across providers, or `--all` alone
+to clear every observation. This leaves campaign journals, catalog snapshots,
+credentials and previous exports intact. Reimporting a saved file can restore
+the observations.
 
 ## Refresh the catalog
 
@@ -19,11 +92,17 @@ original retrieval dates. It leaves the study directory unchanged.
 
 The second command rebuilds the catalog from the public model index. It
 selects literal model IDs that accept and return text, excluding routing and
-search aliases. Models with no public endpoints are omitted. This can make
-many requests. Both commands request the model index, the zero data retention
-listing and one endpoint listing per selected model. They send no prompts or
-credentials. Add `--json` to get the file path, UTC timestamp and counts of
-refreshed models and endpoints.
+search aliases. Both commands request the model index, the zero data retention
+listing and an endpoint listing per selected model. They send no prompts or
+credentials. A full refresh can make many requests.
+
+A full refresh reports failed listings by model ID and retains any previous
+entry with its original date. Other successful listings still publish.
+Transient HTTP 429 and 5xx responses allow up to two retries. If the server
+requests a delay over 60 seconds, Vectorprobe stops retrying that listing.
+A failed study model stops a targeted refresh. If no listings succeed the
+previous selection remains in place. Add `--json` for the file path, UTC time,
+model and endpoint counts, `skipped` count and `skipped_models` IDs.
 
 A successful refresh saves a new `openrouter-<UTC>.json` snapshot. The
 `current` file points to it by filename, timestamp and SHA-256 digest.

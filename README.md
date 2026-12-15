@@ -111,6 +111,8 @@ Add a literal model ID to the selected provider’s `models` list. OpenAI, Anthr
 
 Run `vectorprobe refresh-models study.toml` to update the [shared OpenRouter catalog](docs/knowledge-store.md) for the models in a study. Omit the study to refresh all listed text models. The command fetches public metadata without credentials. Validation and estimation work offline with the shared catalog, an existing study snapshot or the bundled baseline.
 
+Use `vectorprobe knowledge show` to inspect what Vectorprobe has learned from received direct responses and imported GUI observations. A new study can use a matching API response to refine capability warnings and output estimates. Past rejections never prevent a new campaign from trying a control. The private [knowledge store](docs/knowledge-store.md) also supports export, import and selective removal. Review provider error text and location fields before sharing.
+
 A model-specific `route` matches an exact tag first, then a unique case-sensitive prefix. An ambiguous or missing pin fails validation with alternatives. An unlisted model can run without a pin. Strict `zdr = true` requires a listed ZDR endpoint. The campaign saves the selected facts, retrieval time and snapshot digest. Check the served route on each receipt.
 
 The local catalog supplies dated USD prices. A direct model without a published price can run under an unlimited budget. Its receipt keeps token counts and any provider-reported charge. This example supplies prices for a selected model.
@@ -169,7 +171,7 @@ For direct campaigns, `run`, `resume` and `estimate` show settled spend, any out
 
 To update an existing campaign from saved receipts, run `vectorprobe reconcile CAMPAIGN_DIRECTORY` or `vectorprobe reconcile STUDY.toml`. The command recalculates derived search evidence, gateway classification and accounting locally, then rebuilds `results.jsonl`, `attempts.jsonl` and `study.snapshot.json`. Run `vectorprobe export` again for each CSV, XLSX or Parquet pair you want to refresh. When rehearsing on a copy, pass the copied campaign directory. A copied TOML with an absolute output path still points to its original campaign.
 
-`reconcile`, `reproject`, `export`, `manual template`, `manual import`, `auth` and `refresh-models` also accept `--json`. See the [command summaries](docs/terminal-output.md#manage-local-records) for examples and report locations.
+`reconcile`, `reproject`, `export`, `manual template`, `manual import`, `auth`, `knowledge` and `refresh-models` also accept `--json`. See the [command summaries](docs/terminal-output.md#manage-local-records) for examples and report locations.
 
 For a successful Mistral attempt, `vectorprobe reconcile CAMPAIGN_DIRECTORY --billing-evidence FILE.toml` accepts one `[[attempts]]` table per receipt. Supply the exported `attempt_id`, a `date`, a statement or invoice `source` and the documented `cached_input_tokens` or total `connector_charge_usd`, or both. Omit unknown components. The exports retain each supplied value and its source in `accounting.mistral_billing_evidence`. A receipt with a missing cache split keeps its token lower bound.
 
