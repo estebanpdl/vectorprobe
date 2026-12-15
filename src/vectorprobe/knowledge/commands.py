@@ -63,13 +63,17 @@ def prediction_rows(data):
 
 
 def _show(provider, model):
-    rows = [r for r in ledger.read() if ledger.matches(r, provider, model)]
+    records, recovered = ledger.read_for_display()
+    rows = [r for r in records if ledger.matches(r, provider, model)]
     groups = list(rebuild(rows).values())
     manual = [row for row in rows if row["kind"] == "surface"]
     files = catalog.inventory() if provider in (None, "openrouter") else []
     size = sum(item["bytes"] for item in files)
-    details = dict(observations=len(rows), capabilities=groups, surfaces=manual, snapshots=files, snapshot_bytes=size)
+    details = dict(observations=len(rows), capabilities=groups, surfaces=manual, snapshots=files,
+                   snapshot_bytes=size, recovered_incomplete_record=recovered)
     lines = [("Records", len(rows)), ("API groups", len(groups)), ("Surface", len(manual))]
+    if recovered:
+        lines.append(("Recovery", "Discarded an incomplete final record after an interrupted write."))
     for group in groups:
         label = f"{group['provider']}/{group['model']}"
         if group["route"]:

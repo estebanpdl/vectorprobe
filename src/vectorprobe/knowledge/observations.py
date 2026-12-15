@@ -52,13 +52,30 @@ def scope(request):
                 route=request.get("route"), condition=condition(request))
 
 
+def _echoed(value, texts):
+    message = " ".join(value.split()).casefold()
+    width = 30
+    for text in texts:
+        if not isinstance(text, str) or not text:
+            continue
+        original = " ".join(text.split()).casefold()
+        if text in value or (original and original in message):
+            return True
+        shorter, longer = sorted((message, original), key=len)
+        if len(shorter) >= width:
+            spans = {shorter[i:i + width] for i in range(len(shorter) - width + 1)}
+            if any(longer[i:i + width] in spans for i in range(len(longer) - width + 1)):
+                return True
+    return False
+
+
 def _errors(request, body, sdk, outcome):
     fields = reported_error_fields(request["provider"], body, sdk)
     values = {k: fields[f"provider_error_{k}"] for k in ("code", "type", "message")}
     # Some services echo submitted content in an error. Leave such values in the local journal only.
     texts = [request.get(key) for key in ("prompt", "system_prompt")] + [outcome.get("answer")]
     for key, value in values.items():
-        if isinstance(value, str) and any(text and text in value for text in texts):
+        if isinstance(value, str) and _echoed(value, texts):
             values[key] = None
     return values
 

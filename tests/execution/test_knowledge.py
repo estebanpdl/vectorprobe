@@ -170,6 +170,53 @@ class KnowledgeTests(StudyCase):
         self.assertIsNone(group["tokens"])
         self.assertNotIn("Where do leaves", self.file.read_text("utf-8"))
 
+    def test_incomplete_tail_is_ignored_then_repaired_and_reported_once(self):
+        self.write(DIRECT)
+        self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))
+        first, = ledger.read()
+        with self.file.open("ab") as stream:
+            stream.write(b'{"study_id":"broken \xe2\x80')
+        self.assertEqual(ledger.read(), [first])
+        self.write(DIRECT + 'key="next"\n')
+        self.assertEqual(self.invoke("validate", self.path)["predictions"][0]["source_kind"], "learned")
+        self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))
+        self.assertEqual(len(ledger.read()), 2)
+        report = self.invoke("knowledge", "show")
+        self.assertEqual(report["observations"], 2)
+        self.assertTrue(report["recovered_incomplete_record"])
+        self.assertFalse(self.invoke("knowledge", "show")["recovered_incomplete_record"])
+        self.assertNotIn(b"broken", self.file.read_bytes())
+        with self.file.open("ab") as stream:
+            stream.write(b'{"partial":')
+        self.assertIn("incomplete final record", self.invoke("knowledge", "show", machine=False))
+        self.assertNotIn("Recovery", self.invoke("knowledge", "show", machine=False))
+        self.assertEqual(self.invoke("knowledge", "forget", "--all")["removed"], 2)
+        self.assertEqual(self.file.read_bytes(), b"")
+
+    def test_corrupt_complete_line_stops_recovery_without_altering_the_file(self):
+        self.write(DIRECT)
+        self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))
+        row, = ledger.read()
+        raw = self.file.read_bytes() + b'bad\n{"partial":'
+        self.file.write_bytes(raw)
+        for action in (ledger.read, ledger.read_for_display, lambda: ledger.append([row]),
+                       lambda: ledger.forget(None, None)):
+            with self.assertRaises(StudyError):
+                action()
+            self.assertEqual(self.file.read_bytes(), raw)
+
+    def test_truncated_prompt_echo_is_absent_from_observations_and_exchange(self):
+        prompt = "The experiment tracks the colour of new leaves over a whole growing season in three cities."
+        self.write(DIRECT.replace("Where do leaves emerge?", prompt))
+        quote = prompt[:60].upper().replace(" ", " \n ")
+        error = ERROR | {"message": f'Invalid content "{quote}…"'}
+        self.invoke("run", self.path, dispatch=Mock(return_value=reject(error)), code=1)
+        row, = ledger.read()
+        self.assertEqual(row["error"], dict(code=ERROR["code"], type=ERROR["type"], message=None))
+        path = self.root / "knowledge.json"
+        self.invoke("knowledge", "export", path)
+        self.assertNotIn("EXPERIMENT", path.read_text("utf-8"))
+
     def test_latest_decisive_evidence_wins_by_time_and_specific_route(self):
         self.write(DIRECT)
         self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))

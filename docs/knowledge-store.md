@@ -28,9 +28,16 @@ reference, provider, model, requested and served route when known, API and
 adapter version, controls, outcome, reported token counts and available cost
 information. Rejections carry the provider's code, type and message. The
 projection omits prompts, answers, raw requests and credentials. It drops
-error fields containing the full prompt, instructions or answer. A service can
-still quote a fragment in an error. Review error fields, study identifiers and
-location details before sharing a file.
+error fields containing an entire prompt, system instruction or answer, or
+a shared span of 30 characters after normalizing whitespace and case.
+Shorter fragments and paraphrases can remain. Review error fields, study
+identifiers and location details before sharing a file.
+
+A newline completes each record. After an interruption, planning reads the
+complete records and ignores the unfinished tail. The next append, removal
+or `knowledge show` discards that tail under the store lock. The next display
+reports the recovery once, including `recovered_incomplete_record` in JSON.
+Damage to a completed record stops the read and leaves the file intact.
 
 A manual import records each new revision as a surface observation with its
 displayed model, search and reasoning controls, date and outcome. These
@@ -97,11 +104,14 @@ listing and an endpoint listing per selected model. They send no prompts or
 credentials. A full refresh can make many requests.
 
 A full refresh reports failed listings by model ID and retains any previous
-entry with its original date. Other successful listings still publish.
+entry with its original date. A model with a valid empty endpoint list
+leaves the catalog. Other successful listings still publish. The console
+summary shows up to ten skipped IDs. Use `--json` for the complete list.
 Transient HTTP 429 and 5xx responses allow up to two retries. If the server
 requests a delay over 60 seconds, Vectorprobe stops retrying that listing.
-A failed study model stops a targeted refresh. If no listings succeed the
-previous selection remains in place. Add `--json` for the file path, UTC time,
+A failed study model stops a targeted refresh. If every listing fails, the
+command exits with status 1 and keeps the previous selection.
+Add `--json` for the file path, UTC time,
 model and endpoint counts, `skipped` count and `skipped_models` IDs.
 
 A successful refresh saves a new `openrouter-<UTC>.json` snapshot. The

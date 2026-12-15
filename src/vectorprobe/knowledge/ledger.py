@@ -27,6 +27,7 @@ _CONTROL_NAMES = {"reasoning.effort", "reasoning_effort", "completion_args.reaso
                   "thinking.type", "thinking.budget_tokens", "thinkingConfig.thinkingBudget", "thinkingConfig.thinkingLevel"}
 _CAPTURE = {"reasoning.summary", "thinking.display", "thinkingConfig.includeThoughts", "use_encrypted_content"}
 _NAME = "observations.jsonl"
+_NOTICE = ".observations-recovered"
 _HEX = re.compile("[0-9a-f]{64}")
 
 
@@ -109,22 +110,52 @@ def _unique(rows):
     return result
 
 
-def _read(path):
+def _read(path, *, repair=False):
     if protection.inspect_path(path) is None:
         return {}
+    raw = read_private(path)
+    # The newline commits the record. Split before decoding in case a UTF-8 character tore.
+    end = raw.rfind(b"\n") + 1
     try:
-        lines = read_private(path).decode("utf-8").split("\n")
-        return _unique(json.loads(line, object_pairs_hook=unique_json_object) for line in lines if line)
+        lines = raw[:end].decode("utf-8").split("\n")[:-1]
+        rows = _unique(json.loads(line, object_pairs_hook=unique_json_object) for line in lines)
     except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as exc:
         raise StudyError("Invalid knowledge observations file") from exc
+    if repair and end < len(raw):
+        replace_private(path.with_name(_NOTICE), b"pending\n")
+        replace_private(path, raw[:end])
+    return rows
+
+
+def _load(*, show):
+    directory = knowledge_directory()
+    if directory is None or protection.inspect_path(directory / _NAME) is None:
+        return [], False
+    with protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later."):
+        rows = list(_read(directory / _NAME, repair=show).values())
+        notice = directory / _NOTICE
+        if show and protection.inspect_path(notice) is not None and read_private(notice):
+            replace_private(notice, b"")
+            return rows, True
+        return rows, False
 
 
 def read():
-    directory = knowledge_directory()
-    if directory is None or protection.inspect_path(directory / _NAME) is None:
-        return []
-    with protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later."):
-        return list(_read(directory / _NAME).values())
+    return _load(show=False)[0]
+
+
+def read_for_display():
+    return _load(show=True)
+
+
+def _interrupted(path):
+    if protection.inspect_path(path) is None:
+        return False
+    with os.fdopen(protection.open_private(path), "rb") as stream:
+        if not stream.seek(0, os.SEEK_END):
+            return False
+        stream.seek(-1, os.SEEK_END)
+        return stream.read(1) != b"\n"
 
 
 def _encode(rows):
@@ -138,8 +169,8 @@ def append(rows, *, provenance=None, check_existing=True):
     directory = knowledge_directory(create=True)
     path = directory / _NAME
     with protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later."):
-        if check_existing:
-            seen = _read(path)
+        if check_existing or _interrupted(path):
+            seen = _read(path, repair=True)
             _unique([*seen.values(), *batch.values()])
             batch = {key: row for key, row in batch.items() if key not in seen}
         if not batch:
@@ -150,12 +181,7 @@ def append(rows, *, provenance=None, check_existing=True):
         raw = _encode(batch.values())
         fd = protection.open_private(path, writable=True, create=protection.inspect_path(path) is None)
         with os.fdopen(fd, "r+b") as stream:
-            end = stream.seek(0, os.SEEK_END)
-            if end:
-                stream.seek(-1, os.SEEK_END)
-                if stream.read(1) != b"\n":
-                    raise StudyError("Incomplete final knowledge record")
-            stream.seek(end)
+            stream.seek(0, os.SEEK_END)
             stream.write(raw)
             stream.flush()
             os.fsync(fd)
@@ -228,7 +254,7 @@ def forget(provider, model):
         return 0
     path = directory / _NAME
     with protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later."):
-        rows = _read(path).values()
+        rows = _read(path, repair=True).values()
         keep = [row for row in rows if not matches(row, provider, model)]
         removed = len(rows) - len(keep)
         if removed:
