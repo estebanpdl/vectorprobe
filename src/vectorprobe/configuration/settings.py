@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from .schema import StudyError, integer, number, strings, table, text
 from ..model_metadata.family_rules import check_generation
+from ..model_metadata.rules import overrides as rule_overrides
 from ..providers.openrouter import search as gateway_search
 
 
@@ -46,6 +47,9 @@ class Target:
     price: dict | None = None
     allow_fallbacks: bool = False
     reasoning_settings: dict[bool, dict] = field(default_factory=dict)
+
+    rules: dict = field(default_factory=dict)
+    skip: tuple[dict, ...] = ()
 
     def generation_for(self, assignment: bool | None) -> dict:
         return self.generation | self.reasoning_settings.get(assignment, {})
@@ -129,6 +133,25 @@ def _endpoint(provider: str, cfg: dict, where: str) -> str:
     return endpoint
 
 
+def _skip_conditions(value, where):
+    if type(value) is bool:
+        return ({},) if value else ()
+    if not isinstance(value, list) or not value:
+        raise StudyError(f"{where}: expected a boolean or a nonempty list of condition tables")
+    for item in value:
+        table(item, where, {"reasoning", "web_search", "search_location"})
+        if not item:
+            raise StudyError(f"{where}: use true to skip the entire model")
+        for key in ("reasoning", "web_search"):
+            if key in item and type(item[key]) is not bool:
+                raise StudyError(f"{where}.{key}: expected a boolean")
+        if "search_location" in item:
+            text(item["search_location"], f"{where}.search_location")
+            if item.get("web_search") is False:
+                raise StudyError(f"{where}: search_location requires web search")
+    return tuple(value)
+
+
 def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[Target]:
     where = f"providers.{provider}"
     allowed = {"models", "endpoint", "region", "generation", "search", "model_settings", "limits"}
@@ -151,7 +174,9 @@ def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[T
     for model in models:
         name = f"{where}.model_settings.{model}"
         keys = {"generation", "search", "route", "allow_fallbacks"} if provider == "openrouter" else {"generation", "search", "price"}
-        opts = table(overrides.get(model, {}), name, keys | REASONING_TABLES.keys())
+        opts = table(overrides.get(model, {}), name, keys | REASONING_TABLES.keys() | {"rules", "skip"})
+        rules = rule_overrides(opts.get("rules", {}), provider, name + ".rules")
+        skips = _skip_conditions(opts.get("skip", False), name + ".skip")
         scoped = _reasoning_settings(opts, name, provider, model)
         fallbacks = opts.get("allow_fallbacks", cfg.get("allow_fallbacks", False))
         if type(fallbacks) is not bool:
@@ -172,7 +197,7 @@ def _targets(provider: str, raw: dict, defaults: dict, assigned: bool) -> list[T
             price = operator_price(provider, model, price)
         targets.append(Target(provider, model, endpoint, ENDPOINTS[provider][1], region,
                               route, effective, effective_search, rpm, concurrency, "endpoint" in cfg, zdr, price,
-                              fallbacks, scoped))
+                              fallbacks, scoped, rules, skips))
     return targets
 
 

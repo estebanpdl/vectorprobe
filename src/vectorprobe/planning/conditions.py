@@ -6,10 +6,10 @@ from ..configuration.search_locations import qualification
 from ..configuration.schema import StudyError
 from ..model_metadata.reasoning_modes import model_modes
 from ..providers.capabilities import DIRECT_MAPPING, MATRIX_VERSION, endpoint_conflicts, search_tool_issue
-from .request_policy import MINIMAL_SEARCH_CONFLICT
+from .request_policy import SEARCH_EFFORT_WARNING
 
 
-UNAVAILABLE = {"unsupported", "unverified"}
+UNAVAILABLE = {"unsupported", "unverified", "skipped"}
 REJECTION_FIELDS = {
     "reasoning": "reasoning", "thinking": "reasoning", "reasoning_effort": "reasoning",
     "web_search": "search", "search": "search", "user_location": "location",
@@ -30,7 +30,8 @@ def _mode_axes(request):
     # Some models only allow the disabled mode on a turn without tools.
     if request["web_search"] and request.get("reasoning", {}).get("requested") == "off":
         model = request["provider"], request["model"]
-        if model_modes(*model, web_search=True).off != model_modes(*model, web_search=False).off:
+        rules = request.get("model_rules")
+        if model_modes(*model, web_search=True, override=rules).off != model_modes(*model, override=rules).off:
             axes.append("search")
     return axes
 
@@ -55,7 +56,7 @@ def _gateway_axes(request, reason):
 
 
 def _policy_axes(request, reason, generation):
-    if reason == MINIMAL_SEARCH_CONFLICT:
+    if reason == SEARCH_EFFORT_WARNING:
         return ["search", "reasoning_effort"]
     model = request["model"]
     reason = reason.removeprefix(f"{model}: ").removeprefix(f"{model} ")
@@ -68,7 +69,7 @@ def _policy_axes(request, reason, generation):
         controls.append("reasoning_effort")
     if "thinking_budget < max_output_tokens" in reason:
         controls = ["thinking_budget", "max_output_tokens"]
-    if reason.startswith(("disabled mode is ", "default-effort enablement is ")):
+    if reason.startswith(("disabled mode is ", "default-effort enablement is ", "reasoning off may", "reasoning on may")):
         axes.extend(_mode_axes(request))
     elif (request.get("reasoning", {}).get("requested") in ("on", "off")
           and ("reasoning" in reason or "thinking" in reason)):
@@ -100,6 +101,9 @@ def describe_condition(request, language, status, reason, *, code=None, paramete
     values = {**generation, **request.get("search_options", {}), "zdr": request.get("gateway_zdr"),
               **{key: request.get(key) for key in ("route", "region", "endpoint", "api_version")}}
     axes = []
+    if status == "skipped":
+        names = {"search_location": "location", "web_search": "search"}
+        return condition, [names.get(k, k) for k in request["study_skip"]]
     if status in UNAVAILABLE:
         if reason == DIRECT_MAPPING:
             axes.extend(endpoint_conflicts(request))

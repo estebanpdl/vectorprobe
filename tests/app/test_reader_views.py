@@ -417,6 +417,14 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         self.assertIn("Nothing to compare: this question has one value on every axis.", notes)
         self.assertFalse(any("No comparison" in note for note in notes))
 
+    def test_study_exclusions_are_visible_only_when_present(self):
+        row = self._question_cell("en", "excluded", status="skipped", answer=None, attempt_count=0)
+        write_pair(self.study, "study-excluded", [row])
+        app = self._read([str(self.study)])
+        self.assertIn("1 skipped by study", self._count_line(app))
+        self.assertIn("**– Skipped by study**", [item.value for item in app.markdown])
+        self.assertIn("Attempts · 0", [item.value for item in app.text])
+
     def test_first_admission_sets_question_language_and_route_defaults(self):
         write_pair(self.study, "study-questions", [
             self._question_cell("en", "other", narrative="a later question", planned_order=4),

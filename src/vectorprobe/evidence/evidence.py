@@ -3,7 +3,7 @@
 from ..execution.adapter import Outcome, extract
 from ..execution.rate_limits import error_tags, pressure_reason, receipt_conflict
 from . import route_evidence
-from .provider_errors import embedded_policy_rejection
+from .provider_errors import POLICY_CODES, embedded_policy_rejection
 from .search_evidence import search_evidence
 
 GEMINI_BILLING = "https://aistudio.google.com/docs/billing#am-i-charged-for-failed-requests"
@@ -21,6 +21,12 @@ def is_error_response(status, body, grpc_status=None):
     return (grpc_status not in (None, "OK") or (status is not None and not 200 <= status < 300) or
             (isinstance(body, dict) and (body.get("error") is not None or body.get("status") == "failed"
                                         or body.get("type") == "error")))
+
+
+def transient_status(status, grpc_status):
+    return status in (408, 409, 425, 500, 502, 503, 504, 529) or grpc_status in (
+        "UNAVAILABLE", "DEADLINE_EXCEEDED", "ABORTED", "INTERNAL",
+    )
 
 
 def received_error(provider, status, body, *, search_requested=False, grpc_status=None):
@@ -46,7 +52,7 @@ def received_error(provider, status, body, *, search_requested=False, grpc_statu
         "insufficient_quota", "billing_hard_limit", "billing_not_active", "billing disabled",
         "billing is disabled", "credit balance", "spend limit", "spending limit",
         "daily", "perday", "per_day", "per-day", "per day", "monthly", "hard limit",
-        "hard_quota", "quota_exceeded", "insufficient_credits", "insufficient credits",
+        "hard_quota", "hard quota", "hard-quota", "quota_exceeded", "insufficient_credits", "insufficient credits",
         "credits_exhausted", "out of credits", "billing limit",
     ))
     rate_window = any(term in labels for term in ("rate limit", "per minute", "per second"))
@@ -71,10 +77,21 @@ def received_error(provider, status, body, *, search_requested=False, grpc_statu
         "invalid_api_key", "invalid_argument", "permission_denied", "not_found", "unauthenticated",
         "failed_precondition", "out_of_range", "unimplemented",
     }
-    if (hard_quota or embedded_policy_rejection(status, body) or status in (400, 401, 402, 403, 404, 405, 413, 422)
-            or terminal_codes.intersection(tags + [(code or "").casefold()])):
+    retryable = transient_status(status, grpc_status)
+    if retryable:
+        # A policy error can conflict with a transport failure even outside a successful HTTP envelope.
+        terminal_codes.update(POLICY_CODES)
+        envelope_type = route_evidence.obj(body).get("error_type")
+        if isinstance(envelope_type, str):
+            tags.append(envelope_type.casefold())
+    terminal = (hard_quota or embedded_policy_rejection(status, body) or status in (400, 401, 402, 403, 404, 405, 413, 422)
+                or not terminal_codes.isdisjoint(tags + [(code or "").casefold()]))
+    conflict = retryable and terminal
+    if retryable:
+        classification = "transient"
+    elif terminal:
         classification = "terminal"
-    elif pressure or status in (408, 409, 500, 502, 503, 504, 529) or code in (
+    elif pressure or code in (
         "slow_down", "server_is_overloaded", "timeout_error", "overloaded_error", "UNAVAILABLE", "DEADLINE_EXCEEDED", "ABORTED",
     ):
         classification = "transient"
@@ -93,10 +110,11 @@ def received_error(provider, status, body, *, search_requested=False, grpc_statu
         if credit_rejection or (status == 429 and code == "rate_limit_error"):
             billing = {"kind": "documented_unbilled", "scope": "confirmed direct API rejection",
                        "date": "2026-11-24", "source": ANTHROPIC_BILLING}
-    if search_requested or (pressure and receipt_conflict(route_evidence.obj(body))):
+    if search_requested or ((pressure or conflict) and receipt_conflict(route_evidence.obj(body))):
         billing = None
     return {"status": "received_error", "error_code": code, "error_message": message,
             "error_class": classification, "billing_evidence": billing,
+            **({"terminal_signal": True} if conflict else {}),
             **({"pressure_reason": pressure} if pressure and classification == "transient" else {}),
             "safe_to_retry": classification == "transient" and billing is not None}
 

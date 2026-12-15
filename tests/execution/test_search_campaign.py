@@ -163,15 +163,19 @@ class SearchCampaignTests(StudyCase):
         gemini = replace(study.targets[2], model="unlisted-model")
         wrong_endpoint = replace(study.targets[0], endpoint="https://api.openai.com/v1/other")
         wrong_tool = replace(study.targets[1], search={"tool_version": "unmapped-tool"})
-        plan = compile_plan(replace(study, targets=(gemini, wrong_endpoint, wrong_tool)))
+        for invalid in (wrong_endpoint, wrong_tool):
+            with self.assertRaises(StudyError):
+                compile_plan(replace(study, targets=(gemini, invalid)))
+        explicit = replace(wrong_endpoint, skip=({},))
+        plan = compile_plan(replace(study, targets=(gemini, explicit)))
         calls = Mock(side_effect=fake_transport)
-        self.assertEqual(publish(plan, calls, silent), {"unsupported": 3, "answered": 3})
-        self.assertEqual(calls.call_count, 3)
+        self.assertEqual(publish(plan, calls, silent), {"skipped": 2, "answered": 2})
+        self.assertEqual(calls.call_count, 2)
         for row in records(study.output / plan.run_id):
             if row["status"] == "answered":
-                self.assertTrue(row["provider"] == "gemini" or not row["search_requested"])
+                self.assertEqual(row["provider"], "gemini")
                 continue
-            self.assertEqual(row["admission_capability"], row["status"])
+            self.assertEqual(row["admission_capability"], "skipped")
             self.assertTrue(row["capability_reason"])
             self.assertEqual(row["capability_matrix"], MATRIX_VERSION)
             self.assertIsNone(row["attempt_id"])

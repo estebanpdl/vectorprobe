@@ -135,8 +135,10 @@ def _result(campaign, job, attempts, revisions, exposures, version):
     outcome = selected.get("outcome", {})
     raw = selected.get("raw_response")
     body = raw if isinstance(raw, dict) else {}
-    supported = active.capability == "supported"
-    status = selected.get("status", "pending" if supported else active.capability)
+    rejection = campaign.rejections.reason(job.cell) if not selected else None
+    status = selected.get("status", "pending" if job.cell.dispatchable else active.capability)
+    if rejection:
+        status = "unsupported"
     request = job.cell.request
     metadata = response_metadata(job.provider, body) if selected else {}
     upstream = selected.get("returned_upstream") or metadata.get("returned_upstream")
@@ -160,7 +162,8 @@ def _result(campaign, job, attempts, revisions, exposures, version):
         routing.update(served_differs_from_requested=route.get("served_differs_from_requested"),
                        listed_route_precision=route.get("listed_route_precision"),
                        served_route_precision=route.get("served_route_precision"))
-    reason = request.get("capability_reason") or ("Saved offline fixture" if supported else "No offline mapping")
+    reason = rejection or request.get("capability_reason") or (
+        "Saved offline fixture" if job.cell.dispatchable else "No offline mapping")
     mode = selected.get("transport_mode", campaign.manifest["transport_mode"])
     search = selected.get("search") or search_record(request, None, None, "offline" if mode == "fake" else "direct",
                                                     legacy_engines=not serving)
@@ -195,7 +198,7 @@ def _result(campaign, job, attempts, revisions, exposures, version):
         "provider_created_at": metadata.get("provider_created_at"), "provider_status": metadata.get("finish_reason"),
         "finish_reason": metadata.get("finish_reason"),
         "status": status, "answer": outcome.get("answer"),
-        "reason": outcome.get("reason") if supported else reason,
+        "reason": outcome.get("reason") if selected or status == "pending" else reason,
         "error_code": outcome.get("error_code"), "error_message": outcome.get("error_message"),
         **({"sdk_error": selected["sdk_error"]} if "sdk_error" in selected else {}),
         "error_class": outcome.get("error_class"), "retry_at": selected.get("retry_at"),

@@ -134,4 +134,4 @@ language = "en"
         for cell in plan.cells:
             coordinate = cell.admission.coordinate
             beam_off = coordinate.provider == "openrouter" and not coordinate.reasoning_requested
-            self.assertEqual(cell.admission.capability, "unsupported" if beam_off else "supported")
+            self.assertEqual(cell.admission.capability, "unverified" if beam_off else "supported")

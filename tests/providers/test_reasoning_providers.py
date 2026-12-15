@@ -40,7 +40,14 @@ class ReasoningProviderTests(StudyCase):
                     on = coord.reasoning_requested
                     self.assertEqual(cell.admission.capability, "supported")
                     if on:
-                        self.assertIsNone(old[coord].request["wire"])
+                        self.assertEqual(old[coord].admission.capability, "unverified")
+                        if provider == "openrouter":
+                            self.assertEqual(old[coord].request["wire"]["reasoning"], {"enabled": True})
+                        else:
+                            args = {"reasoning_effort": "high"}
+                            if coord.search_requested:
+                                args["tool_choice"] = "auto"
+                            self.assertEqual(old[coord].request["wire"]["completion_args"], args)
                     else:
                         self.assertEqual(cell, old[coord])
                     if provider == "openrouter":
@@ -58,6 +65,29 @@ class ReasoningProviderTests(StudyCase):
             req = self.wire("gemini", model, True, extra)
             self.assertEqual(req["wire"]["generationConfig"]["thinkingConfig"][field], expected)
             self.assertEqual(req["reasoning"]["origins"]["thinkingConfig." + field], "explicit TOML")
+
+    def test_unconfirmed_reasoning_controls_reach_all_six_sdk_boundaries(self):
+        deepseek_listing(self.path)
+        cases = [
+            ("openai", "reasoning", {"effort": "none"}, {"effort": "medium"}),
+            ("xai", "reasoning_effort", "EFFORT_NONE", "EFFORT_MEDIUM"),
+            ("mistral", "completion_args", {"reasoning_effort": "none"}, {"reasoning_effort": "high"}),
+            ("gemini", "generationConfig", {"thinkingConfig": {"thinkingBudget": 0}},
+             {"thinkingConfig": {"thinkingBudget": -1}}),
+            ("anthropic", "thinking", {"type": "disabled"}, {"type": "adaptive"}),
+            ("openrouter", "reasoning", {"effort": "none"}, {"enabled": True}),
+        ]
+        for provider, field, off, on in cases:
+            model = DEEPSEEK_PRO if provider == "openrouter" else "future-model"
+            extra = "[defaults.generation]\nmax_output_tokens=8192" if provider == "anthropic" else ""
+            for enabled, expected in ((False, off), (True, on)):
+                with self.subTest(provider=provider, enabled=enabled):
+                    req = self.wire(provider, model, enabled, extra)
+                    if provider != "openrouter" or enabled:
+                        self.assertEqual(req["reasoning"]["eligibility"]["status"], "unverified")
+                        self.assertIn("generic provider control", req["reasoning"]["origins"].values())
+                    self.assertEqual(req["wire"][field], expected)
+                    self.exchange(req, body_for(provider, model))
 
     def wire(self, provider, model, mode, extra=""):
         assignments = None if mode is None else [mode]
@@ -159,8 +189,8 @@ class ReasoningProviderTests(StudyCase):
                     self.assertEqual(default["effort"], default_effort)
                     self.assertEqual(default["enabled"], default_effort != "none")
                     eligible = default["enabled"] if requested else search in off_search
-                    self.assertEqual(cell.admission.capability, "supported" if eligible else "unsupported")
-                    self.assertEqual(cell.request["wire"] is not None, eligible)
+                    self.assertEqual(cell.admission.capability, "supported" if eligible else "unverified")
+                    self.assertIsNotNone(cell.request["wire"])
                     if requested and eligible:
                         effective = cell.request["generation_policy"]["effective"]
                         self.assertFalse({"reasoning_effort", "thinking_level", "thinking_budget"} & effective.keys())
@@ -178,8 +208,9 @@ class ReasoningProviderTests(StudyCase):
                 off = self.wire("mistral", model, False)
                 self.assertEqual(off["wire"]["completion_args"], {"reasoning_effort": "none"})
                 self.exchange(off, body_for("mistral", model))
-                blocked = self.wire("mistral", model, True)
-                self.assertIn("explicit non-default effort", blocked["reasoning"]["eligibility"]["reason"])
+                attempted = self.wire("mistral", model, True)
+                self.assertEqual(attempted["reasoning"]["eligibility"]["status"], "unverified")
+                self.assertEqual(attempted["wire"]["completion_args"], {"reasoning_effort": "high"})
                 explicit = self.wire("mistral", model, None, '[providers.mistral.generation]\nreasoning_effort="high"')
                 self.assertEqual(explicit["wire"]["completion_args"], {"reasoning_effort": "high"})
                 self.exchange(explicit, body_for("mistral", model))

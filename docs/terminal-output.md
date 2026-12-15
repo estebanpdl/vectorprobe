@@ -17,74 +17,59 @@ Validation | retrieval-control
   Details    examples/results/30429258563094ca.validate.summary.json
 ```
 
-A cell is one combination of query, model and study conditions. The plan includes
-cells the adapter cannot send. Check `Skipped` for reasons. When adding to a
-campaign, `New work` counts eligible additions. A newly supported cell already in
-the campaign can become eligible on `resume`.
+A cell is one combination of query, model and study conditions. `New work`
+counts eligible additions to the campaign. The plan includes existing cells
+and any conditions the study explicitly excludes.
+
+### Read the capability counts
+
+```text
+  Coverage   40 unverified
+  Planned    40 cells will be attempted (capability not confirmed)
+  Warning    Vectorprobe expects: openai/gpt-6.2-sol   reasoning off may be rejected on this endpoint (rules 2026-12-15) https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort
+```
+
+An unverified cell with a valid request is included in the estimate and
+scheduled for dispatch. `Vectorprobe expects:` introduces a local prediction
+from [the model rules or endpoint snapshot](how-vectorprobe-decides.md).
+`(rules 2026-12-15)` gives the date the rule was recorded.
+`(OpenRouter snapshot 2026-12-15)` gives the retrieval date of the endpoint
+listing or the model index searched for an absent model. A warning caused by
+a study override shows `(study TOML)` with a date if one was supplied. The
+source URL follows the label when available. The report's `unconfirmed` list
+records the same source, date, reason and condition. `unverified_calls` counts
+new calls only.
+
+With fallbacks enabled, check `gateway_pools` in the report. A candidate
+marked `alternate (unconfirmed: …)` can still serve the request. The
+preferred endpoint determines the cell's capability status.
 
 ### Read a skipped group
 
-This separate offline study pairs one English query with `gpt-6.2-sol`.
-It turns reasoning off and runs 20 repetitions with web search on and
-20 with search off.
+Suppose a study excludes reasoning off for one model. It has 20 repetitions
+with search on and 20 with search off.
 
 ```text
-  Coverage   40 unsupported
-
-  Skipped    40 unsupported cells in 1 group (all shown)
-  Skipped    40 cells   openai/gpt-6.2-sol   reasoning off is not supported
-
-  Details    all groups: results/<run_id_prefix>.validate.summary.json
+  Coverage   40 skipped
+  Skipped    40 skipped cells in 1 group (all shown)
+  Skipped    40 cells   openai/gpt-6.2-sol   reasoning off   skipped by study TOML
+  Details    all groups: examples/results/30429258563094ca.validate.summary.json
 ```
 
-The offline rules reject reasoning off in both cases, so one line covers
-all 40 cells. The sentence names the settings that explain the skip. A
-combination can read `reasoning off and web search on`. A location restriction
-can read `search location co`. The report keeps the original rule text.
+The cause is the same across both search settings. The report keeps each
+condition in `unavailable` and combines them in `groups_by_cause`. For each
+status, add the five largest groups shown to the `More` count to recover the
+total. `Details` points to the full report.
 
-If no setting explains a skip, the terminal shows the offline diagnostic.
-For example, a model can be missing from the local snapshot.
+A provider's explicit rejection can leave later matching cells `unsupported`
+in the same campaign. The original cell keeps its error. Unsent matches
+reference that attempt and have no provider message of their own. Use
+`resume --retry-unsupported` to try those controls again. Study exclusions
+remain in force. Old campaigns can also contain unverified placeholders
+without a request.
 
-```text
-  Skipped    80 cells   openrouter/qwen/qwen4-max   not yet verified: OpenRouter model qwen/qwen4-max is absent from the snapshot. Use refresh-models STUDY.toml
-```
-
-A skip says `condition not identified` only when both the setting and the
-diagnostic are missing. Skipped cells never reach a provider.
-
-Unsupported and unverified cells have separate totals. The terminal lists
-the five largest groups for each status. Add the displayed cell counts to
-the `More` count to recover the corresponding `Coverage` figure. For example,
-five rows of 40 cells plus 140 cells in four more groups account for all
-340 unsupported cells. An unverified setting reads `not yet verified`.
-
-The saved report and `--json` include every group in `groups_by_cause`.
-Each entry records the provider, model, status, causal settings in `cause`,
-distinct original diagnostics in `reasons` and the total `count`. When the
-cause is unknown, only matching diagnostics are grouped together.
-The two original 20-cell entries stay in `unavailable`. This entry covers
-the 20 cells with search on.
-
-```json
-{
-  "provider": "openai",
-  "model": "gpt-6.2-sol",
-  "status": "unsupported",
-  "reason": "gpt-6.2-sol: disabled mode is unsupported on this endpoint",
-  "condition": {"reasoning": "off", "search": "on", "location": "none", "language": "en"},
-  "cause_axis": ["reasoning"],
-  "location": "none",
-  "count": 20
-}
-```
-
-`condition` records the assignments and any implicated controls. An omitted
-reasoning assignment reads `provider_default`. Search-off cells have a null
-location. `cause_axis` lists the keys that explain the failure. An empty
-list means the diagnostic could not be attributed to a particular setting.
-
-After dispatch, `run` and `resume` use `(provider: "…")` only to quote
-text from a response. A rejection can include `(provider: "Unsupported language")`.
+After dispatch, `run` and `resume` use `(provider said: "…")` only to quote
+text from a response. A rejection can include `(provider said: "Unsupported language")`.
 Quotes and line breaks are JSON-escaped to keep each message on one line.
 The refusal or error keeps its own outcome and condition fields in `results.issues`.
 
@@ -144,9 +129,10 @@ Run | retrieval-control
 
 `Cells` covers the entire saved campaign. `This command` counts just the attempts
 completed during this invocation. Resuming a completed study sends nothing.
-Run preflight shows the proposed study's skips. The final summary lists any
-additional skips from earlier revisions under `Retained`. Resume shows all
-campaign skips together. The final `Details` line points to the saved report.
+Run preflight shows the proposed study's skips. The final summary includes
+additional skips under `Retained` or `Campaign`. Resume shows all
+campaign skips together. `Unverified` counts cells actually attempted in the
+campaign, regardless of outcome. The final `Details` line points to the saved report.
 
 ```text
 $ vectorprobe resume examples/study.toml
@@ -186,10 +172,11 @@ an offline preview.
 | `version`, `command`, `study_id`, `run_id`, `transport` | Report format version 1, action and campaign identity |
 | `eligible_calls`, `warnings`, `gateway_pools` | Selected work, caveats and gateway candidates |
 | `matrix`, `comparison`, `capabilities`, `locations` | Study dimensions, changes and coverage for validate, estimate and run |
-| `unavailable` | Unsupported and unverified groups in the proposal, or the entire saved campaign for resume |
+| `unconfirmed`, `unverified_calls` | Conditions with a request but uncertain capability, and the count of new calls among them |
+| `unavailable` | Cells excluded by the study or campaign evidence, plus any legacy placeholders without a request |
 | `groups_by_cause` | The same cells combined by status, provider, model and cause, largest first within each status |
 | `pricing.selected.groups`, `pricing.later_resume` | Prices, assumptions and limits by request group, with upgrades priced separately for a later resume |
-| `replacements`, `outstanding` | Resume candidates, selected replacements and open attempts before dispatch |
+| `replacements`, `retry_unsupported`, `outstanding` | Resume candidates, selected replacement calls including any explicit capability retries, and open attempts before dispatch |
 | `results` | Final campaign counts, calls made, balance, stops, issues and record paths after run or resume |
 
 Validation skips pricing. USD amounts use decimal strings. A null estimate means

@@ -76,6 +76,29 @@ class FallbackTests(StudyCase):
         self.save_listing()
         self.assertEqual(cell(ENABLED).request["wire"]["provider"]["only"], [PREFERRED])
 
+    def test_mandatory_reasoning_keeps_matching_off_arm_alternates(self):
+        for row in self.rows:
+            row["reasoning"] = {"mandatory": True, "default_effort": "medium"}
+        self.rows.append(endpoint("no-tools", "Text Only", auto_tools=False, reasoning={"mandatory": True}))
+        self.save_listing()
+        config = ENABLED.replace("web_search=[false]", "web_search=[false,true]\nreasoning=[false]")
+        plan = compile_plan(self.study(config))
+        self.assertEqual(len(plan.cells), 2)
+        for cell in plan.cells:
+            req = cell.request
+            with self.subTest(search=req["web_search"]):
+                self.assertEqual(cell.admission.capability, "unverified")
+                self.assertEqual(req["wire"]["reasoning"], {"enabled": False})
+                expected = [PREFERRED, ALTERNATE] if req["web_search"] else [PREFERRED, "no-tools", ALTERNATE]
+                self.assertEqual(req["wire"]["provider"]["only"], expected)
+                self.assertEqual([e["tag"] for e in req["gateway_pool"]], expected)
+                decisions = {e["tag"]: e["disposition"] for e in req["gateway_candidates"]}
+                self.assertEqual(decisions[PREFERRED], "preferred")
+                self.assertEqual(decisions[ALTERNATE],
+                                 "alternate (unconfirmed: reasoning off may be rejected on this endpoint)")
+                if req["web_search"]:
+                    self.assertIn("cannot use automatic OpenRouter web search", decisions["no-tools"])
+
     def test_cell_qualification_and_quote_report_every_candidate(self):
         self.rows.extend([
             endpoint("vendor-a", "Vendor A"),
@@ -103,7 +126,10 @@ engine="native"
             req = cell.request
             pool = set(req["wire"]["provider"]["only"])
             self.assertTrue({PREFERRED, ALTERNATE}.issubset(pool))
-            self.assertTrue({"vendor-a", "short", "limit-unknown", "no-zdr", "no-temperature", "unknown-effort"}.isdisjoint(pool))
+            self.assertIn("vendor-a", pool)
+            self.assertIn("limit-unknown", pool)
+            self.assertEqual(cell.admission.capability, "supported")
+            self.assertTrue({"short", "no-zdr", "no-temperature", "unknown-effort"}.isdisjoint(pool))
             self.assertEqual("no-tools" in pool, not req["web_search"])
             self.assertEqual("no-native" in pool, not req["web_search"])
             self.assertEqual("no-off" in pool, cell.admission.coordinate.reasoning_requested)
@@ -120,12 +146,16 @@ engine="native"
         self.assertEqual(candidates[ALTERNATE]["precision"], "fp6")
         self.assertEqual(candidates[ALTERNATE]["precision_source"], "snapshot.quantization")
         self.assertIn("strict ZDR", candidates["no-zdr"]["disposition"])
+        self.assertEqual(candidates["limit-unknown"]["disposition"],
+                         "alternate (unconfirmed: output or context limit is unverified)")
         alternate = next(e for e in pool["endpoints"] if e["tag"] == ALTERNATE)
         self.assertEqual(alternate["prices"]["completion"], "15")
         self.assertIn("aggregate billing bound", json.dumps(details["pricing"]["selected"]["groups"]))
         self.rows[0]["context"] = 20
         self.save_listing()
-        self.assertTrue(all(c.request["wire"] is None for c in compile_plan(self.study(config)).cells))
+        for cell in compile_plan(self.study(config)).cells:
+            self.assertEqual(cell.admission.capability, "unverified")
+            self.assertEqual(cell.request["wire"]["max_output_tokens"], 32)
 
     def test_final_route_source_aliases_and_provider_only_comparisons(self):
         req = compile_plan(self.study(ENABLED)).cells[0].request
@@ -202,7 +232,7 @@ engine="native"
         body["output"] = [{"type": "message", "content": [{"type": "refusal", "refusal": "Cannot answer."}]}]
         self.assertEqual(successful("openrouter", body, True, request=req)["status"], "refused")
         blocked = compile_plan(self.study(config + search.replace('"exa"', '"native"'))).cells[0]
-        self.assertIsNone(blocked.request["wire"])
+        self.assertTrue(blocked.dispatchable)
         self.assertIn("cannot enforce", blocked.request["capability_reason"])
 
     def test_error_hop_stays_unserved_and_resend_keeps_the_pool_and_original_debt(self):

@@ -72,6 +72,8 @@ def _parser(auth=False) -> argparse.ArgumentParser:
     recovery.add_argument("--json", action="store_true", help="Print the complete JSON report without progress")
     recovery.add_argument("--resend-unknown", action="store_true",
                           help="Allow one linked replacement for each eligible uncertain attempt")
+    recovery.add_argument("--retry-unsupported", action="store_true",
+                          help="Retry explicit capability rejections and attempt cells held by those receipts")
     receipts = commands.add_parser("reconcile", help="Recalculate search evidence and price saved receipts offline", allow_abbrev=False)
     receipts.add_argument("campaign", type=Path, metavar="CAMPAIGN")
     receipts.add_argument("--billing-evidence", type=Path, metavar="FILE.toml",

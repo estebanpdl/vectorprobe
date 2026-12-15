@@ -13,8 +13,8 @@ from vectorprobe.accounting.pricing import load_catalog, quote, snapshot
 from vectorprobe.evidence.route_evidence import gateway_mismatches
 from vectorprobe.execution.runner import publish
 from vectorprobe.configuration.schema import StudyError
-from tests.support import BASE, ROW, StudyCase, forbid_provider_key_reads
-from tests.support.campaigns import silent
+from tests.support import BASE, ROW, STUDY_HEADER, StudyCase, forbid_provider_key_reads
+from tests.support.campaigns import records, silent
 from tests.support.openrouter import MODEL, public_listing
 from tests.support.providers import http_body
 
@@ -63,7 +63,7 @@ class GatewayCatalogTests(StudyCase):
         self.assertIsNone(endpoints["example/fp4"]["model_alias"])
         self.assertIsNone(endpoints["other/fast"]["model_alias"])
 
-    def test_gateway_preflight_refuses_entire_direct_matrix_before_credentials_or_dispatch(self):
+    def test_gateway_preflight_distinguishes_zdr_and_listing_predictions(self):
         for label in ("absent", "temperature", "tool_choice", "auto", "zdr", "output", "effort"):
             with self.subTest(label=label):
                 self.data = public_listing()
@@ -87,6 +87,12 @@ class GatewayCatalogTests(StudyCase):
                     config = config.replace("max_output_tokens=32", "max_output_tokens=301")
                 self.write(config)
                 self.refresh()
+                if label not in {"zdr", "absent"}:
+                    plan = compile_plan(self.study(config))
+                    cells = [c for c in plan.cells if c.request["provider"] == "openrouter"]
+                    self.assertTrue(all(c.dispatchable for c in cells))
+                    self.assertIn("unverified", [c.admission.capability for c in cells])
+                    continue
                 send = Mock(side_effect=AssertionError)
                 with patch.object(CredentialStore, "read", side_effect=AssertionError), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                     self.assertEqual(main(["run", str(self.path)], dispatch=send), 2)
@@ -135,3 +141,43 @@ class GatewayCatalogTests(StudyCase):
             row["zdr"] = "false"
         with self.assertRaisesRegex(StudyError, "invalid endpoint capabilities"):
             gateway.select_endpoint(broken, MODEL, None, True, {}, False)
+
+    def test_unique_prefix_pins_the_full_tag_and_exact_match_beats_variants(self):
+        self.refresh()
+        cfg = CFG.replace(BASE, STUDY_HEADER).replace("zdr=true", "zdr=false")
+        cfg += f'\n[providers.openrouter.model_settings."{MODEL}"]\n'
+        prefix = compile_plan(self.study(cfg + 'route="other"'))
+        self.assertEqual(prefix.cells, compile_plan(self.study(cfg + 'route="other/fast"')).cells)
+        cell = prefix.cells[-1]
+        self.assertEqual(cell.request["route"], "other/fast")
+        self.assertEqual(cell.request["wire"]["provider"]["only"], ["other/fast"])
+
+        rows = self.data[f"{gateway.ROOT}/models/{MODEL}/endpoints"]["endpoints"]
+        rows.append(rows[0] | {"tag": "example"})
+        self.refresh()
+        cfg += 'route="example"\n'
+        pinned = compile_plan(self.study(cfg)).cells[-1]
+        self.assertEqual(pinned.request["wire"]["provider"]["only"], ["example"])
+        plan = compile_plan(self.study(cfg + "allow_fallbacks=true"))
+        routing = plan.cells[-1].request["wire"]["provider"]
+        self.assertEqual(routing["order"], ["example"])
+        self.assertEqual(routing["only"], ["example", "example/fp4", "example/fp8", "other/fast"])
+        send = Mock(side_effect=lambda wire: http_body("openrouter", "tools" in wire, model=MODEL, upstream="example/fp8"))
+        publish(plan, send, silent)
+        row = records(plan.study.output / plan.run_id)[-1]
+        self.assertEqual(row["status"], "answered")
+        self.assertEqual(row["gateway_route"]["requested_endpoint"], "example")
+        self.assertEqual(row["gateway_route"]["served_tag"], "example/fp8")
+        self.assertTrue(row["served_differs_from_requested"])
+
+    def test_validate_reports_model_and_choices_before_filtering_the_pin(self):
+        self.refresh()
+        for route, diagnostic in (("exampel", "not found"), ("example", "is ambiguous")):
+            with self.subTest(route=route):
+                cfg = CFG.replace("[run]", "[run]\nreasoning=[false,true]")
+                self.write(cfg + f'\n[providers.openrouter.model_settings."{MODEL}"]\nroute="{route}"\n')
+                with redirect_stderr(io.StringIO()) as err, forbid_provider_key_reads():
+                    self.assertEqual(main(["validate", str(self.path)]), 2)
+                self.assertIn(f'route "{route}" {diagnostic} for {MODEL}', err.getvalue())
+                self.assertIn("example/fp4", err.getvalue())
+                self.assertIn("example/fp8", err.getvalue())

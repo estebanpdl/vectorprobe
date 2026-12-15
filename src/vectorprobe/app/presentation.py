@@ -25,16 +25,18 @@ OUTCOMES = {
     "received_error": Outcome("✕", "Error", "red", 3),
     "unverified": Outcome("?", "Not sent · unverified", "gray", 1),
     "unsupported": Outcome("–", "Not sent · unsupported", "gray", 1),
+    "skipped": Outcome("–", "Skipped by study", "gray", 1),
 }
 OTHER_OUTCOME = Outcome("○", "Other outcome", "gray", 1)
 OBSERVER_OUTCOMES = {"answer": "Answer", "refusal": "Refusal", "no_answer": "No answer"}
-NOT_SENT = {"unverified", "unsupported"}
+NOT_SENT = {"unverified", "unsupported", "skipped"}
 COUNT_LABELS = {
     "answered": "answered",
     "incomplete": "incomplete",
     "received_error": "errors",
     "unverified": "not sent (unverified)",
     "unsupported": "not sent (unsupported)",
+    "skipped": "skipped by study",
 }
 SOURCE_CAVEAT = ("Citation evidence varies by provider, so cited shares cannot be compared across providers. "
                  "Gemini grounding URLs are redirects.")
@@ -60,6 +62,8 @@ def counts_line(study: StudyData | None, hidden: int = 0, *, key: str = "study-c
     extra = f"{sum(len(takes) - 1 for takes in study.takes.values()):,}" if study is not None else "—"
     parts = [f"{total} cells"]
     for status, label in COUNT_LABELS.items():
+        if status == "skipped" and not (counts and counts[status]):
+            continue
         count = f"{counts[status]:,}" if counts is not None else "—"
         parts.append(f"{count} {label}")
     if counts is not None:

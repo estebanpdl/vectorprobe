@@ -109,7 +109,7 @@ class Work:
 
 
 def eligible(db, job, *, resend=False):
-    if job.cell.admission.capability != "supported":
+    if not job.cell.dispatchable:
         return None
     attempt = latest(db, job.id)
     if attempt is None:
@@ -166,7 +166,7 @@ def receive(db, attempt_id, observation: TransportReceipt, now, latency, started
             raise StudyError("Receipt has no outstanding dispatch marker")
 
 
-def finish(db, job, attempt, jitter, mode):
+def finish(db, job, attempt, jitter, mode, rejections):
     observed = json.loads(attempt["observation"])
     result = normalize(job, observed)
     upstream = (observed.get("sdk_receipt") or {}).get("returned_upstream")
@@ -208,6 +208,7 @@ def finish(db, job, attempt, jitter, mode):
         if minimum and not pressure and result.get("error_class") == "transient":
             db.execute("""INSERT INTO cooldowns VALUES (?, ?) ON CONFLICT(provider) DO UPDATE
                           SET until_time=max(until_time, excluded.until_time)""", (job.provider, now + minimum))
+    rejections.record(job.cell, attempt["attempt_id"], result, observed)
     return result["status"]
 
 
@@ -222,4 +223,4 @@ def recover(db, campaign, now, jitter):
             missing = TransportReceipt(http_status=None, delivery="missing", issue="Dispatch marker has no durable receipt")
             receive(db, attempt["attempt_id"], missing, now, None)
             attempt = latest(db, attempt["job_id"])
-        finish(db, job, attempt, jitter, campaign.manifest["transport_mode"])
+        finish(db, job, attempt, jitter, campaign.manifest["transport_mode"], campaign.rejections)

@@ -64,9 +64,9 @@ class PlannerTests(StudyCase):
         self.assertEqual(len(old), 1)
 
     def test_non_executable_cells_also_compare(self):
-        config = BASE.replace("providers.openai", "providers.gemini") + 'region="other"\n' + ROW
+        config = BASE + '[providers.openai.model_settings."gpt-6-luna"]\nskip=true\n' + ROW
         old = admissions(compile_plan(self.study(config)))
-        self.assertEqual(old[0].capability, "unsupported")
+        self.assertEqual(old[0].capability, "skipped")
         with self.assertRaisesRegex(StudyError, "overlapping"):
             compare_cells(old, admissions(compile_plan(self.study(config.replace("leaves", "buds")))))
 
@@ -100,4 +100,7 @@ class PlannerTests(StudyCase):
         for patch in ({"endpoint": "https://api.openai.com/v2/responses"}, {"api_version": "v2"},
                       {"region": "example-region"}, {"route": "upstream-a"}):
             adjusted = replace(base, targets=(replace(target, **patch),))
-            self.assertNotEqual(original.request_digest, compile_plan(adjusted).cells[0].admission.request_digest)
+            with self.assertRaisesRegex(StudyError, "direct mapping"):
+                compile_plan(adjusted)
+            skipped = replace(adjusted, targets=(replace(adjusted.targets[0], skip=({},)),))
+            self.assertNotEqual(original.request_digest, compile_plan(skipped).cells[0].admission.request_digest)

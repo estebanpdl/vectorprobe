@@ -65,7 +65,8 @@ class ExtendedCampaignTests(StudyCase):
         path.write_text(json.dumps(legacy), "utf-8")
         config = MATRIX + '\n[budget]\nmax_usd="4"\nprice_catalog="catalog.json"\n'
         never = Mock(side_effect=AssertionError("unexpected dispatch"))
-        with patch.object(planner, "assess", return_value=("unverified", "No offline mapping for this provider")):
+        placeholder = dict(adapter="unimplemented/1", operation=None, wire=None)
+        with patch.object(planner, "offline_mapping", return_value=placeholder):
             old = planner.compile_plan(self.study(config))
             self.assertEqual(publish(old, never, silent), {"unverified": 6})
         directory = old.study.output / old.run_id

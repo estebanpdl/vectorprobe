@@ -108,6 +108,9 @@ def assess_rejection(request, observed):
 
 
 def bounded_retry(request, prices, observed, result, accounting, exposure, reason):
+    # A finite price limits the risk of a normal overload. It cannot resolve contradictory rejection evidence.
+    if reason is None and result.get("terminal_signal") and not (result["safe_to_retry"] and exposure == "uncharged"):
+        reason = "terminal signal requires unbilled evidence"
     if reason is None and exposure not in ("uncharged", "unresolved"):
         reason = "exposure is not qualified"
     if reason is None and exposure == "unresolved":

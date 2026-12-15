@@ -140,7 +140,8 @@ class Scheduler:
         job, work = self.running.pop(future)
         self.active[job.provider] -= 1
         future.result()
-        status = attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter, self.mode)
+        status = attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter, self.mode,
+                                 self.campaign.rejections)
         if self.on_finish:
             self.on_finish(job, status)
         key = rate_limits.route_key(job.cell.request)
@@ -167,6 +168,8 @@ class Scheduler:
                         break
                     work, queued = pending.popleft()
                     job = self.campaign.jobs[work.job_id]
+                    if work.reason == "initial" and self.campaign.rejections.reason(job.cell):
+                        continue
                     limit = self.policy["providers"][job.provider]["max_in_flight"]
                     now = self.clock.now()
                     if not self.check_route(job, now):
@@ -202,8 +205,23 @@ class Scheduler:
                         self.on_stop(work.job_id, reason)
 
 
-def _work(db, campaign, ids, *, resend=False):
-    return [work for job_id in ids if (work := attempts.eligible(db, campaign.jobs[job_id], resend=resend))]
+def _work(db, campaign, ids, *, resend=False, retry_unsupported=False):
+    selected = []
+    for job_id in ids:
+        job = campaign.jobs[job_id]
+        work = attempts.eligible(db, job, resend=resend)
+        if work and work.prepared_id:
+            # The intent and reservation are already durable, even for a forced replacement.
+            selected.append(work)
+        elif campaign.rejections.reason(job.cell):
+            if retry_unsupported:
+                selected.append(attempts.Work(job_id, "attempt_unsupported"))
+        elif retry_unsupported and job_id in campaign.rejections.failed:
+            selected.append(attempts.Work(job_id, "retry_unsupported",
+                                          resend_of=campaign.rejections.failed[job_id]))
+        elif work:
+            selected.append(work)
+    return selected
 
 
 def _verify_work(campaign, selected):
@@ -231,7 +249,7 @@ def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=
         credentials = {}
         if view.transport == "direct":
             credentials = required_credentials(c.request["provider"] for c in view.additions
-                                               if c.admission.capability == "supported")
+                                               if view.dispatchable(c))
         enable_wal(db)
         upgrade(db, view.transport)
         admit(db, plan, campaign, view, clock.now(), fault)
@@ -244,8 +262,8 @@ def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=
         return _publish_results(db, directory, campaign, fault, on_balance, observer)
 
 
-def resume(locator, transport, preflight, *, resend=False, clock=None, fault=no_fault, dispatch=None,
-           on_stop=None, on_cost=None, on_balance=None, observer=None):
+def resume(locator, transport, preflight, *, resend=False, retry_unsupported=False, clock=None, fault=no_fault,
+           dispatch=None, on_stop=None, on_cost=None, on_balance=None, observer=None):
     clock = clock or Clock()
     directory, expected_run = locate(locator)
     with writer_lock(directory, existing=True), connect(directory) as db:
@@ -256,10 +274,10 @@ def resume(locator, transport, preflight, *, resend=False, clock=None, fault=no_
         upgrade(db, campaign.manifest["transport_mode"])
         campaign = pin_legacy_prices(db, campaign)
         attempts.recover(db, campaign, clock.now(), clock.jitter)
-        candidates = _work(db, campaign, campaign.jobs, resend=True)
+        candidates = _work(db, campaign, campaign.jobs, resend=True, retry_unsupported=retry_unsupported)
         uncertain = Counter(w.reason for w in candidates if w.resend_of is not None)
         preflight(campaign, uncertain, resend, outstanding(db))
-        work = [w for w in candidates if w.resend_of is None or resend]
+        work = [w for w in candidates if w.resend_of is None or resend or w.reason == "retry_unsupported"]
         _verify_work(campaign, work)
         credentials = {}
         if campaign.manifest["transport_mode"] == "direct":

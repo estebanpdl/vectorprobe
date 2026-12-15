@@ -172,8 +172,8 @@ class CliTests(StudyCase):
                 self.assertEqual(code, 1, err)
                 row, = self.rows()
                 self.assertEqual(row["provider_error_message"], message)
-                line, = [line for line in out.splitlines() if "(provider: " in line]
-                quote = line.split("(provider: ", 1)[1].removesuffix(")")
+                line, = [line for line in out.splitlines() if "(provider said: " in line]
+                quote = line.split("(provider said: ", 1)[1].removesuffix(")")
                 self.assertEqual(json.loads(quote), row["provider_error_message"])
                 self.assertIn(r"Réessayez\u00a0à 東京", quote)
         transport.assert_called_once()

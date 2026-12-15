@@ -1,0 +1,352 @@
+{
+  "version": "2026-12-15.1",
+  "providers": {
+    "openai": {
+      "date": "2026-12-15",
+      "source": "https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort",
+      "controls": ["max_output_tokens", "temperature", "top_p", "reasoning_effort"],
+      "models": [
+        {
+          "pattern": "gpt-(?:4\\.1|4o|4-turbo|3\\.5)",
+          "date": "2026-12-15",
+          "source": "https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort",
+          "default_enabled": false,
+          "on": "unsupported",
+          "off": "omit",
+          "efforts": []
+        },
+        {
+          "pattern": "gpt-(?:6\\.2-(?:astra|sol)|6\\.1-sol|6-astra)",
+          "date": "2026-12-15",
+          "source": "https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort",
+          "default_enabled": true,
+          "on": "omit",
+          "off": "unsupported",
+          "visibility": "responses",
+          "sampling": "none",
+          "exclude_efforts": ["none", "minimal"]
+        },
+        {
+          "pattern": "gpt-(?:6\\.2-(?:astra|sol)|6\\.1-terra|6-luna)",
+          "date": "2026-12-15",
+          "source": "https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort",
+          "exclude_efforts": ["minimal", "ultra"]
+        },
+        {
+          "pattern": "gpt-(?:6-luna|6\\.1-terra|6-sol)",
+          "date": "2026-12-15",
+          "source": "https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort",
+          "default_enabled": true,
+          "default_effort": "medium",
+          "on": "omit",
+          "off": "none",
+          "visibility": "responses",
+          "sampling": "reasoning_off"
+        },
+        {
+          "pattern": "gpt-5\\.(?:1|2|4)",
+          "date": "2026-12-15",
+          "source": "https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort",
+          "default_enabled": false,
+          "default_effort": "none",
+          "on": "unsupported",
+          "off": "none",
+          "visibility": "responses",
+          "sampling": "reasoning_off"
+        },
+        {
+          "pattern": "(?:o[134](?:-|$)|gpt-5(?:$|-(?:mini|nano|pro|20)))",
+          "date": "2026-12-15",
+          "source": "https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort",
+          "default_enabled": true,
+          "on": "omit",
+          "off": "unsupported",
+          "visibility": "responses",
+          "sampling": "none"
+        },
+        {
+          "pattern": "gpt-5(?:$|-)",
+          "date": "2026-12-15",
+          "source": "https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort",
+          "search_excludes": ["minimal"]
+        }
+      ]
+    },
+    "anthropic": {
+      "date": "2026-12-15",
+      "source": "https://platform.claude.com/docs/en/build-with-claude/thinking#configuring-thinking",
+      "controls": ["max_output_tokens", "temperature", "top_p", "thinking_budget"],
+      "temperature_max": 1,
+      "thinking_sampling": "default",
+      "models": [
+        {
+          "pattern": "claude-(?:fable-5|mythos-|opus-5|opus-4-[78]|sonnet-5|haiku-5)",
+          "date": "2026-12-15",
+          "source": "https://platform.claude.com/docs/en/build-with-claude/thinking#configuring-thinking",
+          "default_enabled": true,
+          "on": "adaptive",
+          "off": "unsupported",
+          "visibility": "anthropic",
+          "sampling": "default"
+        },
+        {
+          "pattern": "claude-haiku-5-5$",
+          "date": "2026-12-15",
+          "source": "https://platform.claude.com/docs/en/build-with-claude/effort",
+          "default_enabled": true,
+          "default_effort": "medium",
+          "on": "adaptive",
+          "off": "disabled",
+          "visibility": "anthropic"
+        },
+        {
+          "pattern": "claude-sonnet-5-5$",
+          "date": "2026-12-15",
+          "source": "https://platform.claude.com/docs/en/build-with-claude/effort",
+          "default_enabled": true,
+          "default_effort": "high",
+          "on": "adaptive",
+          "off": "between_tools",
+          "visibility": "anthropic",
+          "off_search": "unsupported"
+        },
+        {
+          "pattern": "claude-opus-5-5$",
+          "date": "2026-12-15",
+          "source": "https://platform.claude.com/docs/en/build-with-claude/effort",
+          "default_enabled": true,
+          "default_effort": "medium",
+          "on": "adaptive",
+          "off": "unsupported",
+          "visibility": "anthropic"
+        },
+        {
+          "pattern": "claude-(?:opus-4-1|(?:opus|sonnet)-4-[56]|haiku-4-5)",
+          "date": "2026-12-15",
+          "source": "https://platform.claude.com/docs/en/build-with-claude/thinking#configuring-thinking",
+          "sampling": "exclusive"
+        },
+        {
+          "pattern": "claude-(?:sonnet|opus)-4-6",
+          "date": "2026-12-15",
+          "source": "https://platform.claude.com/docs/en/build-with-claude/thinking#configuring-thinking",
+          "default_enabled": false,
+          "on": "adaptive",
+          "off": "disabled",
+          "visibility": "anthropic"
+        },
+        {
+          "pattern": "claude-(?:haiku|opus|sonnet)-4-5",
+          "date": "2026-12-15",
+          "source": "https://platform.claude.com/docs/en/build-with-claude/extended-thinking",
+          "default_enabled": false,
+          "on": "manual",
+          "off": "disabled",
+          "visibility": "anthropic",
+          "manual_max": true
+        },
+        {
+          "pattern": "claude-3-7-sonnet",
+          "date": "2026-12-15",
+          "source": "https://platform.claude.com/docs/en/build-with-claude/thinking#configuring-thinking",
+          "default_enabled": false,
+          "on": "manual",
+          "off": "disabled",
+          "visibility": "anthropic"
+        }
+      ]
+    },
+    "gemini": {
+      "date": "2026-12-15",
+      "source": "https://aistudio.google.com/docs/thinking#thinking-levels",
+      "controls": ["max_output_tokens", "temperature", "top_p", "thinking_level", "thinking_budget"],
+      "models": [
+        {
+          "pattern": "gemini-[34](?:[.-]|$)",
+          "date": "2026-12-15",
+          "source": "https://aistudio.google.com/docs/thinking#thinking-levels",
+          "default_enabled": true,
+          "on": "omit",
+          "off": "unsupported",
+          "visibility": "gemini",
+          "thinking": "level"
+        },
+        {
+          "pattern": "gemini-4-(?:neon|hydrogen)",
+          "date": "2026-12-15",
+          "source": "https://aistudio.google.com/docs/thinking#thinking-levels",
+          "default_effort": "high",
+          "levels": ["low", "medium", "high", "xhigh"]
+        },
+        {
+          "pattern": "gemini-4-argon",
+          "date": "2026-12-15",
+          "source": "https://aistudio.google.com/docs/thinking#thinking-levels",
+          "default_effort": "medium"
+        },
+        {
+          "pattern": "gemini-(?:4-(?:argon|carbon)|3\\.1-pro|3\\.8-flash)",
+          "date": "2026-12-15",
+          "source": "https://aistudio.google.com/docs/thinking#thinking-levels",
+          "levels": ["low", "medium", "high"]
+        },
+        {
+          "pattern": "gemini-3-pro",
+          "date": "2026-12-15",
+          "source": "https://aistudio.google.com/docs/thinking#thinking-levels",
+          "levels": ["low", "high"]
+        },
+        {
+          "pattern": "gemini-3\\.5-flash-lite",
+          "date": "2026-12-15",
+          "source": "https://aistudio.google.com/docs/thinking#thinking-levels",
+          "default_effort": "minimal",
+          "levels": ["minimal", "low", "medium", "high"]
+        },
+        {
+          "pattern": "gemini-2\\.5-",
+          "date": "2026-12-15",
+          "source": "https://aistudio.google.com/docs/thinking#thinking-levels",
+          "thinking": "budget"
+        },
+        {
+          "pattern": "gemini-2\\.5-flash",
+          "date": "2026-12-15",
+          "source": "https://aistudio.google.com/docs/thinking#thinking-levels",
+          "default_enabled": true,
+          "on": "dynamic",
+          "off": "zero",
+          "visibility": "gemini",
+          "budget_min": 1,
+          "budget_max": 24576
+        },
+        {
+          "pattern": "gemini-2\\.5-flash-lite",
+          "date": "2026-12-15",
+          "source": "https://aistudio.google.com/docs/thinking#thinking-levels",
+          "default_enabled": false,
+          "budget_min": 512
+        },
+        {
+          "pattern": "gemini-2\\.5-pro",
+          "date": "2026-12-15",
+          "source": "https://aistudio.google.com/docs/thinking#thinking-levels",
+          "default_enabled": true,
+          "on": "omit",
+          "off": "unsupported",
+          "visibility": "gemini",
+          "budget_min": 128,
+          "budget_max": 32768
+        }
+      ]
+    },
+    "xai": {
+      "date": "2026-12-15",
+      "source": "https://docs.x.ai/developers/model-capabilities/text/reasoning",
+      "controls": ["max_output_tokens", "temperature", "top_p", "reasoning_effort"],
+      "efforts": ["none", "low", "medium", "high", "xhigh"],
+      "models": [
+        {
+          "pattern": "grok-4\\.3",
+          "date": "2026-12-15",
+          "source": "https://docs.x.ai/developers/model-capabilities/text/reasoning",
+          "default_enabled": true,
+          "default_effort": "low",
+          "on": "omit",
+          "off": "none",
+          "visibility": "xai",
+          "exclude_efforts": ["xhigh"]
+        },
+        {
+          "pattern": "grok-4\\.[567]",
+          "date": "2026-12-15",
+          "source": "https://docs.x.ai/developers/model-capabilities/text/reasoning",
+          "default_enabled": true,
+          "default_effort": "high",
+          "on": "omit",
+          "off": "unsupported",
+          "visibility": "xai",
+          "exclude_efforts": ["none"]
+        },
+        {
+          "pattern": "grok-4\\.5",
+          "date": "2026-12-15",
+          "source": "https://docs.x.ai/developers/model-capabilities/text/reasoning",
+          "exclude_efforts": ["xhigh"]
+        }
+      ]
+    },
+    "mistral": {
+      "date": "2026-12-15",
+      "source": "https://docs.mistral.ai/inference/conversations/reasoning",
+      "controls": ["max_output_tokens", "temperature", "top_p", "reasoning_effort"],
+      "efforts": ["none", "high"],
+      "models": [
+        {
+          "pattern": "mistral-large-4",
+          "date": "2026-12-15",
+          "source": "https://docs.mistral.ai/inference/conversations/reasoning",
+          "default_enabled": true,
+          "default_effort": "high",
+          "on": "omit",
+          "off": "unsupported",
+          "visibility": "automatic",
+          "exclude_efforts": ["none"]
+        },
+        {
+          "pattern": "mistral-medium-3-5$",
+          "date": "2026-12-15",
+          "source": "https://docs.mistral.ai/resources/cookbooks/mistral-reasoning#reasoning-modes",
+          "default_enabled": false,
+          "default_effort": "none",
+          "on": "unsupported",
+          "off": "none",
+          "visibility": "automatic"
+        },
+        {
+          "pattern": "mistral-small-(?:2603|4)",
+          "date": "2026-12-15",
+          "source": "https://docs.mistral.ai/inference/conversations/reasoning",
+          "default_enabled": false,
+          "default_effort": "none",
+          "on": "unsupported",
+          "off": "none",
+          "visibility": "automatic"
+        }
+      ]
+    },
+    "openrouter": {
+      "date": "2026-12-15",
+      "source": "https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#discovering-per-model-reasoning-options",
+      "controls": ["max_output_tokens", "temperature", "top_p", "reasoning_effort"],
+      "efforts": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+      "native_search": false,
+      "models": [
+        {
+          "pattern": "(?:openai|anthropic|google|x-ai|perplexity)/",
+          "date": "2026-12-15",
+          "source": "https://openrouter.ai/docs/guides/features/server-tools/web-search",
+          "native_search": true
+        },
+        {
+          "pattern": "openai/gpt-4o",
+          "date": "2026-12-15",
+          "source": "https://openrouter.ai/docs/guides/features/server-tools/web-search",
+          "native_search": false
+        },
+        {
+          "pattern": "openai/",
+          "date": "2026-12-15",
+          "source": "https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#discovering-per-model-reasoning-options",
+          "capture_summary": true
+        },
+        {
+          "pattern": "anthropic/",
+          "date": "2026-12-15",
+          "source": "https://openrouter.ai/docs/guides/features/server-tools/web-search",
+          "native_max_uses": true
+        }
+      ]
+    }
+  }
+}

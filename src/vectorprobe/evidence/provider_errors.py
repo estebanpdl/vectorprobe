@@ -4,6 +4,7 @@
 ERROR_VALUES = ("provider_error_code", "provider_error_type", "upstream_error_code",
                 "upstream_provider", "provider_error_message", "sdk_error_type")
 ERROR_FIELDS = (*ERROR_VALUES, "provider_error_evidence")
+POLICY_CODES = ("content_policy_violation", "image_content_policy_violation")
 
 
 def embedded_policy_rejection(status, body):
@@ -14,7 +15,7 @@ def embedded_policy_rejection(status, body):
     if not isinstance(error, dict):
         return False
     identifiers = (error.get("code"), error.get("type"), body.get("error_type"))
-    return any(value in ("content_policy_violation", "image_content_policy_violation") for value in identifiers)
+    return any(value in POLICY_CODES for value in identifiers)
 
 
 def reported_error_fields(provider, body, sdk_receipt):

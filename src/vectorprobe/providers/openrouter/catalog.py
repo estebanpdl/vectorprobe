@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from difflib import get_close_matches
 from functools import cache
 import json
 from pathlib import Path
@@ -12,7 +13,8 @@ from urllib.request import Request, urlopen
 
 from ...resources import RESOURCE_ROOT
 from ...configuration.schema import StudyError
-from ...model_metadata.reasoning_modes import gateway_modes
+from ...model_metadata.reasoning_modes import model_modes
+from ...model_metadata.rules import rule_source
 from . import search as gateway_search
 
 
@@ -181,8 +183,7 @@ def validate_endpoint(facts, generation, search, zdr):
         reasoning = facts.get("reasoning") or {}
         effort = generation["reasoning_effort"]
         efforts = reasoning.get("supported_efforts", [])
-        if (effort not in {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
-                or (efforts is not None and (not isinstance(efforts, list) or effort not in efforts))
+        if ((efforts is not None and (not isinstance(efforts, list) or effort not in efforts))
                 or (effort == "none" and reasoning.get("mandatory"))):
             raise StudyError(f"model does not advertise reasoning effort {effort}")
     limit = facts["max_output"]
@@ -193,10 +194,23 @@ def validate_endpoint(facts, generation, search, zdr):
         raise StudyError("endpoint cannot use automatic OpenRouter web search")
 
 
-def ambiguous_tag(tag, rows):
-    tag = tag.casefold()
-    matches = [row for row in rows if row["tag"].casefold() == tag or row["tag"].casefold().startswith(tag + "/")]
-    return len(matches) != 1
+class RouteError(StudyError):
+    """A configured pin cannot identify one endpoint in the model listing."""
+
+
+def resolve_route(model, route, rows):
+    """Resolve against all listed tags before applying any per-cell filters."""
+    tags = sorted({row["tag"] for row in rows})
+    if route in tags:
+        return route
+    matches = [tag for tag in tags if tag.startswith(route)]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise RouteError(f'route "{route}" is ambiguous for {model}; matches: {", ".join(matches)}')
+    closest = get_close_matches(route, tags, n=5, cutoff=0)
+    available = ", ".join(closest) or "none (refresh the model snapshot)"
+    raise RouteError(f'route "{route}" not found for {model}; available: {available}')
 
 
 def dated_endpoint(catalog, model, row):
@@ -223,8 +237,8 @@ def listed_precision(facts):
     return None, None
 
 
-def _reasoning_coverage(row, choices, generation, scoped):
-    modes = gateway_modes(row)
+def _reasoning_coverage(row, choices, generation, scoped, model, rules):
+    modes = model_modes("openrouter", model, row, override=rules)
     count = 0
     for choice in choices:
         controls = scoped.get(choice, {})
@@ -244,47 +258,57 @@ def _reasoning_coverage(row, choices, generation, scoped):
 
 
 def select_endpoint(catalog, model, route, zdr, generation, search, *, reasoning=(None,), searches=None,
-                    options=None, reasoning_settings=None):
+                    options=None, reasoning_settings=None, rules=None):
     if model not in catalog["models"]:
+        if route:
+            raise RouteError(f'route "{route}" not found for {model}; available: none. Use refresh-models STUDY.toml')
         raise StudyError(f"OpenRouter model {model} is absent from the snapshot. Use refresh-models STUDY.toml")
     try:
         listing = catalog["models"][model]
-        if "text" not in listing["input"] or "text" not in listing["output"]:
-            raise StudyError(f"{model} does not support text input and output")
         rows = listing["endpoints"]
-        eligible = []
+        if route:
+            route = resolve_route(model, route, rows)
+        text_supported = "text" in listing["input"] and "text" in listing["output"]
+        eligible, unconfirmed = [], []
         issues = []
         scoped = {arm: values for arm, values in (reasoning_settings or {}).items() if arm in reasoning}
         for row in rows:
             tag = row["tag"]
             if route and tag != route:
                 continue
-            if ambiguous_tag(tag, rows):
-                issues.append(f"{tag} also selects other endpoint variants")
+            try:
+                validate_endpoint(row, {}, False, zdr)
+            except StudyError as exc:
+                issues.append(f"{tag}: {exc}")
                 continue
             try:
                 # A model-wide value can be replaced in just one arm. Rank those
                 # requests individually while keeping one preferred route per model.
                 validate_endpoint(row, {} if scoped else generation, search if reasoning == (None,) else False, zdr)
                 if search and reasoning == (None,):
-                    gateway_search.check_native(row, model, options or {})
-            except StudyError as exc:
-                issues.append(f"{tag}: {exc}")
-                continue
-            eligible.append(row)
+                    gateway_search.check_native(row, model, options or {}, rules)
+            except StudyError:
+                unconfirmed.append(row)
+            else:
+                eligible.append(row)
+        # A stale listing can rank endpoints but cannot veto a requested condition.
+        eligible = eligible or unconfirmed
         if not eligible:
             reason = "; ".join(issues) or f"route {route} is absent"
             raise StudyError(f"No eligible endpoint for {model}: {reason}")
         def sort_key(row):
             prices = row["prices"]
-            modes_ok = _reasoning_coverage(row, reasoning, generation, scoped)
-            native_ok = (options or {}).get("engine") != "native" or gateway_search.native_support(row, model) is True
+            modes_ok = _reasoning_coverage(row, reasoning, generation, scoped, model, rules)
+            native_ok = (options or {}).get("engine") != "native" or gateway_search.native_support(row, model, rules) is True
             search_ok = sum(not use or (native_ok and row["auto_tools"] and {"tools", "tool_choice"} <= set(row["parameters"]))
                             for use in (searches or (search,)))
             return (-modes_ok * search_ok, -modes_ok, -search_ok, Decimal(prices["prompt"] or "Infinity"),
                     Decimal(prices["completion"] or "Infinity"), row["tag"])
         chosen = min(eligible, key=sort_key)
-        return dated_endpoint(catalog, model, chosen)
+        selected = dated_endpoint(catalog, model, chosen)
+        if not text_supported:
+            selected["modality_warning"] = "text input or output is not listed"
+        return selected
     except (KeyError, TypeError, AttributeError, InvalidOperation) as exc:
         raise StudyError(f"Invalid OpenRouter endpoint facts for {model}: {exc}") from exc
 
@@ -309,12 +333,44 @@ def price_entry(facts, tariff=None):
 def request_endpoint(request):
     facts = request.get("gateway_endpoint")
     zdr = request.get("gateway_zdr", False) or (request.get("wire") or {}).get("provider", {}).get("zdr", False)
+    if request.get("gateway_unlisted") and not request.get("route") and not zdr:
+        return None
     if facts is None:
         return select_endpoint(read_snapshot(BUNDLED), request["model"], request.get("route"), zdr,
                                request["generation"], request["web_search"], options=request.get("search_options"))
     if facts["model"] != request["model"] or facts["tag"] != request.get("route"):
         raise StudyError("Saved OpenRouter endpoint differs from the requested model or route")
-    validate_endpoint(facts, request["generation"], request["web_search"], zdr)
-    if request["web_search"]:
-        gateway_search.check_native(facts, request["model"], request.get("search_options", {}))
+    validate_endpoint(facts, {}, False, zdr)
     return facts
+
+
+def snapshot_source(facts):
+    """Use the model index for an unsuccessful lookup and the endpoint URL for a hit."""
+    sources = facts.get("sources") or []
+    source = facts.get("source") or (sources[0] if isinstance(sources, list) and sources else None)
+    return dict(source_kind="OpenRouter snapshot", source=source, date=(facts.get("retrieved_at") or "")[:10] or None)
+
+
+def endpoint_warning(request, facts):
+    if not facts:
+        return "Model absent from snapshot. The gateway will select the endpoint", request.get("gateway_snapshot")
+    source = snapshot_source(facts)
+    if facts.get("modality_warning"):
+        return facts["modality_warning"], source
+    generation = request.get("generation_policy", {}).get("effective", request["generation"])
+    try:
+        validate_endpoint(facts, generation, request["web_search"], False)
+    except StudyError as exc:
+        return str(exc), source
+    if request["web_search"]:
+        try:
+            issue = gateway_search.check_native(facts, request["model"], request.get("search_options", {}),
+                                                request.get("model_rules"))
+        except StudyError as exc:
+            # Older listings omit this field. Only a family rule can then rule out native search.
+            if "native_web_search" not in facts:
+                source = rule_source(request, "native_search")
+            return str(exc), source
+        if issue:
+            return issue, source
+    return None

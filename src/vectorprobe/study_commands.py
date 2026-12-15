@@ -11,6 +11,7 @@ from .configuration.study import load_study
 from .evidence.provider_errors import reported_error_fields
 from .execution.campaign import preview
 from .execution.journal import check_directory, encode
+from .execution.rejections import rejected_control
 from .execution.runner import publish, resume
 from .planning.conditions import UNAVAILABLE, condition_label, requested_condition
 from .planning.planner import compile_plan
@@ -75,6 +76,10 @@ def _skip_sentence(group):
     names = {"search": "web search", "location": "search location", "engine": "search engine",
              "api_version": "API version", "zdr": "ZDR"}
     settings = [f"{names.get(axis, axis.replace('_', ' '))} {value}" for axis, value in group["cause"].items()]
+    if group["status"] == "skipped":
+        return (" and ".join(settings) + "   " if settings else "") + "skipped by study TOML"
+    if any("unsupported in campaign attempt " in reason for reason in group["reasons"] if reason):
+        return (" and ".join(settings) + "   " if settings else "") + "rejected earlier in this campaign"
     outcome = "not yet verified" if group["status"] == "unverified" else "not supported"
     if not settings:
         # Groups without a setting share a single offline diagnostic.
@@ -102,7 +107,7 @@ def _condition_row(item):
         label = _status(item["status"]).capitalize()
         description = condition_label(item["condition"], item["cause_axis"])
         if message := item.get("provider_message"):
-            description += f"   (provider: {_provider_quote(message)})"
+            description += f"   (provider said: {_provider_quote(message)})"
     return label, f"{count} {'cell' if count == 1 else 'cells'}   {model}   {description}"
 
 
@@ -115,7 +120,7 @@ def _group_total(status, groups, *, more=False):
 
 def _condition_rows(groups, *, label="Skipped", truncate=True):
     rows = []
-    for status in ("unsupported", "unverified"):
+    for status in ("unsupported", "unverified", "skipped"):
         matching = [g for g in groups if g["status"] == status]
         if not matching:
             continue
@@ -156,9 +161,27 @@ def _plan_summary(data, path=None):
             attention.append(("Existing", "All proposed cells are already present."))
     rows.append(("Transport", "offline fixture" if data["transport"] == "fake" else "direct"))
     groups = data.get("groups_by_cause", [])
-    if groups:
+    if groups or data.get("unconfirmed"):
         rows.append(("Coverage", ", ".join(f"{n} {s}" for s, n in data["capabilities"].items() if n)))
         attention.extend(_condition_rows(groups))
+    if n := data.get("unverified_calls"):
+        attention.append(("Planned", f"{n} {'cell' if n == 1 else 'cells'} will be attempted (capability not confirmed)"))
+    if data.get("unconfirmed"):
+        predictions = groups_by_cause(data["unconfirmed"])
+        for group in predictions[:GROUP_LIMIT]:
+            model = f"{group['provider']}/{group['model']}"
+            reason = group["reasons"][0].removeprefix(group["model"] + ": ")
+            if source := group.get("source_kind"):
+                date = f" {group['date']}" if group.get("date") else ""
+                reason += f" ({source}{date})"
+                url = group.get("source")
+                if isinstance(url, str) and url.startswith(("https://", "http://")):
+                    reason += " " + one_line(url)
+            attention.append(("Warning", f"Vectorprobe expects: {model}   {reason}"))
+        if len(predictions) > GROUP_LIMIT:
+            attention.append(("More", f"{len(predictions) - GROUP_LIMIT} more predictions in the report"))
+    if data.get("retry_unsupported"):
+        attention.append(("Retry", f"{_calls(data['retry_unsupported'])} after earlier capability rejections"))
     if "pricing" in data:
         _cost_rows(data, rows, attention)
     attention.extend(("Warning", message) for message in data["warnings"])
@@ -175,10 +198,19 @@ def _failure_reason(row):
             "outcome_unknown": "no durable receipt"}.get(row["status"], "see the attempt receipt")
 
 
+def _contains_text(value, message):
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return any(_contains_text(item, message) for item in value)
+    return value == message
+
+
 def _response_message(row):
     """Only quote text from a response, never a local fallback or shortened summary."""
     if row["status"] != "received_error":
-        return row.get("reason")
+        message = row.get("reason")
+        return message if message and _contains_text(row.get("raw_response"), message) else None
     if "provider_error_message" in row:
         return row["provider_error_message"]
     # Older projections predate the separate provider error fields.
@@ -206,6 +238,8 @@ def _result_summary(data, directory, detail, warning, rejections=()):
     counts = result["counts"]
     rows = [("Cells", ", ".join(f"{n} {_status(s, n)}" for s, n in counts.items())),
             ("This command", _calls(result["calls"]))]
+    if n := result.get("unverified_attempted"):
+        rows.append(("Unverified", f"{n} {'cell' if n == 1 else 'cells'} attempted in this campaign"))
     if data["transport"] == "fake":
         rows.append(("Fixture spend", "USD 0"))
     else:
@@ -224,11 +258,12 @@ def _result_summary(data, directory, detail, warning, rejections=()):
     if data["command"] == "run":
         # If saving failed, show the rest of the preflight groups instead of a broken link.
         if not detail:
-            for status in ("unsupported", "unverified"):
+            for status in ("unsupported", "unverified", "skipped"):
                 omitted = [g for g in groups if g["status"] == status][GROUP_LIMIT:]
                 attention.extend(_condition_row(g) for g in omitted)
         retained = _retained_skips(data["unavailable"], result["issues"])
-        attention.extend(_condition_rows(retained, label="Retained", truncate=bool(detail)))
+        label = "Campaign" if counts.get("unsupported") else "Retained"
+        attention.extend(_condition_rows(retained, label=label, truncate=bool(detail)))
     else:
         attention.extend(_condition_rows(groups, truncate=bool(detail)))
     attention.extend(_condition_row(item) for item in rejections[:GROUP_LIMIT])
@@ -244,6 +279,9 @@ def _result_summary(data, directory, detail, warning, rejections=()):
         attention.append(("Next", "Check attempts.jsonl before considering --resend-unknown. A resend can duplicate work."))
     elif any(counts.get(s) for s in ("pending", "prepared", "unsent")):
         attention.append(("Next", "Check the pending work and limits before using resume."))
+    if result.get("rejected_controls") or any("unsupported in campaign attempt " in (g["reason"] or "")
+                                               for g in result["issues"]):
+        attention.append(("Next", "Use resume --retry-unsupported to retry rejected controls and matching skipped cells."))
     if warning:
         attention.append(("Warning", warning))
     files = [("Directory", display_path(directory)),
@@ -263,6 +301,8 @@ class CampaignReport:
     def __init__(self, as_json):
         self.as_json = as_json
         self.calls = 0
+        self.unverified_attempted = 0
+        self.rejected_controls = 0
         self.stops = []
         self.issues = {}
         self.rejections = {}
@@ -310,10 +350,16 @@ class CampaignReport:
         self.stops.append(dict(job_id=job_id, reason=reason))
 
     def record(self, row):
+        if row.get("capability") == "unverified" and row.get("dispatch_order") is not None:
+            self.unverified_attempted += 1
         if row["status"] != "answered":
             raw = row.get("raw_response")
             error = raw.get("error") if isinstance(raw, dict) else None
+            if not isinstance(error, dict):
+                error = raw
             request, language, status = row["effective_request"], row["language"], row["status"]
+            if rejected_control(request, row, raw):
+                self.rejected_controls += 1
             reason = row["capability_reason"] if status in UNAVAILABLE else _failure_reason(row)
             fields = dict(code=row.get("error_code"), parameter=error.get("param") if isinstance(error, dict) else None,
                           terminal=row.get("error_class") == "terminal")
@@ -331,6 +377,8 @@ class CampaignReport:
         files = {name: str(directory / name) for name in
                  ("results.jsonl", "attempts.jsonl", "study.snapshot.json", "journal.sqlite")}
         self.data["results"] = dict(revision=revision, calls=self.calls, counts=dict(sorted(counts.items())),
+                                    rejected_controls=self.rejected_controls,
+                                    unverified_attempted=self.unverified_attempted,
                                     balance=balance_record(balance), stops=self.stops, issues=issues, files=files)
         self.directory = directory
         self.warning = None
@@ -359,7 +407,8 @@ def run(args, transport, dispatch):
     report = CampaignReport(args.json)
     if args.command == "resume":
         _, counts = resume(args.campaign, transport, report.recovery, resend=args.resend_unknown,
-                           dispatch=dispatch, on_stop=report.stopped, on_cost=report.costs, observer=report)
+                           retry_unsupported=args.retry_unsupported, dispatch=dispatch, on_stop=report.stopped,
+                           on_cost=report.costs, observer=report)
     else:
         if args.study.is_dir():
             check_directory(args.study)

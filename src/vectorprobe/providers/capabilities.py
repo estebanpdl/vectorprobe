@@ -1,13 +1,14 @@
 """Versioned qualification of direct request shapes against offline fixtures."""
 
 from .openrouter import catalog as gateway_catalog, search as gateway_search
-from ..model_metadata.family_rules import check_generation
+from ..model_metadata.family_rules import check_generation, generation_warning
+from ..model_metadata.rules import catalog, for_request, rule_source
 from ..planning.request_policy import effective_generation
 from ..configuration.schema import StudyError
 from ..configuration.search_locations import qualification
 from ..configuration.settings import ENDPOINTS
 
-MATRIX_VERSION = "2026-11-26.6"
+MATRIX_VERSION = catalog()["version"]
 ANTHROPIC_SEARCH = "web_search_20250305"
 DIRECT_MAPPING = "The direct mapping requires its default endpoint, API version and route"
 LEGACY_OPENAI = "openai-responses-fixture/1"
@@ -18,17 +19,6 @@ ADAPTERS = {
     "xai": "xai-grpc-chat/1",
     "mistral": "mistral-conversations/1",
     "openrouter": "openrouter-responses/1",
-}
-
-
-SAMPLING_CONTROLS = frozenset({"max_output_tokens", "temperature", "top_p"})
-CONTROLS = {
-    "openai": SAMPLING_CONTROLS | {"reasoning_effort"},
-    "anthropic": SAMPLING_CONTROLS | {"thinking_budget"},
-    "gemini": SAMPLING_CONTROLS | {"thinking_level", "thinking_budget"},
-    "xai": SAMPLING_CONTROLS | {"reasoning_effort"},
-    "mistral": SAMPLING_CONTROLS | {"reasoning_effort"},
-    "openrouter": SAMPLING_CONTROLS | {"reasoning_effort"},
 }
 
 
@@ -53,33 +43,50 @@ def search_tool_issue(request):
 
 
 def assess(request):
+    return assess_with_source(request)[:2]
+
+
+def assess_with_source(request):
+    """Select the diagnostic and its evidence together, in qualification order."""
     provider = request["provider"]
-    if provider not in CONTROLS:
-        return "unverified", "No offline mapping for this provider"
+    if provider not in ADAPTERS:
+        return "unverified", "No offline mapping for this provider", None
     if endpoint_conflicts(request):
-        return "unsupported", DIRECT_MAPPING
-    if issue := qualification(request):
-        return issue
+        return "unsupported", DIRECT_MAPPING, None
+    location = qualification(request)
+    if location and location[0] == "unsupported":
+        return *location, None
     eligibility = request.get("reasoning", {}).get("eligibility")
-    if eligibility:
-        return eligibility["status"], eligibility["reason"]
+    if eligibility and eligibility["status"] == "unsupported":
+        return eligibility["status"], eligibility["reason"], None
     generation = effective_generation(request)
-    unverified = sorted(generation.keys() - CONTROLS[provider])
-    if unverified:
-        return "unverified", "Generation settings outside the fixture matrix: " + ", ".join(unverified)
     try:
         check_generation(provider, request["model"], generation)
     except StudyError as exc:
-        return "unsupported", str(exc)
+        return "unsupported", str(exc), None
+    rules = for_request(request)
+    unverified = sorted(generation.keys() - set(rules["controls"]))
     if provider == "openrouter":
         try:
             gateway_search.validate_options(request.get("search_options", {}), "search")
-            gateway_catalog.request_endpoint(request)
+            facts = gateway_catalog.request_endpoint(request)
         except StudyError as exc:
-            return ("unverified" if "unverified" in str(exc) else "unsupported"), str(exc)
+            return "unsupported", str(exc), None
+        if warning := gateway_catalog.endpoint_warning(request, facts):
+            return "unverified", *warning
     if issue := search_tool_issue(request):
-        return "unsupported", issue
-    return "supported", "Request mapping qualified with offline fixtures"
+        return "unsupported", issue, None
+    if unverified:
+        return "unverified", "Unconfirmed generation controls: " + ", ".join(unverified), rule_source(request, "controls")
+    if location:
+        facts = request.get("gateway_endpoint")
+        return *location, gateway_catalog.snapshot_source(facts) if facts else None
+    if eligibility:
+        return eligibility["status"], eligibility["reason"], eligibility.get("provenance")
+    if warning := generation_warning(rules, generation, request.get("reasoning", {}).get("effective_enabled")):
+        message, key = warning
+        return "unverified", message, rule_source(request, key)
+    return "supported", "Request mapping qualified with offline fixtures", None
 
 
 def sent_tool(request):

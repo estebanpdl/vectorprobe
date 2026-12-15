@@ -20,6 +20,7 @@ GAP_COPY = {
     "incomplete": "The response contained search results but no final answer.",
     "unverified": "This cell was admitted to the study and was never sent.",
     "unsupported": "This cell was admitted to the study and was never sent.",
+    "skipped": "The study explicitly excluded this cell from dispatch.",
 }
 ERROR_SOURCE_FIELDS = (
     "http_status", "provider_error_type", "provider_error_code", "upstream_error_code", "upstream_provider",

@@ -138,17 +138,21 @@ def group_issue(groups, request, language, status, reason, *, code=None, paramet
             item.update(condition=condition, cause_axis=axes)
         if status in UNAVAILABLE:
             item["location"] = condition["location"]
+        if status == "unverified" and (origin := request.get("capability_source")):
+            item.update(origin)
     key = encode(item)
     group = groups.setdefault(key, item)
     group["count"] = group.get("count", 0) + 1
 
 
 def groups_by_cause(unavailable):
-    """Roll up skipped cells without treating unrelated settings as causes."""
+    """Roll up skipped cells and keep predictions from different sources distinct."""
     groups = {}
     for item in unavailable:
         cause = {axis: item["condition"][axis] for axis in item["cause_axis"]}
         identity = dict(provider=item["provider"], model=item["model"], status=item["status"], cause=cause)
+        if "source_kind" in item:
+            identity.update(source_kind=item["source_kind"], source=item["source"], date=item["date"])
         # Without an identified setting, only identical diagnostics establish a match.
         key = encode(identity), None if cause else item["reason"]
         group = groups.setdefault(key, dict(**identity, reasons=[], count=0))
@@ -164,34 +168,40 @@ def proposal_report(command, plan, view):
     coordinates = {c.admission.coordinate for c in plan.cells}
     proposed = [c for c in view.cells if c.admission.coordinate in coordinates]
     data = _base(command, study.id, plan.run_id, view.transport, (c.request for c in proposed))
-    coverage = Counter(c.admission.capability for c in proposed)
+    coverage = Counter()
     new_ids = {c.admission.job_id for c in view.additions}
     existing = Counter(c.request["web_search"] for c in view.cells if c.admission.job_id not in new_ids)
-    locations, unavailable = Counter(), {}
+    locations, unavailable, unconfirmed = Counter(), {}, {}
     for cell in proposed:
-        status = cell.admission.capability
+        rejection = view.rejections.reason(cell)
+        status = "unsupported" if rejection else cell.admission.capability
+        coverage[status] += 1
         profile = (cell.request.get("search_location") or {}).get("profile")
         if study.search_location is not None:
             locations[(profile or "none") if cell.request["web_search"] else None, status] += 1
         if status != "supported":
-            reason = cell.request.get("capability_reason") or "No offline mapping"
-            group_issue(unavailable, cell.request, cell.admission.language, status, reason)
+            reason = rejection or cell.request.get("capability_reason") or "No offline mapping"
+            groups = unconfirmed if status == "unverified" and cell.dispatchable else unavailable
+            group_issue(groups, cell.request, cell.admission.language, status, reason)
     data.update(
         matrix=dict(cells=len(plan.cells), queries=len(study.queries), models=len(study.targets),
                     search_conditions=len(study.search), repetitions=study.repetitions,
                     reasoning_conditions=len(study.reasoning)),
         comparison=dict(matched=view.comparison.matched, kept=view.comparison.kept, new=len(view.additions),
                         upgrades=len(view.upgrades), existing_search_off=existing[False], existing_search_on=existing[True]),
-        capabilities={s: coverage[s] for s in ("supported", "unsupported", "unverified")},
+        capabilities={s: coverage[s] for s in ("supported", "unsupported", "unverified", "skipped")
+                      if s != "skipped" or coverage[s]},
         locations=[dict(profile=p, status=s, count=n) for (p, s), n in locations.items()],
         unavailable=list(unavailable.values()),
+        unconfirmed=list(unconfirmed.values()),
         groups_by_cause=groups_by_cause(unavailable.values()),
-        eligible_calls=sum(c.admission.capability == "supported" for c in view.additions),
+        eligible_calls=sum(view.dispatchable(c) for c in view.additions),
+        unverified_calls=sum(c.admission.capability == "unverified" and view.dispatchable(c) for c in view.additions),
     )
     if command != "validate":
         def priced(cells):
             for cell in cells:
-                if cell.admission.capability == "supported":
+                if view.dispatchable(cell):
                     yield cell.request, snapshot(view.budget["catalog"], cell.request)
 
         items = [("new", *pair) for pair in priced(view.additions)]
@@ -205,7 +215,10 @@ def resume_report(campaign, counts, resend, outstanding, items, budget, balance)
     manifest = campaign.manifest
     data = _base("resume", manifest["study_id"], manifest["run_id"], manifest["transport_mode"],
                  (req for _, req, _ in items))
-    selected = sum(counts.values()) if resend else 0
+    selected = (counts["resend_outcome_unknown"] + counts["resend_received_error"] if resend else 0)
+    selected += counts["retry_unsupported"]
+    if counts["retry_unsupported"]:
+        data["retry_unsupported"] = counts["retry_unsupported"]
     data.update(revision=campaign.revision, eligible_calls=len(items), outstanding=outstanding,
                 replacements=dict(outcome_unknown=counts["resend_outcome_unknown"],
                                   transient_received_error=counts["resend_received_error"], selected=selected))

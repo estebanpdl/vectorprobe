@@ -47,5 +47,5 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "vectorprobe.blueprint" = ["templates/*.toml", "templates/*.schema.json"]
-"vectorprobe.resources" = ["pricing/*.json", "openrouter/*.json"]
+"vectorprobe.resources" = ["pricing/*.json", "openrouter/*.json", "model_metadata/*.json"]
 "vectorprobe.app.streamlit_app" = [".streamlit/config.toml", "theme/*.css", "static/fonts/*.woff2", "static/fonts/LICENSES/*.txt"]
