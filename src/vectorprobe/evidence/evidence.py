@@ -23,6 +23,12 @@ def is_error_response(status, body, grpc_status=None):
                                         or body.get("type") == "error")))
 
 
+def transient_status(status, grpc_status):
+    return status in (408, 409, 425, 500, 502, 503, 504, 529) or grpc_status in (
+        "UNAVAILABLE", "DEADLINE_EXCEEDED", "ABORTED", "INTERNAL",
+    )
+
+
 def received_error(provider, status, body, *, search_requested=False, grpc_status=None):
     detail = body.get("error") if isinstance(body, dict) else None
     error = detail if isinstance(detail, dict) else {}
@@ -71,10 +77,12 @@ def received_error(provider, status, body, *, search_requested=False, grpc_statu
         "invalid_api_key", "invalid_argument", "permission_denied", "not_found", "unauthenticated",
         "failed_precondition", "out_of_range", "unimplemented",
     }
-    if (hard_quota or embedded_policy_rejection(status, body) or status in (400, 401, 402, 403, 404, 405, 413, 422)
+    if transient_status(status, grpc_status):
+        classification = "transient"
+    elif (hard_quota or embedded_policy_rejection(status, body) or status in (400, 401, 402, 403, 404, 405, 413, 422)
             or terminal_codes.intersection(tags + [(code or "").casefold()])):
         classification = "terminal"
-    elif pressure or status in (408, 409, 500, 502, 503, 504, 529) or code in (
+    elif pressure or code in (
         "slow_down", "server_is_overloaded", "timeout_error", "overloaded_error", "UNAVAILABLE", "DEADLINE_EXCEEDED", "ABORTED",
     ):
         classification = "transient"

@@ -209,13 +209,17 @@ def _work(db, campaign, ids, *, resend=False, retry_unsupported=False):
     selected = []
     for job_id in ids:
         job = campaign.jobs[job_id]
-        if campaign.rejections.reason(job.cell):
+        work = attempts.eligible(db, job, resend=resend)
+        if work and work.prepared_id:
+            # The intent and reservation are already durable, even for a forced replacement.
+            selected.append(work)
+        elif campaign.rejections.reason(job.cell):
             if retry_unsupported:
                 selected.append(attempts.Work(job_id, "attempt_unsupported"))
         elif retry_unsupported and job_id in campaign.rejections.failed:
             selected.append(attempts.Work(job_id, "retry_unsupported",
                                           resend_of=campaign.rejections.failed[job_id]))
-        elif work := attempts.eligible(db, job, resend=resend):
+        elif work:
             selected.append(work)
     return selected
 

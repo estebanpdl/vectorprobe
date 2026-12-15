@@ -5,6 +5,9 @@ import json
 import re
 
 from .journal import encode
+from ..evidence.evidence import transient_status
+from ..evidence.route_evidence import gateway_attempts, gateway_mismatches
+from ..providers.capabilities import sent_tool
 
 
 def _condition(cell):
@@ -18,23 +21,82 @@ def _condition(cell):
                    req["reasoning"]["controls"], req["reasoning"]["capture"]])
 
 
-def rejected_control(request, outcome, body):
+# Only a field present in the serialized body can contribute names. Include
+# provider spellings and the corresponding generation setting where it exists.
+_ALIASES = {
+    "max_tokens": ("max_output_tokens",),
+    "reasoning.effort": ("reasoning", "reasoning_effort"),
+    "reasoning.enabled": ("reasoning",),
+    "thinking.type": ("thinking",),
+    "thinking.budget_tokens": ("thinking", "thinking_budget"),
+    "generationConfig.maxOutputTokens": ("max_output_tokens", "maxOutputTokens"),
+    "generationConfig.temperature": ("temperature",),
+    "generationConfig.topP": ("top_p", "topP"),
+    "generationConfig.thinkingConfig.thinkingBudget": ("thinking_budget", "thinkingBudget", "thinkingConfig.thinkingBudget"),
+    "generationConfig.thinkingConfig.thinkingLevel": ("thinking_level", "thinkingLevel", "thinkingConfig.thinkingLevel"),
+}
+
+
+def _serialized_controls(request):
+    wire = request.get("wire") or {}
+    names = set()
+    for path in (*_ALIASES, "reasoning_effort", "max_output_tokens", "temperature", "top_p"):
+        node = wire
+        for part in path.split("."):
+            if not isinstance(node, dict) or part not in node:
+                break
+            node = node[part]
+        else:
+            names.add(path)
+            names.update(_ALIASES.get(path, ()))
+    for key in (wire.get("completion_args") or {}).keys() & {"reasoning_effort", "max_tokens", "temperature", "top_p"}:
+        names.update((key, f"completion_args.{key}", *_ALIASES.get(key, ())))
+    tool_name, _ = sent_tool(request)
+    if tool_name:
+        names.add(tool_name)
+        if tool_name == "openrouter:web_search":
+            names.add("web_search")
+        if tool_name == "google_search":
+            names.add("googleSearch")
+        for tool in wire["tools"]:
+            if any("user_location" in node for node in (tool, tool.get("parameters") or {}, tool.get("web_search") or {})):
+                names.add("user_location")
+    return names
+
+
+def _covers_route(request, body, upstream):
+    if request["provider"] != "openrouter":
+        return True
+    if gateway_mismatches(request, body, upstream):
+        return False
+    only = request["wire"]["provider"].get("only", [])
+    if len(only) == 1:
+        return True
+    # A named upstream (including an SDK header) cannot reject for its peers.
+    hops = gateway_attempts(body, upstream, failed=True)
+    return not any(hop.get(field) for hop in hops for field in ("endpoint_tag", "tag", "provider", "provider_name"))
+
+
+def rejected_control(request, outcome, body, *, receipt=None):
     """Require an explicit capability rejection. A generic 400 or a refusal is insufficient."""
     if ("generation_policy" not in request or outcome.get("status") != "received_error"
             or outcome.get("error_class") != "terminal"
             or not isinstance(body, dict)):
         return None
+    # Old journals may have classified a retryable response by its error body.
+    transport = receipt if receipt is not None else outcome
+    status, grpc = transport.get("http_status"), transport.get("grpc_status")
+    if transient_status(status, grpc) or status == 429 or grpc == "RESOURCE_EXHAUSTED":
+        return None
+    upstream = transport.get("returned_upstream") or (transport.get("sdk_receipt") or {}).get("returned_upstream")
+    if not _covers_route(request, body, upstream):
+        return None
     error = body.get("error") if isinstance(body.get("error"), dict) else body
     code = outcome.get("error_code")
     parameter = error.get("param")
-    names = set(request["generation_policy"]["effective"])
-    if request["reasoning"]["controls"]:
-        names.update(("reasoning", "reasoning_effort", "thinking"))
-        names.update(request["reasoning"]["controls"])
-    if request["web_search"]:
-        names.add("web_search")
-        if (request.get("search_location") or {}).get("fields"):
-            names.add("user_location")
+    names = _serialized_controls(request)
+    if parameter is not None and (not isinstance(parameter, str) or parameter not in names):
+        return None
     message = outcome.get("error_message") or ""
     for name in sorted(names):
         if code in (f"unsupported_{name}", f"{name}_unsupported"):
@@ -66,17 +128,17 @@ class RejectedControls:
         for row in rows:
             cell = jobs[row["job_id"]].cell
             outcome = json.loads(row["error"]) if row["error"] else {"status": row["status"]}
-            body = json.loads(row["receipt"])["body"] if row["receipt"] else None
-            result.record(cell, row["attempt_id"], outcome, body)
+            receipt = json.loads(row["receipt"]) if row["receipt"] else {}
+            result.record(cell, row["attempt_id"], outcome, receipt)
         return result
 
-    def record(self, cell, attempt_id, outcome, body):
+    def record(self, cell, attempt_id, outcome, receipt):
         if "generation_policy" not in cell.request:
             return
         job_id = cell.admission.job_id
         self.attempted.add(job_id)
         self.failed.pop(job_id, None)
-        if control := rejected_control(cell.request, outcome, body):
+        if control := rejected_control(cell.request, outcome, receipt.get("body"), receipt=receipt):
             self.rejected[_condition(cell)] = f"{control} unsupported in campaign attempt {attempt_id}"
             self.failed[job_id] = attempt_id
         elif self.rejected and outcome.get("status") == "answered":

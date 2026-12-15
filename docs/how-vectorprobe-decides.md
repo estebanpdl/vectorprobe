@@ -82,10 +82,15 @@ All fields in a table must match. A match in any table skips that cell. Use
 A terminal provider rejection that explicitly identifies an unsupported
 control can also stop later matching calls in the **same campaign**. The
 failed row keeps the receipt. Each unsent match references the attempt and has
-status `unsupported`. A generic error, refusal or timeout cannot establish this.
+status `unsupported`. The named control must match a field in the serialized
+request or an alias for that field. A generic error, refusal or retryable
+status cannot establish this. An error tied to one upstream leaves calls
+eligible when the gateway can also use another endpoint.
 
 To retry the rejected controls and attempt their held-back matches, use
 `vectorprobe resume study.toml --retry-unsupported`. This can incur charges.
-Earlier attempts remain in `attempts.jsonl`. An answer clears the matching
-hold. The flag leaves explicit study exclusions intact. Older campaigns may
+If interrupted after preparing a retry, running the command again uses the
+same attempt ID and reservation. Earlier attempts remain in `attempts.jsonl`.
+An answer clears the matching hold. The flag leaves explicit study exclusions
+intact. Older campaigns may
 retain historical exclusions. Use a new run key to plan them afresh.
