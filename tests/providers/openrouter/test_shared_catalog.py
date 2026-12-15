@@ -131,7 +131,7 @@ class SharedCatalogTests(StudyCase):
         self.assertEqual(self.pointer.read_bytes(), before)
         self.assertEqual(sleep.call_count, 4)
 
-    def test_received_empty_listing_removes_old_entry_but_targeted_refresh_stays_strict(self):
+    def test_empty_listing_survives_unrelated_updates_and_failed_reads_until_relisted(self):
         refresh(MODEL)
         data = public_listing()
         data[f"{INDEX}/{MODEL}/endpoints"]["endpoints"] = []
@@ -142,6 +142,46 @@ class SharedCatalogTests(StudyCase):
         self.assertTrue(path.is_file())
         self.assertEqual(updated["skipped_models"], [])
         self.assertEqual(current_snapshot().data["models"], {})
+        confirmed = {MODEL: updated["retrieved_at"]}
+        self.assertEqual(current_snapshot().data["empty_models"], confirmed)
+        refresh(OTHER)
+        self.assertEqual(current_snapshot().data["empty_models"], confirmed)
+        mixed = listing_for(OTHER)
+        mixed[INDEX].extend(data[INDEX])
+        catalog.refresh(fetch=mixed.__getitem__)
+        self.assertEqual(current_snapshot().data["empty_models"], confirmed)
+        refresh(MODEL)
+        self.assertEqual(current_snapshot().data["empty_models"], {})
+        self.assertIn(MODEL, current_snapshot().data["models"])
+
+    def test_confirmed_empty_overrides_sidecar_and_bundled_only_for_covered_models(self):
+        source = self.root / "bundle.toml"
+        write_draft_route(source)
+        bundled = catalog.sidecar(source)
+        self.enterContext(patch.object(catalog, "BUNDLED", bundled))
+        model = MODELS["openrouter"]
+        data = listing_for(model)
+        data[f"{INDEX}/{model}/endpoints"]["endpoints"] = []
+        cfg = STUDY.replace(MODEL, model)
+        study = self.study(cfg)
+        for origin in ("bundled", "sidecar"):
+            with self.subTest(source=origin):
+                if origin == "sidecar":
+                    catalog.sidecar(self.path).write_bytes(bundled.read_bytes())
+                catalog.refresh(fetch=public_listing().__getitem__)
+                uncovered = compile_plan(study).cells[0].request
+                self.assertEqual(uncovered["gateway_catalog"]["origin"], origin)
+                self.assertEqual(uncovered["route"], "orchard")
+                catalog.refresh(fetch=data.__getitem__)
+                fresh = compile_plan(study).cells[0].request
+                self.assertEqual(fresh["gateway_catalog"], current_snapshot().reference())
+                self.assertIsNone(fresh["route"])
+                self.assertTrue(fresh["gateway_unlisted"])
+                self.assertNotIn("gateway_endpoint", fresh)
+                self.assertNotIn("gateway_pool", fresh)
+                with self.assertRaises(catalog.RouteError):
+                    compile_plan(self.study(cfg + f'[providers.openrouter.model_settings."{model}"]\nroute="orchard"\n'))
+                self.write(cfg)
 
     def test_all_failed_is_nonzero_with_complete_json_and_a_bounded_console_summary(self):
         data = public_listing()
@@ -295,3 +335,7 @@ class SharedCatalogTests(StudyCase):
             self.assertEqual(fresh.cells[0].request["gateway_catalog"]["origin"], "shared")
             self.assertEqual(len(fresh.cells[0].request["gateway_pool"]), 2)
             self.assertEqual(sidecar.read_bytes(), path.read_bytes())
+            data[f"{INDEX}/{MODEL}/endpoints"]["endpoints"] = []
+            catalog.refresh(fetch=data.__getitem__)
+            self.assertEqual(compile_plan(study).cells, plan.cells)
+            self.assertIsNone(compile_plan(fresh.study).cells[0].request["route"])

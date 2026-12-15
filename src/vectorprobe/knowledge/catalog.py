@@ -23,6 +23,9 @@ class Snapshot:
     def reference(self):
         return {"origin": self.origin, "sha256": self.sha256, "retrieved_at": self.data["retrieved_at"]}
 
+    def covers(self, model):
+        return model in self.data["models"] or model in self.data.get("empty_models", {})
+
 
 def _timestamp(value):
     stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -37,6 +40,11 @@ def _decode(raw, origin):
         _timestamp(data["retrieved_at"])
         if type(data["format"]) is not int or data["format"] != 1 or not isinstance(data["models"], dict):
             raise ValueError("invalid format or model table")
+        empty = data.get("empty_models", {})
+        if not isinstance(empty, dict) or empty.keys() & data["models"].keys():
+            raise ValueError("invalid empty model table")
+        for stamp in empty.values():
+            _timestamp(stamp)
         for listing in data["models"].values():
             if not isinstance(listing, dict):
                 raise ValueError("invalid model listing")
@@ -100,7 +108,7 @@ def current_snapshot():
         raise StudyError(f"Invalid shared OpenRouter catalog: {exc}") from exc
 
 
-def publish(models, sources, *, targeted, skipped=()):
+def publish(models, sources, *, targeted, skipped=(), empty=()):
     """Merge only after taking the lock so independent refreshes cannot lose each other."""
     directory = _directory(create=True)
     with protection.private_lock(directory / ".catalog.lock", busy="Model catalog is busy. Retry later."):
@@ -109,10 +117,21 @@ def publish(models, sources, *, targeted, skipped=()):
         stamp = now.isoformat(timespec="microseconds")
         path = directory / f"openrouter-{now:%Y%m%dT%H%M%S.%fZ}.json"
         keep = set(skipped)
-        rows = {key: row for key, row in previous.data["models"].items() if targeted or key in keep} if previous else {}
+
+        def retained(table):
+            prior = previous.data.get(table, {}) if previous else {}
+            return {key: row for key, row in prior.items() if targeted or key in keep}
+
+        rows = retained("models")
+        confirmed = retained("empty_models")
+        for key in models:
+            confirmed.pop(key, None)
+        for key in empty:
+            rows.pop(key, None)
+            confirmed[key] = stamp
         rows.update({key: value | {"retrieved_at": stamp} for key, value in models.items()})
         data = {"format": 1, "retrieved_at": stamp, "sources": sources, "models": rows,
-                "skipped_models": list(skipped)}
+                "empty_models": confirmed, "skipped_models": list(skipped)}
         raw = (json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
         write_new(path, raw)
         pointer = {"file": path.name, "sha256": sha256(raw).hexdigest(), "retrieved_at": stamp}

@@ -202,7 +202,7 @@ def _gateway_targets(study, admitted):
         if legacy and path and path.exists():
             return local(path, "sidecar")
         shared = current()
-        if shared and model in shared.data["models"]:
+        if shared and shared.covers(model):
             return shared
         if path and path.exists():
             return local(path, "sidecar")
@@ -222,7 +222,9 @@ def _gateway_targets(study, admitted):
         catalog = listing.data
         route = target.route or (prior and prior["tag"])
         if not route and not zdr and not catalog["models"].get(target.model, {}).get("endpoints"):
-            selected[target.model] = gateway_catalog.snapshot_source(catalog), False, None, listing.reference()
+            stamp = catalog.get("empty_models", {}).get(target.model, catalog["retrieved_at"])
+            source = gateway_catalog.snapshot_source({"sources": catalog.get("sources"), "retrieved_at": stamp})
+            selected[target.model] = source, False, None, listing.reference()
             continue
         facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation,
                                                 any(study.search), reasoning=study.reasoning, searches=study.search,

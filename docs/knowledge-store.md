@@ -104,8 +104,10 @@ listing and an endpoint listing per selected model. They send no prompts or
 credentials. A full refresh can make many requests.
 
 A full refresh reports failed listings by model ID and retains any previous
-entry with its original date. A model with a valid empty endpoint list
-leaves the catalog. Other successful listings still publish. The console
+entry with its original date. A valid empty endpoint list removes the old
+routes and records the model and retrieval time in `empty_models`. A fresh
+plan cannot recover a route from an older sidecar or bundled listing for
+that model. A later successful listing restores the model's routes. The console
 summary shows up to ten skipped IDs. Use `--json` for the complete list.
 Transient HTTP 429 and 5xx responses allow up to two retries. If the server
 requests a delay over 60 seconds, Vectorprobe stops retrying that listing.
