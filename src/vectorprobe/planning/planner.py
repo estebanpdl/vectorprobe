@@ -2,21 +2,20 @@
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, field, replace
-from functools import cache
+from dataclasses import asdict, dataclass, field
 from itertools import product
 from typing import Iterable
 
 from ..execution.adapter import wire_request
-from ..knowledge import catalog as knowledge
 from ..knowledge.evidence import apply_evidence, load_history
-from ..providers.openrouter import catalog as gateway_catalog, pool as gateway_pool
+from ..providers.openrouter import pool as gateway_pool
 from ..configuration import search_locations
 from ..configuration.queries import provenance_fields
 from ..providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess, assess_with_source
 from ..providers.requests import OPERATIONS, fixture_wire
 from ..accounting.pricing import load_catalog, snapshot
 from .conditions import capability_error
+from .gateway_routes import gateway_resolver, requires_zdr
 from .request_policy import admission_policy
 from ..configuration.schema import StudyError
 from ..configuration.study import Study
@@ -160,10 +159,6 @@ def _saved_cells(study, run_id):
         return {job.cell.admission.coordinate: job.cell for job in jobs}
 
 
-def requires_zdr(request):
-    return bool(request.get("gateway_zdr") or (request.get("wire") or {}).get("provider", {}).get("zdr"))
-
-
 def same_intent(old, proposed):
     fields = ("provider", "model", "api_version", "endpoint", "region", "route", "generation", "system_prompt",
               "prompt", "web_search", "search_options")
@@ -176,142 +171,7 @@ def same_intent(old, proposed):
             and gateway_pool.material_pool(old) == gateway_pool.material_pool(proposed))
 
 
-class _SavedRoutes:
-    """Resolve a pin or missing listing from the matching admission."""
-
-    def __init__(self, target, requests, *, pin_reference=None, lookup=None):
-        self.target = target
-        self.requests = requests
-        self.pin_reference = pin_reference
-        self.lookup = lookup
-        self.latest = {}
-        for coord in requests:
-            # The coordinate includes the query, search, reasoning and location.
-            key = replace(coord, repetition_index=1)
-            if key not in self.latest or coord.repetition_index > self.latest[key].repetition_index:
-                self.latest[key] = coord
-
-    def for_cell(self, coord):
-        source = coord if coord in self.requests else self.latest.get(replace(coord, repetition_index=1))
-        if source is None:
-            if self.lookup and (listed := self.lookup(self.target.model)):
-                return replace(coord, repetition_index=1), listed
-            raise gateway_catalog.RouteError(f"No saved route for {self.target.model} and this condition. "
-                                             "Use refresh-models STUDY.toml")
-        request = self.requests[source]
-        facts = request["gateway_endpoint"]
-        pin = self.target.route
-        if pin and pin != facts["tag"]:
-            rows = [facts, *request.get("gateway_pool", ()), *request.get("gateway_candidates", ())]
-            if gateway_catalog.resolve_route(self.target.model, pin, rows) != facts["tag"]:
-                raise gateway_catalog.RouteError(f'route "{pin}" differs from the saved endpoint '
-                                                 f'for {self.target.model}. Use a new run key')
-        zdr = self.target.zdr if self.target.zdr is not None else requires_zdr(request)
-        gateway_catalog.validate_endpoint(facts, {}, False, zdr)
-        pool = None
-        if self.target.allow_fallbacks:
-            if not request.get("gateway_pool"):
-                raise gateway_catalog.RouteError(f"No saved fallback pool for {self.target.model}")
-            pool = gateway_pool.SavedPool(request["gateway_pool"])
-        reference = (self.pin_reference(request) if self.pin_reference else
-                     {"origin": "inherited", "retrieved_at": facts.get("retrieved_at")})
-        return source, (facts, zdr, pool, reference)
-
-
-def _gateway_targets(study, admitted):
-    targets = {t.model: t for t in study.targets if t.provider == "openrouter"}
-    if not targets:
-        return {}
-    saved = {}
-    saved_zdr = set()
-    admissions = {}
-    references = {}
-    for cell in admitted.values():
-        req = cell.request
-        if req["provider"] == "openrouter":
-            model = req["model"]
-            references.setdefault(model, req.get("gateway_catalog"))
-            if facts := req.get("gateway_endpoint"):
-                requests = admissions.setdefault(model, {})
-                if "study_skip" in req:
-                    continue
-                saved[model] = facts
-                references[model] = req.get("gateway_catalog")
-                requests[cell.admission.coordinate] = req
-            if requires_zdr(req):
-                saved_zdr.add(model)
-
-    # Read each source at most once per plan, even if a refresh publishes a new pointer meanwhile.
-    path = gateway_catalog.sidecar(study.source_path) if study.source_path else None
-    current = cache(knowledge.current_snapshot)
-    local = cache(knowledge.local_snapshot)
-
-    def pin_reference(request):
-        model, facts = request["model"], request["gateway_endpoint"]
-        reference = request.get("gateway_catalog")
-        if reference and reference.get("origin") != "inherited":
-            return reference
-        # A pre-fingerprint pin can predate the shared store. A matching tag
-        # alone cannot establish the date, price or capabilities it carried.
-        source = (path, "sidecar") if path and path.exists() else (gateway_catalog.BUNDLED, "bundled")
-        try:
-            original = local(*source)
-            candidate = gateway_catalog.select_endpoint(original.data, model, facts["tag"], False, {}, False)
-        except StudyError:
-            pass
-        else:
-            if candidate == facts:
-                return original.reference()
-        return {"origin": "inherited", "retrieved_at": facts.get("retrieved_at")}
-
-    def snapshot_for(model):
-        legacy = model in references and (references[model] or {}).get("origin", "sidecar") == "sidecar"
-        if legacy and path and path.exists():
-            return local(path, "sidecar")
-        shared = current()
-        if shared and shared.covers(model):
-            return shared
-        if path and path.exists():
-            return local(path, "sidecar")
-        baseline = local(gateway_catalog.BUNDLED, "bundled")
-        if model in baseline.data["models"]:
-            return baseline
-        return shared or baseline
-
-    @cache
-    def listed(model):
-        target = targets[model]
-        prior = saved.get(model)
-        zdr = target.zdr if target.zdr is not None else model in saved_zdr
-        listing = snapshot_for(model)
-        catalog = listing.data
-        route = target.route or (prior and prior["tag"])
-        rows = catalog["models"].get(model, {}).get("endpoints")
-        if not rows and model in admissions:
-            return None
-        if not route and not zdr and not rows:
-            stamp = listing.unavailable_at(model) or catalog["retrieved_at"]
-            source = gateway_catalog.snapshot_source({"sources": catalog.get("sources"), "retrieved_at": stamp})
-            return source, False, None, listing.reference()
-        facts = gateway_catalog.select_endpoint(catalog, model, route, zdr, target.generation,
-                                                any(study.search), reasoning=study.reasoning, searches=study.search,
-                                                options=target.search, reasoning_settings=target.reasoning_settings,
-                                                rules=target.rules)
-        return facts, zdr, catalog if target.allow_fallbacks else None, listing.reference()
-
-    selected = {}
-    for model, target in targets.items():
-        prior = saved.get(model)
-        if prior and not target.allow_fallbacks and target.route in (None, prior["tag"]):
-            # Replaying an exact pin needs no current catalog. Only a new
-            # condition needs to consult a listing before it can be admitted.
-            selected[model] = _SavedRoutes(target, admissions[model], pin_reference=pin_reference, lookup=listed)
-        else:
-            selected[model] = listed(model) or _SavedRoutes(target, admissions[model])
-    return selected
-
-
-def _request(study, query, target, coord, gateway, profile, assignment, prior):
+def _request(study, query, target, coord, resolve_gateway, profile, assignment, prior):
     search = coord.search_requested
     condition = (search, assignment, profile)
     request = {"provider": target.provider, "model": target.model, "api_version": target.api_version,
@@ -320,25 +180,12 @@ def _request(study, query, target, coord, gateway, profile, assignment, prior):
                "web_search": search, "search_options": target.search if search else {}}
     if target.rules:
         request["model_rules"] = target.rules
-    axes = {"web_search": search, "reasoning": assignment, "search_location": profile}
-    for skip in target.skip:
-        if all(axes[k] == v for k, v in skip.items()):
-            request["study_skip"] = skip
-            break
-    if "study_skip" in request and target.provider == "openrouter":
-        # A historical exclusion can have a resolved tag or gateway defaults
-        # in its digest. Recheck the study fields against that same admission.
-        if prior and prior.admission.capability == "skipped":
-            request.update((key, value) for key, value in prior.request.items()
-                           if key == "route" or key.startswith("gateway_"))
-            condition = coord
-            gateway = None
-        elif isinstance(gateway, _SavedRoutes):
-            request["route"] = None
-            gateway = None
-    elif isinstance(gateway, _SavedRoutes):
-        # Repetitions can have distinct pools and retrieval dates.
-        condition, gateway = gateway.for_cell(coord)
+    skip = target.skip_for(search, assignment, profile)
+    if skip is not None:
+        request["study_skip"] = skip
+    gateway = None
+    if target.provider == "openrouter":
+        condition, gateway = resolve_gateway(target, coord, prior, request, condition)
     if search:
         location = search_locations.design(target.provider, profile, study.search_locations.get(profile, {}))
         if gateway and profile == "none" and study.search_location:
@@ -394,7 +241,6 @@ def _qualify(request, study, assignment, catalogs, gateway, scoped):
 def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) -> Plan:
     run_id = campaign_id(study.id, study.key)
     saved = _saved_cells(study, run_id)
-    gateways = _gateway_targets(study, saved)
     history, warning = load_history() if system_prompts is None else ({}, None)
     catalogs = [load_catalog()]
     if study.budget.price_catalog:
@@ -404,18 +250,19 @@ def compile_plan(study: Study, *, system_prompts: dict[str, str] | None = None) 
         conditions = [conditions[i] for i in (0, 3, 1, 2)]
     conditions = [(search, assignment, profile) for search, assignment in conditions
                   for profile in ((study.search_location or ("none",)) if search else (None,))]
+    resolve_gateway = gateway_resolver(study, saved, conditions)
     cells = []
     for group, (query, target) in enumerate(product(study.queries, study.targets)):
         mappings = {}
         source = provenance_fields(query)
         admission_type = SourcedAdmission if source else Admission
-        selection = gateways.get(target.model) if target.provider == "openrouter" else None
         for repetition in range(1, study.repetitions + 1):
             offset = (group + repetition - 1) % len(conditions) if study.reasoning != (None,) else 0
             for search, assignment, profile in conditions[offset:] + conditions[:offset]:
                 coord = coordinate(query.id, target.provider, target.model, search, repetition, assignment, profile)
                 prior = saved.get(coord)
-                request, condition, gateway = _request(study, query, target, coord, selection, profile, assignment, prior)
+                request, condition, gateway = _request(study, query, target, coord, resolve_gateway,
+                                                       profile, assignment, prior)
                 if system_prompts is not None:
                     request["system_prompt"] = system_prompts[query.id]
                 if (prior and not target.allow_fallbacks and prior.request["adapter"] != "unimplemented/1"

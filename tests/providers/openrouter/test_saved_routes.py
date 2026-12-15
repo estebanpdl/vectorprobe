@@ -1,6 +1,7 @@
-"""Repetitions of admitted OpenRouter requests when no listing survives."""
+"""OpenRouter admissions across missing, matching and replacement listings."""
 
 import json
+from dataclasses import dataclass, replace
 from itertools import product
 from unittest.mock import patch
 
@@ -12,8 +13,35 @@ from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.execution.campaign import preview, read_campaign
 from vectorprobe.execution.journal import connect
 from vectorprobe.execution.runner import publish
-from vectorprobe.planning.planner import compile_plan
+from vectorprobe.planning.planner import compile_plan, job_identity, research_digest
 from vectorprobe.providers.openrouter.catalog import RouteError, sidecar
+
+
+@dataclass(frozen=True)
+class RouteCase:
+    pin: str | None
+    fallback: bool
+    skip: str
+    queries: int
+    listing: str
+    changed: bool
+
+    @property
+    def searches(self):
+        if self.skip == "only":
+            return (True,)
+        return (False,) if self.skip == "none" else (False, True)
+
+
+def legacy_cell(cell):
+    """Schema 11 stored the effective tag without a catalog digest or skip settings."""
+    request = dict(cell.request)
+    request.pop("gateway_catalog")
+    request.pop("gateway_skip_settings", None)
+    old = cell.admission
+    digest = research_digest(request)
+    admission = replace(old, request_digest=digest, job_id=job_identity(old.run_id, old.coordinate, digest))
+    return replace(cell, admission=admission, request=request)
 
 
 class SavedRouteTests(StudyCase):
@@ -26,9 +54,12 @@ class SavedRouteTests(StudyCase):
                   f'[run]\nrepetitions={repetitions}\nweb_search={json.dumps(search)}\n')
         return compile_plan(self.study(config))
 
-    def write_listing(self, alternate="example/earlier", day=1):
+    def write_listing(self, alternate="example/earlier", day=1, *, retired=False):
+        endpoints = [endpoint(alternate, "Alternate")]
+        if not retired:
+            endpoints.insert(0, endpoint("other/fast", "Example"))
         listing = dict(input=["text"], output=["text"], source=f"https://example.test/listings/{day}",
-                       endpoints=[endpoint("other/fast", "Example"), endpoint(alternate, "Alternate")])
+                       endpoints=endpoints)
         snapshot = dict(format=1, retrieved_at=f"2026-01-0{day}T00:00:00Z", models={MODEL: listing})
         path = sidecar(self.path)
         path.write_text(json.dumps(snapshot), encoding="utf-8")
@@ -39,8 +70,9 @@ class SavedRouteTests(StudyCase):
         path = self.write_listing(alternate, day)
         plan = self.plan(rows, route=route, fallback=fallback, search=search, skip=skip)
         for cell in plan.cells:
-            self.assertEqual(cell.request.pop("gateway_catalog")["origin"], "sidecar")
+            self.assertEqual(cell.request["gateway_catalog"]["origin"], "sidecar")
             self.assertEqual(cell.request["route"], "other/fast" if route in (None, "other/") else route)
+        plan = replace(plan, cells=tuple(legacy_cell(cell) for cell in plan.cells))
         with patch("vectorprobe.execution.campaign.EXPORT_SCHEMA_VERSION", 11):
             publish(plan, fake_transport, silent)
         path.unlink()
@@ -51,40 +83,77 @@ class SavedRouteTests(StudyCase):
         with connect(directory, readonly=True) as db:
             return [job.cell for job in read_campaign(db).jobs.values()]
 
-    def test_missing_listing_matrix(self):
-        cases = product(("other/fast", "other/", None), (False, True), ("none", "admitted", "new"), (1, 2))
+    def route_cases(self, skips):
+        cases = product(("other/fast", "other/", None), (False, True), skips, (1, 2))
         for index, (pin, fallback, skip, queries) in enumerate(cases):
-            with self.subTest(pin=pin, fallback=fallback, skip=skip, queries=queries):
-                self.path = self.root / str(index) / "study.toml"
-                self.path.parent.mkdir()
-                initial = (False, True) if skip == "admitted" else (False,)
-                first = self.admit(route=pin, fallback=fallback, alternate="spare/early",
-                                   search=initial, skip=skip == "admitted")
-                if queries == 2:
-                    # Only the unrelated query saw the second matching tag.
-                    self.admit(SECOND, route="other/fast" if fallback else "other/slow",
-                               fallback=fallback, alternate="other/slow", day=2)
-                self.assertFalse(sidecar(self.path).exists())
-                original = self.saved(first)
-                self.assertEqual(original[0], first)
-                self.assertEqual(len(original), queries + (skip == "admitted"))
-                self.assertEqual("gateway_pool" in first.request, fallback)
-                if queries == 2:
-                    other = original[-1].request
-                    tags = [row["tag"] for row in other.get("gateway_pool", [other["gateway_endpoint"]])]
-                    self.assertIn("other/slow", tags)
-                searches = (False,) if skip == "none" else (False, True)
-                plan = self.plan(route=pin, fallback=fallback, repetitions=2, search=searches, skip=skip != "none")
-                self.check_extension(plan, original, searches, skip)
+            self.path = self.root / str(index) / "study.toml"
+            self.path.parent.mkdir()
+            initial = {"admitted": (False, True), "only": (True,)}.get(skip, (False,))
+            first = self.admit(route=pin, fallback=fallback, alternate="spare/early",
+                               search=initial, skip=skip in ("admitted", "only"))
+            if queries == 2:
+                # Only the unrelated query saw the second matching tag.
+                self.admit(SECOND, route="other/fast" if fallback else "other/slow",
+                           fallback=fallback, alternate="other/slow", day=2)
+            original = self.saved(first)
+            self.assertEqual(original[0], first)
+            self.assertEqual(len(original), queries + (skip == "admitted"))
+            self.assertEqual("gateway_pool" in first.request, fallback and skip != "only")
+            if queries == 2:
+                other = original[-1].request
+                tags = [row["tag"] for row in other.get("gateway_pool", [other["gateway_endpoint"]])]
+                self.assertIn("other/slow", tags)
+            for state in ("matching", "retired", "absent"):
+                if state == "absent":
+                    sidecar(self.path).unlink()
+                else:
+                    self.write_listing("spare/early", day=1 if state == "matching" else 3, retired=state == "retired")
+                for changed in (True, False):
+                    yield RouteCase(pin, fallback, skip, queries, state, changed), original
 
-    def check_extension(self, plan, original, searches, skip):
-        view = preview(plan)
-        retained = 2 if skip == "admitted" else 1
+    def propose(self, case):
+        plan = self.plan(route="spare/early" if case.changed else case.pin, fallback=case.fallback,
+                         repetitions=1 if case.skip == "only" else 2,
+                         search=case.searches, skip=case.skip != "none")
+        return plan, preview(plan)
+
+    def test_listing_matrix(self):
+        for case, original in self.route_cases(("none", "admitted", "new")):
+            with self.subTest(**vars(case)):
+                # A single retained endpoint can replay without consulting
+                # the listing. Prefixes, pools and a different pin need it.
+                pinned = not case.fallback and (case.pin is None or case.pin == original[-1].request["route"])
+                if case.changed:
+                    with self.assertRaisesRegex(StudyError, "changed overlapping|differs from the saved|not found"):
+                        self.propose(case)
+                elif case.listing == "retired" and not pinned:
+                    with self.assertRaisesRegex(RouteError, "not found"):
+                        self.propose(case)
+                else:
+                    self.check_extension(case, original, *self.propose(case))
+                    continue
+                self.assertEqual(self.saved(original[0]), original)
+
+    def test_skip_only_matrix(self):
+        for case, original in self.route_cases(("only",)):
+            with self.subTest(**vars(case)):
+                if case.changed:
+                    with self.assertRaisesRegex(StudyError, "changed overlapping cell.*new run.key"):
+                        self.propose(case)
+                else:
+                    plan, view = self.propose(case)
+                    self.assertEqual(plan.cells, (original[0],))
+                    self.assertEqual(view.cells, original)
+                    self.assertFalse(view.additions)
+                self.assertEqual(self.saved(original[0]), original)
+
+    def check_extension(self, case, original, plan, view):
+        retained = 2 if case.skip == "admitted" else 1
         self.assertEqual(view.comparison.matched, retained)
         self.assertEqual(view.comparison.kept, len(original) - retained)
         self.assertEqual(list(plan.cells[:retained]), original[:retained])
         self.assertEqual(view.additions, list(plan.cells[retained:]))
-        expected = [("q1", rep, search) for rep in (1, 2) for search in searches]
+        expected = [("q1", rep, search) for rep in (1, 2) for search in case.searches]
         coords = [cell.admission.coordinate for cell in plan.cells]
         self.assertEqual([(c.query_id, c.repetition_index, c.search_requested) for c in coords], expected)
         source = original[0].request
@@ -95,19 +164,33 @@ class SavedRouteTests(StudyCase):
                 self.assertEqual(request["study_skip"], {"web_search": True})
                 self.assertIsNone(request["wire"])
                 if cell in view.additions:
-                    self.assertIsNone(request["route"])
-                    self.assertFalse({"gateway_endpoint", "gateway_pool", "gateway_candidates", "gateway_catalog"}
-                                     & request.keys())
+                    self.assertEqual(request["gateway_skip_settings"],
+                                     {"route": case.pin, "allow_fallbacks": case.fallback})
+                    self.assertNotIn("gateway_pool", request)
+                    self.assertNotIn("gateway_candidates", request)
+                    if "gateway_endpoint" in request:
+                        self.assertEqual(case.listing, "matching")
+                        self.assertEqual(request["gateway_endpoint"], source["gateway_endpoint"])
+                        self.assertEqual(request["gateway_catalog"]["origin"], "sidecar")
+                    else:
+                        self.assertIsNone(request["route"])
+                        self.assertNotIn("gateway_catalog", request)
             else:
                 self.assertTrue(cell.dispatchable)
                 for field in ("route", "gateway_endpoint", "gateway_pool", "gateway_candidates", "wire"):
                     self.assertEqual(request.get(field), source.get(field), field)
                 if cell in view.additions:
-                    self.assertEqual(request["gateway_catalog"], {
-                        "origin": "inherited", "retrieved_at": source["gateway_endpoint"]["retrieved_at"]})
-        publish(plan, fake_transport, silent)
-        self.assertEqual(self.saved(original[0]), original + view.additions)
-        self.assertEqual(compile_plan(plan.study).cells, plan.cells)
+                    if case.listing == "matching":
+                        self.assertEqual(request["gateway_catalog"]["origin"], "sidecar")
+                    else:
+                        self.assertEqual(request["gateway_catalog"], {
+                            "origin": "inherited", "retrieved_at": source["gateway_endpoint"]["retrieved_at"]})
+        self.assertEqual(self.saved(original[0]), original)
+        # Publish only the last proposal so all six previews use the same admissions.
+        if case.listing == "absent":
+            publish(plan, fake_transport, silent)
+            self.assertEqual(self.saved(original[0]), original + view.additions)
+            self.assertEqual(compile_plan(plan.study).cells, plan.cells)
 
     def test_skipped_only_admission_cannot_supply_a_dispatchable_route(self):
         first = self.admit(search=(True,), skip=True)
@@ -141,6 +224,46 @@ class SavedRouteTests(StudyCase):
         publish(plan, fake_transport, silent)
         self.write_listing()
         self.assertEqual(compile_plan(plan.study).cells, plan.cells)
+
+    def test_skip_replay_checks_study_settings_without_reading_a_listing(self):
+        self.write_listing()
+        plan = self.plan(route="other/", fallback=True, search=(True,), skip=True)
+        publish(plan, fake_transport, silent)
+        self.write_listing(retired=True, day=2)
+        with (patch("vectorprobe.knowledge.catalog.current_snapshot", side_effect=AssertionError),
+              patch("vectorprobe.knowledge.catalog.local_snapshot", side_effect=AssertionError)):
+            self.assertEqual(compile_plan(plan.study).cells, plan.cells)
+            self.assertEqual(self.plan(route="other/fast", search=(True,), skip=True).cells, plan.cells)
+            target, = plan.study.targets
+            for change in (dict(route="example/earlier"), dict(allow_fallbacks=False),
+                           dict(skip=({},)), dict(skip=()), dict(route=None)):
+                changed = replace(plan.study, targets=(replace(target, **change),))
+                with self.subTest(change=change), self.assertRaisesRegex(StudyError, "new run.key"):
+                    preview(compile_plan(changed))
+        self.assertEqual(self.saved(plan.cells[0]), list(plan.cells))
+
+    def test_new_route_free_skip_remembers_pin_and_fallbacks(self):
+        self.admit(search=(True,), skip=True)
+        grown = self.plan(search=(True,), skip=True, repetitions=2)
+        publish(grown, fake_transport, silent)
+        new = grown.cells[1]
+        self.assertIsNone(new.request["route"])
+        self.assertEqual(new.request["gateway_skip_settings"], {"route": "other/", "allow_fallbacks": True})
+        self.write_listing(day=3, retired=True)
+        self.assertEqual(compile_plan(grown.study).cells, grown.cells)
+        with self.assertRaisesRegex(StudyError, "new run.key"):
+            self.plan(search=(True,), skip=True, repetitions=2, fallback=False)
+        self.assertEqual(self.saved(grown.cells[0]), list(grown.cells))
+
+    def test_skipped_extension_with_retired_tag_needs_no_current_catalog(self):
+        first = self.admit(search=(True,), skip=True)
+        self.write_listing(retired=True, day=3)
+        with patch("vectorprobe.knowledge.catalog.local_snapshot", side_effect=AssertionError):
+            grown = self.plan(search=(True,), skip=True, repetitions=2)
+        self.assertEqual(grown.cells[0], first)
+        added, = preview(grown).additions
+        self.assertIsNone(added.request["route"])
+        self.assertIsNone(added.request["wire"])
 
     def check_prefix(self, fallback):
         original = self.admit(fallback=fallback)

@@ -54,6 +54,10 @@ class Target:
     def generation_for(self, assignment: bool | None) -> dict:
         return self.generation | self.reasoning_settings.get(assignment, {})
 
+    def skip_for(self, search, assignment, profile):
+        axes = {"web_search": search, "reasoning": assignment, "search_location": profile}
+        return next((rule for rule in self.skip if all(axes[k] == v for k, v in rule.items())), None)
+
 
 def generation_settings(raw: dict, where: str, *, keys=GENERATION_KEYS) -> dict:
     values = table(raw, where, keys).copy()

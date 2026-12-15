@@ -164,6 +164,15 @@ Each endpoint in its pool keeps its original source and retrieval time.
 Refresh the model before adding a dispatchable condition that has no
 matching admission. Give a changed route or pool a new [run key](study-reference.md).
 
-Study exclusions apply before saved route lookup. Cells already skipped keep
-their recorded requests. With the listing gone, a newly skipped cell has
-no route, fallback pool or wire request.
+Study exclusions apply before saved route lookup. An unchanged skipped cell
+keeps its recorded request even if a newer listing has retired its endpoint.
+A study extension containing only skipped conditions for an admitted model
+needs no current listing for that model. Without a listing, a new skip has
+no effective route, fallback pool or wire request.
+
+New skipped cells record the requested pin and fallback setting in
+`gateway_skip_settings`. Changing the endpoint, fallback setting or matching
+exclusion on an admitted cell requires a new run key. Older skipped requests
+may contain only the resolved tag. Vectorprobe checks a legacy pin against
+that tag and compares fallback settings when recorded. The absence of a
+pool on a skipped cell tells you nothing about the original fallback setting.
