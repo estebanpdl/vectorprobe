@@ -305,9 +305,10 @@ Run `refresh-models` with a study to update its OpenRouter models or without
 one to request all public text models. Both forms need network access.
 The counts cover the models and endpoints fetched in this invocation.
 The [shared snapshot](knowledge-store.md) also retains other models after a
-targeted update. A full refresh lists skipped model IDs and keeps their
-previous entries where available. The report includes `skipped` and
-`skipped_models`. This example uses simulated public responses and abbreviates
+targeted update. A full refresh shows up to ten skipped IDs and retains their
+previous entries where available. An empty endpoint list drops that model.
+A total failure returns status 1. The report includes `skipped` and the full
+`skipped_models` list. This example uses simulated public responses and abbreviates
 the home directory as `~`.
 
 ```text

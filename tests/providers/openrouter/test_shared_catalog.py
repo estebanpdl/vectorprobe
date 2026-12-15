@@ -131,6 +131,35 @@ class SharedCatalogTests(StudyCase):
         self.assertEqual(self.pointer.read_bytes(), before)
         self.assertEqual(sleep.call_count, 4)
 
+    def test_received_empty_listing_removes_old_entry_but_targeted_refresh_stays_strict(self):
+        refresh(MODEL)
+        data = public_listing()
+        data[f"{INDEX}/{MODEL}/endpoints"]["endpoints"] = []
+        with self.assertRaises(StudyError):
+            catalog.refresh(models=[MODEL], fetch=data.__getitem__)
+        self.assertIn(MODEL, current_snapshot().data["models"])
+        path, updated = catalog.refresh(fetch=data.__getitem__)
+        self.assertTrue(path.is_file())
+        self.assertEqual(updated["skipped_models"], [])
+        self.assertEqual(current_snapshot().data["models"], {})
+
+    def test_all_failed_is_nonzero_with_complete_json_and_a_bounded_console_summary(self):
+        data = public_listing()
+        ids = [f"example/model-{i:02d}" for i in range(13)]
+        data[INDEX] = [{"id": model} for model in ids]
+        with patch.object(catalog, "public_json", side_effect=data.__getitem__):
+            for args in (["--json"], []):
+                with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    self.assertEqual(main(["refresh-models", *args]), 1, err.getvalue())
+                if args:
+                    report = json.loads(out.getvalue())
+                    self.assertIsNone(report["file"])
+                    self.assertEqual(report["skipped_models"], ids)
+                else:
+                    self.assertIn("3 more", out.getvalue())
+                    self.assertNotIn(ids[-1], out.getvalue())
+        self.assertFalse(self.pointer.exists())
+
     def test_invalid_endpoint_does_not_block_later_models(self):
         data = public_listing()
         invalid = listing_for(OTHER)

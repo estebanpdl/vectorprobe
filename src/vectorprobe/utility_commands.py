@@ -38,9 +38,13 @@ def _refresh(args, report):
     rows = [("Models", report["models"]), ("Endpoints", endpoints)]
     if path:
         rows.append(("Retrieved", data["retrieved_at"]))
-    attention = [("Skipped", f"{len(skipped)} ({', '.join(skipped)})")] if skipped else []
+    sample = ", ".join(skipped[:10])
+    if len(skipped) > 10:
+        sample += f", … {len(skipped) - 10} more, use --json for all IDs"
+    attention = [("Skipped", f"{len(skipped)} ({sample})")] if skipped else []
     files = [("Snapshot", display_path(path) if path else "No update. All selected models failed.")]
     _show(args, report, "OpenRouter catalog", rows, attention, files)
+    return 0 if path else 1
 
 
 def _export(args, report):
@@ -139,7 +143,7 @@ def run(args):
     elif args.command == "auth":
         _credential(args, report)
     elif args.command == "refresh-models":
-        _refresh(args, report)
+        return _refresh(args, report)
     elif args.command == "export":
         _export(args, report)
     else:

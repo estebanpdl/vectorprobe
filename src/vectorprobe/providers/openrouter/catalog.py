@@ -204,12 +204,16 @@ def refresh(study_path=None, models=None, *, fetch=public_json, progress=None, s
         zdr = {(r["model_id"], r["tag"]) for r in receive(f"{ROOT}/endpoints/zdr", 2, "retention policies")
                if r.get("safety_retention") is False}
         models_data = {}
+        empty_listing = False
         for index, model in enumerate(models, 3):
             if model not in listed:
                 raise StudyError(f"OpenRouter has no public listing for {model}")
             url = f"{ROOT}/models/{model}/endpoints"
             try:
                 details = receive(url, index, model)
+                if not targeted and details["id"] == model and details["endpoints"] == []:
+                    empty_listing = True
+                    continue
                 listing = _model_listing(model, url, details, listed[model], zdr)
                 json.dumps(listing, allow_nan=False)
             except _FETCH_ERRORS:
@@ -218,7 +222,7 @@ def refresh(study_path=None, models=None, *, fetch=public_json, progress=None, s
                 skipped.append(model)
                 continue
             models_data[model] = listing
-        if not models_data:
+        if not models_data and not empty_listing:
             return None, {"models": {}, "retrieved_at": None, "skipped_models": sorted(skipped)}
         return shared_catalog.publish(models_data, [f"{ROOT}/models", f"{ROOT}/endpoints/zdr"],
                                       targeted=targeted, skipped=sorted(skipped))
