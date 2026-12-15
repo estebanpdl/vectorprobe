@@ -137,8 +137,9 @@ beside the TOML. Otherwise it uses the bundled listing for models covered
 there. If the model is absent, an unpinned request can still run unless
 strict ZDR is required. See [how routing works](how-vectorprobe-decides.md).
 
-The campaign journal records `request.gateway_catalog` for newly planned
-OpenRouter cells. In `study.snapshot.json`, look under `cells[].request`.
+The campaign journal records `request.gateway_catalog` for OpenRouter cells
+that use a listing or saved route. In `study.snapshot.json`, look under
+`cells[].request`.
 
 | Field | Meaning |
 | --- | --- |
@@ -156,9 +157,13 @@ listing if it matches the saved endpoint facts. If the source is missing or
 has changed, the new repetition marks the saved facts as `inherited` and
 omits the digest. Earlier admissions keep their original fields.
 
-Without a listing, a route prefix must still identify the saved endpoint
-unambiguously among the recorded tags. For a new repetition, Vectorprobe
-uses the latest saved pool for that query, model, search setting, reasoning
-setting and location. Each endpoint keeps its original source and retrieval
-time. Refresh the model before adding a condition that has no matching
-pool. Give a changed route or pool a new [run key](study-reference.md).
+Without a listing, a new repetition uses the latest admission for that
+query, model, search setting, reasoning setting and location. A route prefix
+must identify the saved endpoint unambiguously among that admission's tags.
+Each endpoint in its pool keeps its original source and retrieval time.
+Refresh the model before adding a dispatchable condition that has no
+matching admission. Give a changed route or pool a new [run key](study-reference.md).
+
+Study exclusions apply before saved route lookup. Cells already skipped keep
+their recorded requests. With the listing gone, a newly skipped cell has
+no route, fallback pool or wire request.
