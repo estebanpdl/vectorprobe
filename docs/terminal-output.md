@@ -24,31 +24,44 @@ the campaign can become eligible on `resume`.
 
 ### Read a skipped group
 
-This separate offline study pairs one English query with `claude-opus-5-5`
-for 20 repetitions. It enables search with a neutral location and turns
-reasoning off.
+This separate offline study pairs one English query with `gpt-6.2-sol`.
+It turns reasoning off and runs 20 repetitions with web search on and
+20 with search off.
 
 ```text
-  Skipped    20 cells   anthropic/claude-opus-5-5   reasoning = off   provider: "disabled mode is unsupported on this endpoint"
+  Coverage   40 unsupported
+
+  Skipped    40 unsupported cells in 1 group (all shown)
+  Skipped    40 cells   openai/gpt-6.2-sol   reasoning off is not supported   (provider: "disabled mode is unsupported on this endpoint")
+
+  Details    all groups: results/<run_id_prefix>.validate.summary.json
 ```
 
-The offline provider rules rejected the reasoning setting before dispatch.
-A search tool restriction can show `search = on`, and a geographic
-restriction can show `location = co`.
-When several settings block a cell, the line lists them together and quotes
-the primary reason from preflight. Brackets mark additional values that
-distinguish groups. For example, `[location = none]` identifies a neutral
-search profile. It says nothing about reasoning.
-The terminal shows up to five groups and gives the report path for the rest.
+The offline rules reject reasoning off in both cases, so one line covers
+all 40 cells. The sentence names the settings that explain the skip, followed
+by the quoted diagnostic. A combination can read `reasoning off and web search on`.
+A location restriction can read `search location co`. When preflight cannot
+identify the setting, the line says `condition not identified`.
 
-The saved summary and `--json` use the same `unavailable` entries.
+Unsupported and unverified cells have separate totals. The terminal lists
+the five largest groups for each status. Add the displayed cell counts to
+the `More` count to recover the corresponding `Coverage` figure. For example,
+five rows of 40 cells plus 140 cells in four more groups account for all
+340 unsupported cells. An unverified setting reads `not yet verified`.
+
+The saved report and `--json` include every group in `groups_by_cause`.
+Each entry records the provider, model, status, causal settings in `cause`,
+distinct original diagnostics in `reasons` and the total `count`. When the
+cause is unknown, only matching diagnostics are grouped together.
+The two original 20-cell entries stay in `unavailable`. This entry covers
+the 20 cells with search on.
 
 ```json
 {
-  "provider": "anthropic",
-  "model": "claude-opus-5-5",
+  "provider": "openai",
+  "model": "gpt-6.2-sol",
   "status": "unsupported",
-  "reason": "claude-opus-5-5: disabled mode is unsupported on this endpoint",
+  "reason": "gpt-6.2-sol: disabled mode is unsupported on this endpoint",
   "condition": {"reasoning": "off", "search": "on", "location": "none", "language": "en"},
   "cause_axis": ["reasoning"],
   "location": "none",
@@ -118,6 +131,9 @@ Run | retrieval-control
 
 `Cells` covers the entire saved campaign. `This command` counts just the attempts
 completed during this invocation. Resuming a completed study sends nothing.
+Run preflight shows the proposed study's skips. The final summary lists any
+additional skips from earlier revisions under `Retained`. Resume shows all
+campaign skips together. The final `Details` line points to the saved report.
 
 ```text
 $ vectorprobe resume examples/study.toml
@@ -158,6 +174,7 @@ an offline preview.
 | `eligible_calls`, `warnings`, `gateway_pools` | Selected work, caveats and gateway candidates |
 | `matrix`, `comparison`, `capabilities`, `locations` | Study dimensions, changes and coverage for validate, estimate and run |
 | `unavailable` | Unsupported and unverified groups in the proposal, or the entire saved campaign for resume |
+| `groups_by_cause` | The same cells combined by status, provider, model and cause, largest first within each status |
 | `pricing.selected.groups`, `pricing.later_resume` | Prices, assumptions and limits by request group, with upgrades priced separately for a later resume |
 | `replacements`, `outstanding` | Resume candidates, selected replacements and open attempts before dispatch |
 | `results` | Final campaign counts, calls made, balance, stops, issues and record paths after run or resume |

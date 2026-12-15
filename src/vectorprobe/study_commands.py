@@ -13,11 +13,12 @@ from .execution.journal import check_directory, encode
 from .execution.runner import publish, resume
 from .planning.conditions import UNAVAILABLE, condition_label, requested_condition
 from .planning.planner import compile_plan
-from .preflight import balance_record, group_issue, proposal_report, resume_report
+from .preflight import balance_record, group_issue, groups_by_cause, proposal_report, resume_report
 
 
 INCOMPLETE = {"received_error", "outcome_unknown", "parse_error", "truncated", "incomplete",
               "pending", "prepared", "unsent", "tool_error", "route_mismatch"}
+GROUP_LIMIT = 5
 
 
 def _calls(n):
@@ -69,36 +70,57 @@ def _cost_rows(data, rows, attention):
         attention.append(("Zero rates", f"{rate['provider']}/{rate['model']} - {', '.join(rate['components'])}"))
 
 
-def _condition_row(item, groups):
-    status, count = item["status"], item["count"]
-    label = "Skipped" if status in UNAVAILABLE else _status(status).capitalize()
-    condition, axes = item["condition"], item["cause_axis"]
-    description = condition_label(condition, axes)
-    # Distinguish groups without attributing a failure to every requested setting.
-    related = [g["condition"] for g in groups if g["provider"] == item["provider"] and g["model"] == item["model"]]
-    context = [key for key, value in condition.items() if key not in axes and value is not None
-               and ((not axes and value not in ("none", "provider_default"))
-                    or len({c.get(key) for c in related if c.get(key) is not None}) > 1)]
-    if context:
-        description += f"  [{condition_label(condition, context)}]"
-    if status == "unverified":
-        description += "  (unverified)"
-    reason = item["reason"].removeprefix(item["model"] + ": ")
-    return label, (f"{count} {'cell' if count == 1 else 'cells'}   {item['provider']}/{item['model']}   "
-                   f"{description}   provider: {json.dumps(reason, ensure_ascii=False)}")
+def _skip_sentence(group):
+    names = {"search": "web search", "location": "search location", "engine": "search engine",
+             "api_version": "API version", "zdr": "ZDR"}
+    settings = [f"{names.get(axis, axis.replace('_', ' '))} {value}" for axis, value in group["cause"].items()]
+    outcome = "not yet verified" if group["status"] == "unverified" else "not supported"
+    if not settings:
+        return f"{outcome} (condition not identified)"
+    if len(settings) == 1:
+        return f"{settings[0]} is {outcome}"
+    return f"{', '.join(settings[:-1])} and {settings[-1]} are {outcome}"
 
 
-def _condition_rows(groups, report, *, shown=()):
-    visible = [item for item in groups if encode(item) not in shown] if shown else groups
-    rows = [_condition_row(item, groups) for item in visible[:5]]
-    if len(visible) > 5:
-        more = len(visible) - 5
-        target = f"the report at {display_path(report)}" if report else "results.jsonl"
-        rows.append(("Details", f"{more} more {'group' if more == 1 else 'groups'} in {target}"))
+def _condition_row(item):
+    count = item["count"]
+    model = f"{item['provider']}/{item['model']}"
+    if item["status"] in UNAVAILABLE:
+        label, description = "Skipped", _skip_sentence(item)
+        # Offline rules prefix diagnostics with the model already printed in this row.
+        reasons = [reason.removeprefix(item["model"] + ": ") for reason in item["reasons"]]
+    else:
+        label = _status(item["status"]).capitalize()
+        description = condition_label(item["condition"], item["cause_axis"])
+        reasons = [item["reason"]]
+    quoted = ", ".join(json.dumps(reason, ensure_ascii=False) for reason in reasons)
+    return label, f"{count} {'cell' if count == 1 else 'cells'}   {model}   {description}   (provider: {quoted})"
+
+
+def _group_total(status, groups, *, more=False):
+    cells = sum(group["count"] for group in groups)
+    unit = "group" if len(groups) == 1 else "groups"
+    return (f"{cells} {status} {'cell' if cells == 1 else 'cells'} in "
+            f"{len(groups)} {'more ' if more else ''}{unit}")
+
+
+def _condition_rows(groups, *, label="Skipped", truncate=True):
+    rows = []
+    for status in ("unsupported", "unverified"):
+        matching = [g for g in groups if g["status"] == status]
+        if not matching:
+            continue
+        visible = matching[:GROUP_LIMIT] if truncate else matching
+        more = matching[len(visible):]
+        scope = f"largest {GROUP_LIMIT} shown" if more else "all shown"
+        rows.append((label, f"{_group_total(status, matching)} ({scope})"))
+        rows.extend(_condition_row(g) for g in visible)
+        if more:
+            rows.append(("More", _group_total(status, more, more=True)))
     return rows
 
 
-def _plan_summary(data, path=None, *, run_report=None):
+def _plan_summary(data, path=None):
     command = data["command"]
     title = {"validate": "Validation", "estimate": "Estimate",
              "run": "Run preflight", "resume": "Resume preflight"}[command]
@@ -124,14 +146,14 @@ def _plan_summary(data, path=None, *, run_report=None):
         elif not change["new"]:
             attention.append(("Existing", "All proposed cells are already present."))
     rows.append(("Transport", "offline fixture" if data["transport"] == "fake" else "direct"))
-    unavailable = data.get("unavailable", [])
-    if unavailable:
+    groups = data.get("groups_by_cause", [])
+    if groups:
         rows.append(("Coverage", ", ".join(f"{n} {s}" for s, n in data["capabilities"].items() if n)))
-    attention.extend(_condition_rows(unavailable, path or run_report))
+        attention.extend(_condition_rows(groups))
     if "pricing" in data:
         _cost_rows(data, rows, attention)
     attention.extend(("Warning", message) for message in data["warnings"])
-    files = [("Details", display_path(path))] if path and len(unavailable) <= 5 else []
+    files = [("Details", ("all groups: " if groups else "") + display_path(path))] if path else []
     summary(f"{title} | {data['study_id']}", rows, attention, files)
 
 
@@ -142,6 +164,21 @@ def _failure_reason(row):
             return shorten(one_line(value), width=100, placeholder="...")
     return {"pending": "not dispatched", "prepared": "prepared but not dispatched",
             "outcome_unknown": "no durable receipt"}.get(row["status"], "see the attempt receipt")
+
+
+def _retained_skips(proposed, issues):
+    """A campaign group can include both proposed and previously admitted cells."""
+    def key(item):
+        return encode({k: v for k, v in item.items() if k != "count"})
+
+    shown = {key(item): item["count"] for item in proposed}
+    retained = []
+    for item in issues:
+        if item["status"] in UNAVAILABLE:
+            count = item["count"] - shown.get(key(item), 0)
+            if count > 0:
+                retained.append(dict(item, count=count))
+    return groups_by_cause(retained)
 
 
 def _result_summary(data, directory, detail, warning):
@@ -162,11 +199,22 @@ def _result_summary(data, directory, detail, warning):
             attention.append(("Cap stop", f"{_calls(count)} - {reason}"))
     if len(stops) > 5:
         attention.append(("Stops", f"{len(stops) - 5} more reasons in the report."))
-    # Run preflight already showed proposed skips. The campaign can also contain retained cells.
-    shown = {encode(item) for item in data["unavailable"]} if data["command"] == "run" else set()
-    conditions = [item for item in result["issues"] if "condition" in item]
-    condition_rows = _condition_rows(conditions, detail, shown=shown)
-    attention.extend(condition_rows)
+    groups = data["groups_by_cause"]
+    retained = []
+    if data["command"] == "run":
+        # If saving failed, show the rest of the preflight groups instead of a broken link.
+        if not detail:
+            for status in ("unsupported", "unverified"):
+                omitted = [g for g in groups if g["status"] == status][GROUP_LIMIT:]
+                attention.extend(_condition_row(g) for g in omitted)
+        retained = _retained_skips(data["unavailable"], result["issues"])
+        attention.extend(_condition_rows(retained, label="Retained", truncate=bool(detail)))
+    else:
+        attention.extend(_condition_rows(groups, truncate=bool(detail)))
+    rejections = [item for item in result["issues"] if "condition" in item and item["status"] not in UNAVAILABLE]
+    attention.extend(_condition_row(item) for item in rejections[:GROUP_LIMIT])
+    if len(rejections) > GROUP_LIMIT:
+        attention.append(("Check", f"{len(rejections) - GROUP_LIMIT} more rejection groups in results.jsonl."))
     failures = [item for item in result["issues"] if "condition" not in item]
     for issue in failures[:5]:
         attention.append(("Check", f"{issue['count']} {_status(issue['status'], issue['count'])} on "
@@ -181,8 +229,11 @@ def _result_summary(data, directory, detail, warning):
         attention.append(("Warning", warning))
     files = [("Directory", display_path(directory)),
              ("Records", "results.jsonl, attempts.jsonl, journal.sqlite")]
-    if detail and len(condition_rows) <= 5:
-        files.append(("Details", detail.name))
+    if detail:
+        if groups or retained:
+            files.append(("Details", f"all groups: {display_path(detail)}"))
+        else:
+            files.append(("Details", detail.name))
     title = "Run" if data["command"] == "run" else "Resume"
     summary(f"{title} | {data['study_id']}", rows, attention, files)
 
@@ -196,17 +247,17 @@ class CampaignReport:
         self.stops = []
         self.issues = {}
 
-    def _start(self, data, run_report=None):
+    def _start(self, data):
         self.data = data
         pricing = data["pricing"]
         changed_cap = pricing.get("previous_cap_usd", pricing["cap_usd"]) != pricing["cap_usd"]
         if not self.as_json and (data["eligible_calls"] or any(data.get("replacements", {}).values())
                                  or data.get("unavailable") or pricing["later_resume"] or changed_cap):
-            _plan_summary(data, run_report=run_report)
+            _plan_summary(data)
             print(flush=True)
 
     def plan(self, plan, view):
-        self._start(proposal_report("run", plan, view), plan.study.output / plan.run_id / "run.summary.json")
+        self._start(proposal_report("run", plan, view))
 
     def recovery(self, campaign, counts, resend, outstanding):
         self.selection = campaign, counts, resend, outstanding
@@ -251,6 +302,7 @@ class CampaignReport:
         issues = list(self.issues.values())
         if self.data["command"] == "resume":
             self.data["unavailable"] = [item for item in issues if item["status"] in UNAVAILABLE]
+            self.data["groups_by_cause"] = groups_by_cause(self.data["unavailable"])
         files = {name: str(directory / name) for name in
                  ("results.jsonl", "attempts.jsonl", "study.snapshot.json", "journal.sqlite")}
         self.data["results"] = dict(revision=revision, calls=self.calls, counts=dict(sorted(counts.items())),
