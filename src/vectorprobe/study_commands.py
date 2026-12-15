@@ -87,6 +87,12 @@ def _skip_sentence(group):
     return f"{', '.join(settings[:-1])} and {settings[-1]} are {outcome}"
 
 
+def _provider_quote(message):
+    """Escape non-printing characters before one_line can introduce non-JSON escapes."""
+    quoted = json.dumps(message, ensure_ascii=False)
+    return "".join(char if char.isprintable() else json.dumps(char)[1:-1] for char in quoted)
+
+
 def _condition_row(item):
     count = item["count"]
     model = f"{item['provider']}/{item['model']}"
@@ -96,7 +102,7 @@ def _condition_row(item):
         label = _status(item["status"]).capitalize()
         description = condition_label(item["condition"], item["cause_axis"])
         if message := item.get("provider_message"):
-            description += f"   (provider: {json.dumps(message, ensure_ascii=False)})"
+            description += f"   (provider: {_provider_quote(message)})"
     return label, f"{count} {'cell' if count == 1 else 'cells'}   {model}   {description}"
 
 

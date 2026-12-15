@@ -163,6 +163,21 @@ class CliTests(StudyCase):
         self.assertIsNone(row["answer"])
         transport.assert_called_once()
 
+    def test_run_and_resume_provider_quotes_decode_to_the_saved_message(self):
+        message = 'Unsupported language "en".\nRéessayez\u00a0à 東京.\x1b[31m'
+        transport = Mock(return_value={"error": {"param": "language", "message": message}})
+        for command in ("run", "resume"):
+            with self.subTest(command=command):
+                code, out, err = self.cli(command, transport=transport)
+                self.assertEqual(code, 1, err)
+                row, = self.rows()
+                self.assertEqual(row["provider_error_message"], message)
+                line, = [line for line in out.splitlines() if "(provider: " in line]
+                quote = line.split("(provider: ", 1)[1].removesuffix(")")
+                self.assertEqual(json.loads(quote), row["provider_error_message"])
+                self.assertIn(r"Réessayez\u00a0à 東京", quote)
+        transport.assert_called_once()
+
     def test_native_console_retains_error_receipt(self):
         startup = self.root / "fixture"
         startup.mkdir()
