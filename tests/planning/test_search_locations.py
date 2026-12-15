@@ -255,8 +255,15 @@ class SearchLocationTests(StudyCase):
         with patch.dict(search_locations.NATIVE_LOCATION_PROFILES, {(MODEL, PREFERRED): {tuple(sorted(CITY.items()))}}):
             plan = compile_plan(self.study(spec.replace('id = "canopy"', 'id = "qualified"')))
             neutral, named = (c.request for c in plan.cells)
-            for req in (neutral, named):
-                self.assertEqual(req["wire"]["provider"]["only"], [PREFERRED])
+            # Both arms keep the same native pool. Only the preferred endpoint
+            # has location evidence, so each alternate retains its warning.
+            for cell in plan.cells:
+                req = cell.request
+                self.assertEqual(cell.admission.capability, "supported")
+                self.assertEqual(req["wire"]["provider"]["only"], [PREFERRED, ALTERNATE])
+                decisions = {row["tag"]: row["disposition"] for row in req["gateway_candidates"]}
+                self.assertEqual(decisions[ALTERNATE], "alternate (unconfirmed: Native location translation "
+                                 "and execution evidence are unverified for this endpoint)")
                 self.assertEqual(req["wire"]["tools"][0]["parameters"]["engine"], "native")
             self.assertNotIn("user_location", neutral["wire"]["tools"][0]["parameters"])
             self.assertEqual(named["wire"]["tools"][0]["parameters"]["user_location"], {"type": "approximate", **CITY})
