@@ -12,8 +12,8 @@ Launch the local reader with `vectorprobe app path/to/study`. The study folder c
 | --- | --- |
 | Record the same prompts in a browser app | Use the existing queries and output directory with `vectorprobe manual template` and `vectorprobe manual import`. The sheet records GUI repetitions and visible controls. [Manual observation procedure](manual-observations.md) |
 | Compare search off and on | In `[run]`, set `web_search = [false, true]`. The on condition lets the model choose whether to search. Inspect `search.observed` in the results for actual use. |
-| Compare reasoning off and on | In `[run]`, set `reasoning = [false, true]`. The on condition uses the documented default effort unless the model's `reasoning_on` table specifies a control. Unavailable conditions keep their own rows. [One study, one file](#one-study-one-file) |
-| Pin an OpenRouter inference endpoint | List the literal model under `[providers.openrouter]`. Under `[providers.openrouter.model_settings."reflection/beam-1.0-501b-a23b"]`, set `route = "nebius/fp4"`. Use the full tag from the endpoint listing, including any region or precision suffix. |
+| Compare reasoning off and on | In `[run]`, set `reasoning = [false, true]`. Vectorprobe tries a generic control when the model’s default is unknown. Use `reasoning_on` to specify an effort. [One study, one file](#one-study-one-file) |
+| Pin an OpenRouter inference endpoint | List the literal model under `[providers.openrouter]`. Under `[providers.openrouter.model_settings."reflection/beam-1.0-501b-a23b"]`, set `route = "nebius/fp4"`. An exact tag wins. A unique, case-sensitive prefix also works. |
 | Choose the OpenRouter search engine and limits | Under `[providers.openrouter.search]`, set `engine = "exa"`, `mode = "fast"`, `max_results = 8`, `max_uses = 2` and `max_tool_calls = 4` on separate lines. This allows up to eight results per search, two searches, and four server-tool steps per response. An exact model's `.search` table can override any one value. |
 | Set an output limit or a fixed effort | Under `[providers.openai.model_settings."gpt-6-luna".generation]`, set `max_output_tokens = 2048` or `reasoning_effort = "high"`. For a fixed-effort experiment, omit `run.reasoning`. |
 | Set or remove a spend cap | In `[budget]`, set `max_usd = "2.10"` for a campaign-wide ceiling, or `max_usd = "unlimited"` to remove it. A compatible `run` saves a cap-only change. Use `resume` for pending work. |
@@ -55,10 +55,10 @@ The file uses UTF-8 TOML. Paths supplied in the file resolve relative to the TOM
 | `repetitions` | Integer ≥ 1 per prompt, model and condition. `--runs N` overrides it for one invocation. | `1`. |
 | `web_search` | Nonempty array of distinct booleans. Use `[false]`, `[true]` or both in either order. | `[false]`. |
 | `search_location` | Nonempty array of distinct profile names. Use `"none"` for the neutral request. Each other name refers to a definition in this study. | One neutral search-on cell per other coordinate. |
-| `reasoning` | Nonempty array of distinct booleans. `false` requests disabled reasoning. `true` requests enabled reasoning at the documented default effort or the model's explicit on-arm setting. | One `provider_default` condition using unscoped generation settings. |
+| `reasoning` | Nonempty array of distinct booleans. `false` requests disabled reasoning. `true` requests enabled reasoning at the expected default effort, a generic fallback or the model's explicit on-arm setting. | One `provider_default` condition using unscoped generation settings. |
 | `transport` | `"fake"` for local fixtures or `"direct"` for provider requests. | `"fake"` for a new campaign. An existing campaign keeps its saved transport. |
 
-Each search-on condition expands across its selected locations. Search-off always has one location-inapplicable cell. One prompt and model with search off/on, reasoning off/on, three locations and three repetitions produces 24 cells. Mandatory reasoning can make an off cell unsupported. `validate` shows support by profile. Unsupported and unverified cells remain in the results with zero attempts.
+Each search-on condition expands across its selected locations. Search-off always has one location-inapplicable cell. One prompt and model with search off/on, reasoning off/on, three locations and three repetitions produces 24 cells. If a listing marks reasoning as mandatory, Vectorprobe still tries the off arm. `validate` reports unconfirmed capabilities and counts the cells scheduled for an attempt. See [How Vectorprobe decides what to send](how-vectorprobe-decides.md).
 
 ### `[gui]`
 
@@ -112,11 +112,11 @@ An omitted location selection and `["none"]` have the same coordinate and reques
 | xAI native chat | Omit the `web_search.user_location` protobuf message. | Populate its country, region, city and timezone fields as supplied. [Web Search](https://docs.x.ai/developers/tools/web-search) |
 | Gemini Developer Google Search | Send the bare `googleSearch` tool. | Named profiles are unsupported on this adapter. [Google Search grounding](https://aistudio.google.com/docs/google-search) |
 | Mistral Conversations | Send the current `web_search` tool. | Named profiles are unsupported on this adapter. [Conversations schemas](https://docs.mistral.ai/api/endpoint/beta/conversations) |
-| OpenRouter server tool | Omit `parameters.user_location`. The upstream geographic default may vary. | Native comparisons require an explicit `engine="native"` on the named and paired neutral cells, an exact listed native endpoint with qualified field translation, and receipt evidence of the executed engine. Named routes currently await qualification. [Server-tool location](https://openrouter.ai/docs/guides/features/server-tools/web-search#user-location) |
+| OpenRouter server tool | Omit `parameters.user_location`. The upstream geographic default may vary. | For a native comparison, set `engine="native"` on both arms. A missing listing or uncertain location translation triggers a warning. Review the executed engine and location evidence before comparing answers. [Server-tool location](https://openrouter.ai/docs/guides/features/server-tools/web-search#user-location) |
 
-For direct OpenAI, Anthropic and xAI models, the CLI validates the profile against the provider's search tool. New literal model IDs use the same mapping. The receipt records whether that model accepted the request, including any provider error and the submitted profile. On OpenRouter, a supported neutral cell can run as a standalone control. Only a baseline with a qualified native endpoint pool can join a named gateway comparison. A returned tool configuration can echo a hint even when search never runs. Compare answers and sources within the same search engine and serving route where the receipt identifies them.
+For direct OpenAI, Anthropic and xAI models, the CLI validates the profile against the provider's search tool. New literal model IDs use the same mapping. The receipt records whether that model accepted the request, including any provider error and the submitted profile. On OpenRouter, check that the baseline and named cells used the same native endpoint. A returned tool configuration can echo a hint even when search never runs. Compare answers and sources within the same search engine and serving route where the receipt identifies them.
 
-`estimate` prices each supported profile separately. It first looks for saved search-on receipts for the model, requested route and search engine. The built-in catalog can also supply a provider fallback. It selects the comparable sample with the most searches per call, breaking ties by input and then output tokens. Direct providers use their own samples. OpenRouter can share Exa samples across routes, while native searches require an exact match. The estimate report records the fallback model and route, sample date, receipt count, input floor, output assumption and estimated search units in `pricing.selected.groups`. The sample values are rounded-up means. Enforced tool limits can reduce the estimated units. With no comparable sample, the estimate assumes one search. Prices and reservations still come from the requested model and route. Actual cache discounts, search counts and output length affect settlement.
+`estimate` prices each scheduled profile separately. It first looks for saved search-on receipts for the model, requested route and search engine. The built-in catalog can also supply a provider fallback. It selects the comparable sample with the most searches per call, breaking ties by input and then output tokens. Direct providers use their own samples. OpenRouter can share Exa samples across routes, while native searches require an exact match. The estimate report records the fallback model and route, sample date, receipt count, input floor, output assumption and estimated search units in `pricing.selected.groups`. The sample values are rounded-up means. Enforced tool limits can reduce the estimated units. With no comparable sample, the estimate assumes one search. Prices and reservations still come from the requested model and route. Actual cache discounts, search counts and output length affect settlement.
 
 ### `[output]`
 
@@ -247,6 +247,8 @@ This table also accepts the common provider keys above.
 | `search` | Table of search options accepted by this provider. | Inherits each provider-wide search value. |
 | `reasoning_on` | Generation settings for this model's explicitly enabled cells. | Inherits model settings and the documented on mapping. |
 | `reasoning_off` | Generation settings for this model's explicitly disabled cells. | Inherits model settings and the documented off mapping. |
+| `rules` | Table of [dated model rule overrides](how-vectorprobe-decides.md#override-one-model) for this exact model, including controls and reasoning defaults. | Uses the bundled advice and any endpoint snapshot. |
+| `skip` | Boolean or nonempty list of [condition tables](how-vectorprobe-decides.md#skip-a-model-or-condition). Set `true` for the whole model. | `false`. |
 
 ### `[providers.<direct>.model_settings."<model>"]`
 
@@ -258,10 +260,12 @@ This table also accepts the common provider keys above.
 
 | Key | Type and meaning | When omitted |
 | --- | --- | --- |
-| `route` | Nonblank exact endpoint tag from the public listing. A tag that also selects other variants is ambiguous. Pin the full tag, e.g. `"nebius/fp4"`. | Reuses the campaign's selected endpoint if available. For a new selection, Vectorprobe favors coverage of the requested reasoning/search conditions, then lower input price, lower output price and finally tag order. |
+| `route` | Nonblank, case-sensitive endpoint tag or a unique literal prefix of a listed tag. | Reuses the saved preference. For a new model with a listing, favors coverage of the requested conditions, then lower input price, lower output price and finally tag order. |
 | `allow_fallbacks` | Boolean. Override the study-wide fallback setting for this model. | Inherits `providers.openrouter.allow_fallbacks`, defaulting to `false`. |
 
-Both search conditions share a preferred inference endpoint. By default it is the only endpoint the gateway may use. For a regional pin, use the exact `vendor/region` tag advertised by the model. [OpenRouter provider routing](https://openrouter.ai/docs/guides/routing/provider-selection)
+An **exact tag wins**. If the listing contains `alibaba` and `alibaba/us-east-1`, `route = "alibaba"` selects `alibaba`. If only `cohere/nvfp4` starts with `cohere`, `route = "cohere"` resolves to `cohere/nvfp4` and the saved request records that full tag. Prefixes match from the first character, without case folding or wildcards. If no tag matches, validation lists the closest available tags for that model. If several tags match without an exact match, choose one of the listed alternatives.
+
+Both search conditions share the preference. An unlisted literal model without a pin or strict ZDR can run without an endpoint filter. For a regional pin, use the listed `vendor/region` tag. A tag can cover several served variants. Check the reported endpoint on each row. [OpenRouter provider routing](https://openrouter.ai/docs/guides/routing/provider-selection)
 
 ### Allow fallbacks
 
@@ -277,7 +281,7 @@ route = "nebius/fp4"
 allow_fallbacks = false
 ```
 
-In the `validate` and `estimate` reports, inspect `gateway_pools` for the preferred endpoint and each candidate's eligibility, listed precision and rates. The wire prioritizes the preferred tag and permits only the saved pool for that cell. Gateway availability, account data policies and guardrails can narrow it further. Alternates can share capacity limits, use different precision, or use another search engine when the study leaves the engine at its default. A refusal remains a study outcome.
+In the `validate` and `estimate` reports, inspect `gateway_pools` for the preferred endpoint and each candidate's eligibility, listed precision and rates. For a listed model with fallbacks enabled, the wire prioritizes the preferred tag and permits only the saved pool for that cell. Gateway availability, account data policies and guardrails can narrow it further. Alternates can share capacity limits, use different precision, or use another search engine when the study leaves the engine at its default. A refusal remains a study outcome.
 
 The estimate uses the preferred price. A fallback can cost more. A finite spend cap blocks dispatch while the gateway supplies no aggregate bound for its billed attempts. An uncapped study settles from the receipt's gateway-credit total when verified. Resume and resend reuse the saved pool. Changing the policy or pool for an overlapping cell requires a new `run.key`.
 
@@ -298,24 +302,15 @@ Settings merge **one key at a time**, from shared defaults to provider to exact 
 | Key | Accepted values and providers | When omitted at all scopes |
 | --- | --- | --- |
 | `max_output_tokens` | Integer ≥ 1. All six providers, subject to the model or selected endpoint's limit. | Usually omitted from the request, leaving the output limit to the model/API. Anthropic Messages requires `max_tokens`, so Vectorprobe supplies the dated model maximum. If that maximum is unknown, preflight asks for an explicit limit. |
-| `temperature` | Finite number from 0 to 2 inclusive. All six adapters, subject to model restrictions. Anthropic permits at most 1. | The adapter leaves sampling to the model/API. Some models fix or reject this control. |
+| `temperature` | Finite number from 0 to 2 inclusive. All six adapters, subject to model restrictions. The current Anthropic rules warn above 1. | The adapter leaves sampling to the model/API. Some models fix or reject this control. |
 | `top_p` | Finite number from 0 to 1 inclusive. All six adapters, subject to model restrictions. | The adapter leaves nucleus sampling to the model/API. |
-| `reasoning_effort` | String. The loader recognizes `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` and `ultra`. OpenAI, xAI, Mistral and OpenRouter accept model-specific subsets below. | Provider/model default when `run.reasoning` is absent. With an assigned condition, Vectorprobe selects the documented mapping, which can emit an explicit off value. |
-| `thinking_level` | Gemini only. String from `minimal`, `low`, `medium`, `high` or `xhigh`, restricted by model. Mutually exclusive with `thinking_budget`. | Gemini chooses its model default, subject to the assigned condition. |
+| `reasoning_effort` | String. The loader recognizes `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` and `ultra`. For xAI, the gRPC adapter can encode `none`, `low`, `medium`, `high` and `xhigh`. | Provider/model default when `run.reasoning` is absent. With an assigned condition, Vectorprobe selects the model mapping or generic control, which can emit an explicit off value. |
+| `thinking_level` | Gemini only. String from `minimal`, `low`, `medium`, `high` or `xhigh`, with model-specific warnings. Mutually exclusive with `thinking_budget`. | Gemini chooses its model default, subject to the assigned condition. |
 | `thinking_budget` | Gemini token budget, integer `-1` or ≥ 0. Manual Anthropic extended thinking requires an integer ≥ 1,024 and strictly below `max_output_tokens`. | Usually omitted. An assigned Gemini 2.5 Flash on/off condition can set `-1`/`0`. An assigned Anthropic manual-on condition uses the highest qualified legal budget or requires an explicit value. |
 
-**Model restrictions and defaults.** The current mappings include the following. `validate` checks the configured model and search condition together. An omitted output limit or sampling setting can resolve differently across models. For example, Gemini documents a model-specific default output limit. `reasoning.provider_default.effort` is null when the model facts do not establish its default effort, as on GPT-6.2 Sol. The saved request records what Vectorprobe sent.
+**Model defaults and warnings.** [How Vectorprobe decides what to send](how-vectorprobe-decides.md) links to the dated rules for all six adapters. These cover sampling combinations, expected reasoning modes, effort levels and limits. An unfamiliar model, a missing capability or a prediction that a control will fail still leads to an attempt. The provider’s response is recorded in the campaign.
 
-| Provider | How to choose generation settings |
-| --- | --- |
-| OpenAI | Older GPT-4o, GPT-4.1, GPT-4 Turbo and GPT-3.5 models reject effort. GPT-6 Luna and 6.1 Terra default to `medium` and accept sampling overrides only with `none`. GPT-5.1/5.2/5.4 default to `none` and also require that effort for sampling overrides. GPT-6.2 Astra/Sol, 6.1 Sol and 6 Astra require reasoning and reject sampling controls. GPT-6.2 Astra/Sol, 6.1 Terra and Luna reject `minimal` and `ultra`. The original GPT-5 family cannot use web search at `minimal`. [Responses reasoning](https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort) |
-| Anthropic | Recent Claude families accept at most one sampling control. The default-only families (including Claude 5, Opus 4.7/4.8 and Mythos Preview) accept only `temperature = 1` or `top_p = 0.99` where that control is usable. Extended thinking rejects `top_p` and any temperature other than 1. Haiku/Opus 5.5 default to medium effort, Sonnet 5.5 to high. Sonnet 5.5 qualifies for the explicit off condition only without a tool. For manual Haiku/Sonnet/Opus 4.5, the derived thinking budget is `max_output_tokens - 1`. Other manual models may require the explicit budget. [Messages thinking](https://platform.claude.com/docs/en/build-with-claude/extended-thinking) · [Claude effort](https://platform.claude.com/docs/en/build-with-claude/effort) |
-| Gemini | The 3- and 4-series use levels. 3 Pro accepts `low`/`high`. 3.1 Pro, 3.8 Flash, 4 Carbon and 4 Argon accept `low`/`medium`/`high`. 3.5 Flash Lite also accepts `minimal`. 4 Hydrogen and 4 Neon also accept `xhigh`. The mapped defaults are `minimal` for 3.5 Flash Lite, `medium` for 4 Argon and `high` for 4 Hydrogen/Neon. The 2.5 series uses budgets. Pro accepts `-1` (dynamic) or 128–32,768. Flash accepts `-1`, `0` (off), or 1–24,576, with a minimum positive value of 512 for Flash Lite. [Gemini thinking](https://aistudio.google.com/docs/thinking#thinking-levels) |
-| xAI | The adapter accepts `none`, `low`, `medium`, `high` and `xhigh` where supported. Grok 4.3 defaults to `low` and rejects `xhigh`. Grok 4.5/4.6/4.7 default to `high` and reject `none`. Grok 4.5 also rejects `xhigh`. [xAI reasoning](https://docs.x.ai/developers/model-capabilities/text/reasoning) |
-| Mistral | Use `none` or `high` on mapped models. Small 2603/Small 4 and Medium 3.5 default to `none`. Set `reasoning_effort = "high"` in the model's `reasoning_on` table for an enabled comparison. Large 4 defaults to `high` and rejects `none`. [Mistral Conversations reasoning](https://docs.mistral.ai/inference/conversations/reasoning) |
-| OpenRouter | The pinned endpoint must advertise each generation control. Supported effort values come from its model/endpoint metadata, within `none` through `max` (excluding `ultra`). Mandatory reasoning excludes `none`. For example, the bundled Beam endpoint defaults to `max`. The planner uses its saved facts when assigning on/off conditions. [OpenRouter model reasoning options](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#discovering-per-model-reasoning-options) |
-
-With an explicit `run.reasoning` list, an inherited effort, level or budget must implement the documented assignment. A conflict marks that cell unsupported. A condition table can select a different supported setting for its arm.
+A study must describe a consistent request. For example, an explicit `reasoning_effort = "none"` cannot implement a reasoning-on arm. Put conflicting preferences in separate condition tables. A model-specific warning about an otherwise valid effort leaves the setting intact.
 
 ## One study, one file
 
@@ -343,7 +338,7 @@ route = "deepseek"
 reasoning_effort = "high"
 ```
 
-Mistral Small sends `completion_args.reasoning_effort = "high"` on and its documented `"none"` off. The DeepSeek endpoint must advertise the requested effort. Its on wire uses `reasoning.effort = "high"` even when the listing omits default enablement. The saved reasoning condition is `on`, the requested controls record `high` with origin `explicit TOML`, and the receipt records the controls sent. Provider defaults remain available as a separate observation.
+Mistral Small sends `completion_args.reasoning_effort = "high"` on and its documented `"none"` off. The DeepSeek on request uses `reasoning.effort = "high"` even when the listing omits default enablement. The saved reasoning condition is `on`, the requested controls record `high` with origin `explicit TOML`, and the receipt records the controls sent. Provider defaults remain available as a separate observation.
 
 Settings resolve per key from **condition → exact model → provider → study defaults**. Each condition table applies across searches, profiles and repetitions for its model. Only an explicitly selected arm uses its table. If `run.reasoning` is absent, both tables are inactive. Adding an override that changes an already admitted request requires a fresh run key. Compatible new coordinates can be appended.
 
@@ -351,8 +346,8 @@ Settings resolve per key from **condition → exact model → provider → study
 
 | Key | Accepted for the on arm |
 | --- | --- |
-| `reasoning_effort` | A supported enabled effort. The value `none` is invalid. |
-| `thinking_level` | A supported Gemini level. |
+| `reasoning_effort` | An enabled effort. The value `none` is invalid. |
+| `thinking_level` | A Gemini level. |
 | `thinking_budget` | An enabled budget accepted by the model, including Gemini's dynamic `-1` where supported. Zero is invalid. |
 | `max_output_tokens` | An output ceiling within the model or endpoint limit. |
 | `temperature` | A sampling temperature allowed with the resulting reasoning controls. |
@@ -362,13 +357,13 @@ Settings resolve per key from **condition → exact model → provider → study
 
 | Key | Accepted for the off arm |
 | --- | --- |
-| `reasoning_effort` | Only `"none"` on a model that supports the disabled effort. Omit it to use the provider's documented off mapping. |
-| `thinking_budget` | Only `0` on a Gemini model that supports disabling by budget. |
+| `reasoning_effort` | Only `"none"`. Omit it to use the provider's documented off mapping. |
+| `thinking_budget` | Only `0` for Gemini. |
 | `max_output_tokens` | An output ceiling within the model or endpoint limit. |
 | `temperature` | A sampling temperature allowed in the disabled condition. |
 | `top_p` | A nucleus sampling value allowed in the disabled condition. |
 
-Unknown keys, invalid types and contradictory scoped controls fail study validation. Each effective request still has to pass provider qualification. An endpoint lacking the requested effort cannot serve that cell, including as a fallback.
+Unknown keys, invalid types and contradictory scoped controls fail study validation. The preferred endpoint still receives a valid request when its listing lacks the requested effort. Fallback selection checks whether alternate endpoints can carry the same controls.
 
 | Need | Covered by | Still requires a companion? |
 | --- | --- | --- |
@@ -418,7 +413,7 @@ With both tables omitted, Vectorprobe offers `openrouter:web_search` for automat
 
 | Key | Accepted values and effect | Gateway behavior when omitted |
 | --- | --- | --- |
-| `engine` | `"native"` or `"exa"`. An explicit native engine requires positive evidence of native search on the pinned inference endpoint. | The standard policy prefers native search on supported endpoints and uses Exa elsewhere. OpenRouter account settings can change the choice. To request that policy, omit the key. |
+| `engine` | `"native"` or `"exa"`. A missing native listing triggers a warning on a native request. | The standard policy prefers native search on supported endpoints and uses Exa elsewhere. OpenRouter account settings can change the choice. To request that policy, omit the key. |
 | `mode` | Exa mode string, one of `"instant"`, `"fast"`, `"auto"`, `"deep-lite"`, `"deep"` or `"deep-reasoning"`. Pair it with `engine = "exa"` to guarantee the intended engine choice. | Exa defaults to `"auto"`. A native engine has no Exa mode. |
 | `max_results` | Integer 1–25 per hosted search. Native engines ignore this field. | OpenRouter documents five results per hosted search. Native behavior depends on the upstream. |
 | `max_uses` | Integer ≥ 1. Per-response limit on invocations of this search tool. Exa and Anthropic native search honor it. Other native providers can ignore it. | No separate per-tool invocation ceiling. The gateway's shared step budget still applies. |
@@ -446,19 +441,20 @@ A missing rate can leave an estimate incomplete or a receipt partly priced. `vec
 
 | Change | Action |
 | --- | --- |
-| Add an OpenRouter model or select a tag absent from local data | Use `vectorprobe refresh-models study.toml` to fetch public model, endpoint and ZDR metadata for the listed OpenRouter models. It writes `study.openrouter.json` beside `study.toml`. Other TOML filenames use the same stem. Without a sidecar, the planner uses the bundled snapshot. |
-| Require native search or ZDR with incomplete endpoint facts | Refresh if the local snapshot lacks the needed facts, then validate. Refreshing cannot give an endpoint a capability it does not advertise. New campaigns can select from refreshed facts. Existing campaigns reuse their admitted endpoint facts. |
+| Add an OpenRouter model or select a tag absent from local data | Use `vectorprobe refresh-models study.toml` to fetch public model, endpoint and ZDR metadata for the listed OpenRouter models. It writes `study.openrouter.json` beside `study.toml`. Other TOML filenames use the same stem. Without a sidecar the planner uses the bundled snapshot. An unlisted model can still run unpinned when strict ZDR is off. |
+| Require native search or ZDR with incomplete endpoint facts | Native search can be attempted with a warning. Strict ZDR requires a listed compliant endpoint. Refresh the snapshot to obtain newer evidence. |
 | Change Exa mode, result count, tool-call limits or generation values | Validate against the existing snapshot. These values alone require no refresh. Use a fresh `run.key` to repeat an already admitted coordinate with a changed effective request. The saved wire remains the basis for reviewing earlier results. |
 | Change a prompt, its language or labels, the system prompt, endpoint pin or strict ZDR for an existing cell | Use a new `run.key` for the changed design. Switching transport also needs a fresh key or output directory. |
 | Add a prompt, model, repetition or previously absent search/reasoning condition | A compatible `run` can append new coordinates under the existing key. Previously admitted rows are retained even if the new TOML omits them. A provider-default reasoning cell and an explicitly assigned cell have distinct coordinates. |
-| An existing cell's capability changes | A previously unverified cell can qualify in place if it has never had an attempt or exposure and its study settings and labels still match. Other changes to an overlapping cell's capability require a new run key. |
+| A provider rejected a control | A matching unsent cell can be held back in this campaign. Use `vectorprobe resume study.toml --retry-unsupported` to retry rejected controls and attempt matching unsent cells. All previous receipts are preserved. |
+| An existing cell’s mapping changes | An unattempted legacy placeholder with no exposure may qualify in place. Other changes to admitted settings, including `rules` or `skip`, require a fresh run key. |
 | Change the cap, supplement prices, or resume an interrupted run | Keep the study ID, output location and run key for that campaign. A compatible cap-only `run` saves the new policy and dispatches zero cells. `resume` uses the saved plan. Deadlines and ordinary attempt limits were fixed for each cell at admission. |
 
 Historical OpenAI search-on requests omitted `user_location`, which selected the documented US default. Resume and explicit resends retain that admitted wire. A campaign containing it needs a fresh `run.key` before adding OpenAI search-on cells using the new location wire, including a disjoint new query. Compatible additions can grow an existing campaign. Keep the normalized fields of an admitted named profile fixed under the same key.
 
 ## Annotated bilingual study
 
-This example compares the same question in English and Spanish across two models, two search conditions, two reasoning conditions and three repetitions. The bundled endpoint snapshot suffices. Save it as `study.toml` and run `vectorprobe validate study.toml`. Of the 48 planned cells, the 12 Beam reasoning-off cells are unsupported because the pinned model requires reasoning.
+This example compares the same question in English and Spanish across two models, two search conditions, two reasoning conditions and three repetitions. The bundled endpoint snapshot suffices. Save it as `study.toml` and run `vectorprobe validate study.toml`. All 48 cells are scheduled. The 12 Beam reasoning-off cells are unverified because the listing marks reasoning as mandatory.
 
 ```toml
 schema_version = 1

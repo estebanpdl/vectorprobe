@@ -12,7 +12,7 @@ Run `vectorprobe export INPUT OUTPUT` with an existing destination directory. Th
 | Study **directory** containing `study.toml` or a single study TOML | All published campaigns for that study ID in its configured output. The current study queries define the manual coverage coordinates and prompt hashes. |
 | Journal-only output directory containing one study | All its published campaigns. Manual coverage uses saved query and language coordinates. For a shared output with multiple study IDs, select the directory containing the intended study TOML. |
 
-**Each API cell has one row.** Cells omitted from a later study revision, unsupported conditions, pending sends, refusals and incomplete answers all retain their row. Join `run_id` and `job_id` to `results.jsonl`. Join the nullable `attempt_id` to the same job in `attempts.jsonl` for the selected attempt. This is the highest recorded ordinal, including a replacement that has yet to finish. The ordered `attempts` column also retains earlier sends and their costs. Published JSONL files can lag an interrupted run. In a mixed export, select the desired `row_kind` before counting.
+**Each API cell has one row.** Cells omitted from a later study revision, explicit skips, unsupported conditions, pending sends, refusals and incomplete answers all retain their row. Join `run_id` and `job_id` to `results.jsonl`. Join the nullable `attempt_id` to the same job in `attempts.jsonl` for the selected attempt. This is the highest recorded ordinal, including a replacement that has yet to finish. The ordered `attempts` column also retains earlier sends and their costs. Published JSONL files can lag an interrupted run. In a mixed export, select the desired `row_kind` before counting.
 
 ## File conventions
 
@@ -134,7 +134,7 @@ The result JSONL carries the same selected-attempt difference and precision. Its
 | `repetition_index` | Integer | One-based repetition in the study coordinate. |
 | `search_requested`, `search_observed` | Flag, text | Assigned search condition and evidence of tool use in the receipt. |
 | `reasoning_requested`, `reasoning_condition`, `echoed_effort`, `reasoning_observed` | Flag, text, text, text | Explicit binary assignment, saved condition (on, off or provider_default), returned effort and observed reasoning use. An omitted assignment has a null flag. |
-| `status`, `finish_reason`, `reason`, `error_class` | Text | Normalized cell outcome, provider finish reason, outcome explanation and error classification. Correctness is assessed by the study. |
+| `status`, `finish_reason`, `reason`, `error_class` | Text | Normalized cell outcome, provider finish reason, outcome explanation and error classification. `skipped` marks a study exclusion. An unsent `unsupported` match references the earlier rejection in this campaign. Legacy rows may have been withheld by earlier rules. |
 
 ### Reported errors (schema 7)
 
@@ -217,7 +217,7 @@ Media fields and the Brave image proxy identify image assets. An unrecognized fi
 | Columns in file order | Type | Meaning and source |
 | --- | --- | --- |
 | `variant`, `tags` | Text, list | Optional study labels. |
-| `admission_capability`, `capability`, `capability_reason` | Text | Original and current capability dispositions and the active mapping's explanation. |
+| `admission_capability`, `capability`, `capability_reason` | Text | Original and current capability dispositions and the active mapping's explanation. An `unverified` capability can have an answer or an error. Use `status` and `attempt_id` to identify the outcome. |
 | `generation`, `generation_policy` | JSON | Frozen controls and their effective values, origins and defaults. |
 | `request_timeout_seconds`, `transport_timeout_seconds`, `worker_timeout_seconds`, `timeout_basis` | Integers, then JSON | Requested deadline, duration passed to the SDK, worker cutoff with grace period and sizing basis. Older receipts can omit the transport deadline. |
 | `endpoint`, `api_version`, `requested_region`, `served_region` | Text | Configured API endpoint, version and region followed by the observed region. |
