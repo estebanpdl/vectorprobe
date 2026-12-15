@@ -255,7 +255,7 @@ def _gateway_targets(study, admitted):
             selected[target.model] = prior, zdr, inherited, {"origin": "inherited", "retrieved_at": stamp}
             continue
         if not route and not zdr and not rows:
-            stamp = catalog.get("empty_models", {}).get(target.model, catalog["retrieved_at"])
+            stamp = listing.unavailable_at(target.model) or catalog["retrieved_at"]
             source = gateway_catalog.snapshot_source({"sources": catalog.get("sources"), "retrieved_at": stamp})
             selected[target.model] = source, False, None, listing.reference()
             continue

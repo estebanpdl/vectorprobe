@@ -150,6 +150,8 @@ class SharedCatalogTests(StudyCase):
         mixed[INDEX].extend(data[INDEX])
         catalog.refresh(fetch=mixed.__getitem__)
         self.assertEqual(current_snapshot().data["empty_models"], confirmed)
+        catalog.refresh(fetch=listing_for(OTHER).__getitem__)
+        self.assertEqual(current_snapshot().data["empty_models"], confirmed)
         refresh(MODEL)
         self.assertEqual(current_snapshot().data["empty_models"], {})
         self.assertIn(MODEL, current_snapshot().data["models"])
@@ -165,7 +167,7 @@ class SharedCatalogTests(StudyCase):
         cfg = STUDY.replace(MODEL, model)
         study = self.study(cfg)
         for origin in ("bundled", "sidecar"):
-            with self.subTest(source=origin):
+            with self.subTest(source=origin), patch.object(protection, "home_path", return_value=self.home / origin):
                 if origin == "sidecar":
                     catalog.sidecar(self.path).write_bytes(bundled.read_bytes())
                 catalog.refresh(fetch=public_listing().__getitem__)
@@ -179,9 +181,49 @@ class SharedCatalogTests(StudyCase):
                 self.assertTrue(fresh["gateway_unlisted"])
                 self.assertNotIn("gateway_endpoint", fresh)
                 self.assertNotIn("gateway_pool", fresh)
+                catalog.refresh(fetch=public_listing().__getitem__)
+                omitted = compile_plan(study).cells[0].request
+                self.assertEqual(omitted["gateway_catalog"], current_snapshot().reference())
+                self.assertIsNone(omitted["route"])
                 with self.assertRaises(catalog.RouteError):
                     compile_plan(self.study(cfg + f'[providers.openrouter.model_settings."{model}"]\nroute="orchard"\n'))
                 self.write(cfg)
+                refresh(model)
+                self.assertIsNotNone(compile_plan(study).cells[0].request["route"])
+
+    def test_delisting_blocks_old_routes_until_a_positive_listing_returns(self):
+        original, _ = refresh(MODEL)
+        old = catalog.sidecar(self.path)
+        old.write_bytes(original.read_bytes())
+        study = self.study(STUDY)
+        self.assertIsNotNone(compile_plan(study).cells[0].request["route"])
+        _, dropped = catalog.refresh(fetch=listing_for(OTHER).__getitem__)
+        when = dropped["retrieved_at"]
+        self.assertEqual(dropped["delisted_models"], {MODEL: when})
+        self.assertEqual(dropped["empty_models"], {})
+        self.assertIsNone(compile_plan(study).cells[0].request["route"])
+        old.unlink()
+        with patch.object(catalog, "BUNDLED", original):
+            catalog.refresh(fetch=listing_for(OTHER).__getitem__)
+            refresh(OTHER)
+            self.assertEqual(current_snapshot().data["delisted_models"], {MODEL: when})
+            fresh = compile_plan(study).cells[0].request
+            self.assertIsNone(fresh["route"])
+            self.assertEqual(fresh["gateway_catalog"], current_snapshot().reference())
+            catalog.refresh(fetch=public_listing().__getitem__)
+            self.assertNotIn(MODEL, current_snapshot().data["delisted_models"])
+            self.assertIsNotNone(compile_plan(study).cells[0].request["route"])
+
+    def test_complete_refresh_can_still_repair_corrupt_data_but_respects_link_checks(self):
+        broken, _ = refresh(MODEL)
+        broken.write_bytes(b"{}")
+        with self.assertRaises(StudyError):
+            refresh(OTHER)
+        replaced, _ = catalog.refresh(fetch=listing_for(OTHER).__getitem__)
+        self.assertIn(OTHER, current_snapshot().data["models"])
+        os.link(replaced, self.root / "alias")
+        with self.assertRaisesRegex(StudyError, "link count is unsafe"):
+            catalog.refresh(fetch=public_listing().__getitem__)
 
     def test_all_failed_is_nonzero_with_complete_json_and_a_bounded_console_summary(self):
         data = public_listing()
