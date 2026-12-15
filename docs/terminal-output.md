@@ -284,9 +284,12 @@ of `store` or `missing`.
 
 ### Refresh public model data
 
-`refresh-models` requires network access and literal OpenRouter model IDs in
-the study. This example uses simulated public responses. The snapshot holds
-the full listing, prices and endpoint facts.
+Run `refresh-models` with a study to update its OpenRouter models or without
+one to request all public text models. Both forms need network access.
+The counts cover the models and endpoints fetched in this invocation.
+The [shared snapshot](knowledge-store.md) also retains other models after a
+targeted update. This example uses simulated public responses and abbreviates
+the home directory as `~`.
 
 ```text
 $ vectorprobe refresh-models models.toml
@@ -298,7 +301,7 @@ OpenRouter catalog
 
   Models     1
   Endpoints  3
-  Retrieved  2026-12-14T21:44:22+00:00
+  Retrieved  2026-12-14T21:44:22.184321+00:00
 
-  Snapshot   models.openrouter.json
+  Snapshot   ~/.vectorprobe/knowledge/catalog/openrouter-20261214T214422.184321Z.json
 ```

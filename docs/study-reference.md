@@ -441,7 +441,7 @@ A missing rate can leave an estimate incomplete or a receipt partly priced. `vec
 
 | Change | Action |
 | --- | --- |
-| Add an OpenRouter model or select a tag absent from local data | Use `vectorprobe refresh-models study.toml` to fetch public model, endpoint and ZDR metadata for the listed OpenRouter models. It writes `study.openrouter.json` beside `study.toml`. Other TOML filenames use the same stem. Without a sidecar the planner uses the bundled snapshot. An unlisted model can still run unpinned when strict ZDR is off. |
+| Add an OpenRouter model or select a tag absent from local data | Use `vectorprobe refresh-models study.toml` to update the [shared catalog](knowledge-store.md) for the listed OpenRouter models. The command leaves the study directory unchanged. Existing sidecars remain readable. An unlisted model can still run unpinned when strict ZDR is off. |
 | Require native search or ZDR with incomplete endpoint facts | Native search can be attempted with a warning. Strict ZDR requires a listed compliant endpoint. Refresh the snapshot to obtain newer evidence. |
 | Change Exa mode, result count, tool-call limits or generation values | Validate against the existing snapshot. These values alone require no refresh. Use a fresh `run.key` to repeat an already admitted coordinate with a changed effective request. The saved wire remains the basis for reviewing earlier results. |
 | Change a prompt, its language or labels, the system prompt, endpoint pin or strict ZDR for an existing cell | Use a new `run.key` for the changed design. Switching transport also needs a fresh key or output directory. |

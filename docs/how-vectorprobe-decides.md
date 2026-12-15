@@ -15,8 +15,9 @@ prediction. Only a received message can appear after `provider said:`.
    existing mappings. Its date does not certify a fresh check of every source.
    Within a provider, patterns match from the start of the model ID in file
    order. Later values win and effort exclusions accumulate.
-3. For OpenRouter, the planner uses the study's local endpoint snapshot or the
-   bundled listing. An exact tag wins over a unique literal prefix. A bad or
+3. For OpenRouter, the planner looks up each model in the [shared catalog](knowledge-store.md).
+   It can also read an existing study snapshot or the bundled baseline.
+   An exact tag wins over a unique literal prefix. A bad or
    ambiguous pin fails validation. A new model can run unpinned unless strict
    ZDR is required. Check the served endpoint in the receipt.
 4. Each adapter translates the request into API fields. Missing required input,
