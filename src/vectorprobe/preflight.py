@@ -143,6 +143,22 @@ def group_issue(groups, request, language, status, reason, *, code=None, paramet
     group["count"] = group.get("count", 0) + 1
 
 
+def groups_by_cause(unavailable):
+    """Roll up skipped cells without treating unrelated settings as causes."""
+    groups = {}
+    for item in unavailable:
+        cause = {axis: item["condition"][axis] for axis in item["cause_axis"]}
+        identity = dict(provider=item["provider"], model=item["model"], status=item["status"], cause=cause)
+        # Without an identified setting, only identical diagnostics establish a match.
+        key = encode(identity), None if cause else item["reason"]
+        group = groups.setdefault(key, dict(**identity, reasons=[], count=0))
+        group["count"] += item["count"]
+        if item["reason"] not in group["reasons"]:
+            group["reasons"].append(item["reason"])
+    # Keep study order for equally large groups within each status.
+    return sorted(groups.values(), key=lambda g: (g["status"] == "unverified", -g["count"]))
+
+
 def proposal_report(command, plan, view):
     study = plan.study
     coordinates = {c.admission.coordinate for c in plan.cells}
@@ -169,6 +185,7 @@ def proposal_report(command, plan, view):
         capabilities={s: coverage[s] for s in ("supported", "unsupported", "unverified")},
         locations=[dict(profile=p, status=s, count=n) for (p, s), n in locations.items()],
         unavailable=list(unavailable.values()),
+        groups_by_cause=groups_by_cause(unavailable.values()),
         eligible_calls=sum(c.admission.capability == "supported" for c in view.additions),
     )
     if command != "validate":
