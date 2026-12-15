@@ -1,12 +1,12 @@
 """OpenRouter server-tool settings, endpoint capabilities and saved request evidence."""
 
 from ...configuration.schema import StudyError, integer, text
+from ...model_metadata.rules import resolve
 
 
 TOOL = "openrouter:web_search"
 FIELDS = ("engine", "mode", "max_results", "max_uses", "max_tool_calls")
 EXA_MODES = {"instant", "fast", "auto", "deep-lite", "deep", "deep-reasoning"}
-NATIVE_MODEL_FAMILIES = {"openai", "anthropic", "google", "x-ai", "perplexity"}
 
 
 def validate_options(options, where):
@@ -53,21 +53,21 @@ def recorded_settings(wire):
     return {key: options.get(key, "provider default") for key in FIELDS}
 
 
-def native_support(facts, model):
-    advertised = facts.get("native_web_search")
+def native_support(facts, model, override=None):
+    advertised = (facts or {}).get("native_web_search")
     if type(advertised) is bool:
         return advertised
     # Earlier snapshots did not preserve native_tools. The documented family
     # list rules out other models but cannot prove eligibility for a specific pin.
-    if model.partition("/")[0] not in NATIVE_MODEL_FAMILIES or model.startswith("openai/gpt-4o"):
+    if not resolve("openrouter", model, override).get("native_search"):
         return False
     return None
 
 
-def check_native(facts, model, options):
+def check_native(facts, model, options, override=None):
     if options.get("engine") != "native":
         return
-    support = native_support(facts, model)
+    support = native_support(facts, model, override)
     if support is False:
         raise StudyError("The selected endpoint does not support native web search")
     if support is None:

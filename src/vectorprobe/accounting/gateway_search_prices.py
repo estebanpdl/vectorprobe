@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from ..providers.openrouter.search import native_support, saved_options
+from ..model_metadata.rules import resolve
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ def search_price(request, entry, *, reported_engine=None):
     engine = reported_engine or pinned
     issues = []
     if not engine:
-        support = native_support(facts, request["model"])
+        support = native_support(facts, request["model"], request.get("model_rules"))
         engine = {True: "native", False: "exa", None: None}[support]
     if not pinned:
         issues.append("search engine is selected by gateway policy")
@@ -34,12 +35,12 @@ def search_price(request, entry, *, reported_engine=None):
     results = options.get("max_results")
     tariff = entry.get("openrouter_search")
     if engine == "native":
-        if request["model"].partition("/")[0] != "anthropic":
+        if not resolve("openrouter", request["model"], request.get("model_rules")).get("native_max_uses"):
             issues.append("native provider does not enforce max_uses")
         # The endpoint listing can publish its own search-unit rate. Native
         # tool execution and billing units vary across model providers.
         native_rate = facts.get("published_prices", {}).get("web_search") if tariff else None
-        if native_support(facts, request["model"]) is not True:
+        if native_support(facts, request["model"], request.get("model_rules")) is not True:
             issues.append("native search billing is unverified for the selected endpoint")
         return SearchPrice(engine, native_rate, uses=uses, issues=tuple(issues))
     if engine != "exa":

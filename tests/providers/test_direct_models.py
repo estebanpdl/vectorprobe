@@ -59,7 +59,7 @@ class DirectModelTests(StudyCase):
             self.assertEqual((wire["model"], settings["max_tokens"], settings["top_p"]), ("some-future-id", 43, 0.5))
             self.assertNotIn("reasoning_effort", wire)
 
-    def test_documented_invalid_controls_fail_before_any_send(self):
+    def test_model_restrictions_are_advisory_but_malformed_controls_still_fail(self):
         cases = [("openai", "gpt-6.2-sol", {"temperature": 0}),
                  ("openai", "gpt-4o-mini", {"reasoning_effort": "high"}),
                  ("openai", "gpt-6.2-astra", {"reasoning_effort": "none"}),
@@ -69,13 +69,16 @@ class DirectModelTests(StudyCase):
                  ("gemini", "gemini-3.1-pro-preview", {"thinking_level": "minimal"}),
                  ("gemini", "gemini-2.5-pro", {"thinking_budget": 0}),
                  ("gemini", "gemini-2.5-flash-lite", {"thinking_budget": 128}),
-                 ("gemini", "gemini-4-carbon", {"thinking_level": "high", "thinking_budget": 800}),
                  ("xai", "grok-4.7", {"reasoning_effort": "none"}),
                  ("xai", "grok-4.5", {"reasoning_effort": "xhigh"}),
                  ("mistral", "mistral-future", {"reasoning_effort": "high"})]
         for p, m, extra in cases:
-            with self.subTest(model=m, extra=extra), self.assertRaises(StudyError):
-                prepare(request(p, model=m, generation={"max_output_tokens": 43, **extra}))
+            with self.subTest(model=m, extra=extra):
+                req = request(p, model=m, generation={"max_output_tokens": 43, **extra})
+                self.assertTrue(prepare(req)[1])
+                self.assertTrue(fixture_wire(req))
+        with self.assertRaisesRegex(StudyError, "Select one"):
+            prepare(request("gemini", model="gemini-4-carbon", generation={"thinking_level": "high", "thinking_budget": 800}))
         self.assertEqual(fixture_wire(request("openai", model="gpt-6-luna", generation={"temperature": 0.5, "reasoning_effort": "none"}))["temperature"], 0.5)
         self.assertEqual(fixture_wire(request("xai", model="grok-4.7", generation={"reasoning_effort": "xhigh"}))["reasoning_effort"], "EFFORT_XHIGH")
 

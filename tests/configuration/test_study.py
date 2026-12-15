@@ -32,7 +32,6 @@ reasoning_effort="none"
         cases = [
             ("mistral", "mistral-small-2603", "off", 'reasoning_effort="high"'),
             ("openai", "gpt-6-luna", "on", 'reasoning_effort="none"'),
-            ("mistral", "mistral-small-2603", "on", 'reasoning_effort="low"'),
             ("gemini", "gemini-4-argon", "off", 'thinking_level="minimal"'),
             ("gemini", "gemini-2.5-flash", "off", "thinking_budget=-1"),
             ("gemini", "gemini-2.5-flash", "on", "thinking_budget=0"),

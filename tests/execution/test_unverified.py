@@ -44,6 +44,7 @@ class UnverifiedTests(StudyCase):
             self.assertEqual(report["unavailable"], [])
             self.assertEqual(report["groups_by_cause"], [])
             self.assertEqual({g["condition"]["reasoning"] for g in report["unconfirmed"]}, {"on", "off"})
+            self.assertTrue(all(g["source"].startswith("https://") and g["date"] for g in report["unconfirmed"]))
             if verb == "estimate":
                 self.assertEqual(report["pricing"]["selected"]["calls"], 2)
         message = '  Unsupported reasoning_effort  "none"\nDétail\u00a0— 試験  '
@@ -101,7 +102,19 @@ class UnverifiedTests(StudyCase):
         grown = compile_plan(self.study(STUDY + "repetitions=3"))
         text = self.cli("estimate")
         self.assertIn("1 cell will be attempted", text)
-        self.assertEqual(sum(preview(grown).dispatchable(c) for c in preview(grown).additions), 1)
+        view = preview(grown)
+        self.assertEqual(sum(view.dispatchable(c) for c in view.additions), 1)
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()), forbid_provider_key_reads():
+            exit_code = main(["resume", str(directory), "--retry-unsupported"], transport=fake_transport)
+        self.assertEqual(exit_code, 1)
+        self.assertIn("after earlier capability rejections", out.getvalue())
+        summary = json.loads((directory / "resume.summary.json").read_bytes())
+        self.assertEqual(summary["results"]["counts"], {"received_error": 2, "answered": 2})
+        retried = records(directory, "attempts.jsonl")
+        self.assertEqual(len(retried), 5)
+        linked = [r for r in retried if r["resend_of_attempt_id"]]
+        self.assertEqual([r["resend_of_attempt_id"] for r in linked], [first["attempt_id"]])
+        self.assertEqual(len(preview(grown).rejections.rejected), 0)
         fresh = compile_plan(self.study(STUDY + 'key="fresh"'))
         self.assertEqual(publish(fresh, fake_transport, silent), {"answered": 2})
 
@@ -124,7 +137,7 @@ class UnverifiedTests(StudyCase):
                          [c.admission.job_id for c in prior.cells])
 
     def test_unknown_gateway_switch_and_mandatory_reasoning_in_a_fallback_pool(self):
-        for meta, expected in (({}, {"answered": 2}), ({"mandatory": True}, {"answered": 1, "unsupported": 1})):
+        for meta, expected in (({}, {"answered": 2}), ({"mandatory": True}, {"answered": 2})):
             with self.subTest(metadata=meta):
                 tag = endpoint(PREFERRED, "Vendor A", reasoning=meta)
                 entry = dict(input=["text"], output=["text"], source="https://example.org", endpoints=[tag])
@@ -139,7 +152,8 @@ class UnverifiedTests(StudyCase):
                     self.assertEqual([c.args[0]["reasoning"] for c in send.call_args_list],
                                      [{"enabled": False}, {"enabled": True}])
                 else:
-                    self.assertIsNone(plan.cells[0].request["wire"])
+                    self.assertEqual(plan.cells[0].admission.capability, "unverified")
+                    self.assertEqual(plan.cells[0].request["wire"]["reasoning"], {"enabled": False})
 
     def test_unknown_model_still_needs_required_fields_and_respects_a_scoped_control(self):
         with self.assertRaisesRegex(StudyError, "max_output_tokens"):

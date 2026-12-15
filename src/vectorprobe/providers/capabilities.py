@@ -1,13 +1,14 @@
 """Versioned qualification of direct request shapes against offline fixtures."""
 
 from .openrouter import catalog as gateway_catalog, search as gateway_search
-from ..model_metadata.family_rules import check_generation
+from ..model_metadata.family_rules import check_generation, generation_warning
+from ..model_metadata.rules import catalog, for_request
 from ..planning.request_policy import effective_generation
 from ..configuration.schema import StudyError
 from ..configuration.search_locations import qualification
 from ..configuration.settings import ENDPOINTS
 
-MATRIX_VERSION = "2026-12-15.1"
+MATRIX_VERSION = catalog()["version"]
 ANTHROPIC_SEARCH = "web_search_20250305"
 DIRECT_MAPPING = "The direct mapping requires its default endpoint, API version and route"
 LEGACY_OPENAI = "openai-responses-fixture/1"
@@ -18,17 +19,6 @@ ADAPTERS = {
     "xai": "xai-grpc-chat/1",
     "mistral": "mistral-conversations/1",
     "openrouter": "openrouter-responses/1",
-}
-
-
-SAMPLING_CONTROLS = frozenset({"max_output_tokens", "temperature", "top_p"})
-CONTROLS = {
-    "openai": SAMPLING_CONTROLS | {"reasoning_effort"},
-    "anthropic": SAMPLING_CONTROLS | {"thinking_budget"},
-    "gemini": SAMPLING_CONTROLS | {"thinking_level", "thinking_budget"},
-    "xai": SAMPLING_CONTROLS | {"reasoning_effort"},
-    "mistral": SAMPLING_CONTROLS | {"reasoning_effort"},
-    "openrouter": SAMPLING_CONTROLS | {"reasoning_effort"},
 }
 
 
@@ -54,7 +44,7 @@ def search_tool_issue(request):
 
 def assess(request):
     provider = request["provider"]
-    if provider not in CONTROLS:
+    if provider not in ADAPTERS:
         return "unverified", "No offline mapping for this provider"
     if endpoint_conflicts(request):
         return "unsupported", DIRECT_MAPPING
@@ -69,24 +59,26 @@ def assess(request):
         check_generation(provider, request["model"], generation)
     except StudyError as exc:
         return "unsupported", str(exc)
-    unverified = sorted(generation.keys() - CONTROLS[provider])
-    if unverified:
-        return "unverified", "Generation settings outside the fixture matrix: " + ", ".join(unverified)
+    rules = for_request(request)
+    unverified = sorted(generation.keys() - set(rules["controls"]))
     if provider == "openrouter":
         try:
             gateway_search.validate_options(request.get("search_options", {}), "search")
             facts = gateway_catalog.request_endpoint(request)
         except StudyError as exc:
             return "unsupported", str(exc)
-        if request["web_search"]:
-            if issue := gateway_search.check_native(facts, request["model"], request.get("search_options", {})):
-                return "unverified", issue
+        if issue := gateway_catalog.endpoint_warning(request, facts):
+            return "unverified", issue
     if issue := search_tool_issue(request):
         return "unsupported", issue
+    if unverified:
+        return "unverified", "Unconfirmed generation controls: " + ", ".join(unverified)
     if location:
         return location
     if eligibility:
         return eligibility["status"], eligibility["reason"]
+    if warning := generation_warning(rules, generation, request.get("reasoning", {}).get("effective_enabled")):
+        return "unverified", warning
     return "supported", "Request mapping qualified with offline fixtures"
 
 

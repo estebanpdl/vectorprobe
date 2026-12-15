@@ -113,9 +113,8 @@ class BeamTests(StudyCase):
         at_limit = req | {"generation": {"max_output_tokens": maximum}}
         self.assertEqual(prepare(at_limit)[1]["max_output_tokens"], maximum)
         above_limit = req | {"generation": {"max_output_tokens": maximum + 1}}
-        self.assertEqual(assess(above_limit)[0], "unsupported")
-        with self.assertRaisesRegex(StudyError, str(maximum)):
-            prepare(above_limit)
+        self.assertEqual(assess(above_limit)[0], "unverified")
+        self.assertEqual(prepare(above_limit)[1]["max_output_tokens"], maximum + 1)
 
     def test_beam_prices_only_the_qualified_endpoint(self):
         current = load_catalog()

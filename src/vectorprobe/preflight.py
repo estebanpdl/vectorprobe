@@ -138,6 +138,8 @@ def group_issue(groups, request, language, status, reason, *, code=None, paramet
             item.update(condition=condition, cause_axis=axes)
         if status in UNAVAILABLE:
             item["location"] = condition["location"]
+        if status == "unverified" and (policy := request.get("reasoning", {})).get("source"):
+            item.update(source=policy["source"], date=policy.get("date"))
     key = encode(item)
     group = groups.setdefault(key, item)
     group["count"] = group.get("count", 0) + 1
@@ -185,7 +187,8 @@ def proposal_report(command, plan, view):
                     reasoning_conditions=len(study.reasoning)),
         comparison=dict(matched=view.comparison.matched, kept=view.comparison.kept, new=len(view.additions),
                         upgrades=len(view.upgrades), existing_search_off=existing[False], existing_search_on=existing[True]),
-        capabilities={s: coverage[s] for s in ("supported", "unsupported", "unverified")},
+        capabilities={s: coverage[s] for s in ("supported", "unsupported", "unverified", "skipped")
+                      if s != "skipped" or coverage[s]},
         locations=[dict(profile=p, status=s, count=n) for (p, s), n in locations.items()],
         unavailable=list(unavailable.values()),
         unconfirmed=list(unconfirmed.values()),
@@ -210,7 +213,10 @@ def resume_report(campaign, counts, resend, outstanding, items, budget, balance)
     manifest = campaign.manifest
     data = _base("resume", manifest["study_id"], manifest["run_id"], manifest["transport_mode"],
                  (req for _, req, _ in items))
-    selected = sum(counts.values()) if resend else 0
+    selected = (counts["resend_outcome_unknown"] + counts["resend_received_error"] if resend else 0)
+    selected += counts["retry_unsupported"]
+    if counts["retry_unsupported"]:
+        data["retry_unsupported"] = counts["retry_unsupported"]
     data.update(revision=campaign.revision, eligible_calls=len(items), outstanding=outstanding,
                 replacements=dict(outcome_unknown=counts["resend_outcome_unknown"],
                                   transient_received_error=counts["resend_received_error"], selected=selected))

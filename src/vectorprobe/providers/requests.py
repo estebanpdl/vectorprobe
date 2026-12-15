@@ -62,7 +62,9 @@ def prepare(request, *, check_matrix=True):
                           **({"tools": [{"type": "web_search"}]} if search else {})}
     if provider == "openrouter":
         facts = gateway_catalog.request_endpoint(request)
-        routing = {"only": [facts["tag"]], "allow_fallbacks": False, "require_parameters": True}
+        routing = {"allow_fallbacks": request.get("gateway_defaults", False), "require_parameters": True}
+        if facts:
+            routing["only"] = [facts["tag"]]
         if "gateway_pool" in request:
             pool = [endpoint["tag"] for endpoint in request["gateway_pool"]]
             if not pool or pool[0] != facts["tag"] or len(pool) != len(set(pool)):

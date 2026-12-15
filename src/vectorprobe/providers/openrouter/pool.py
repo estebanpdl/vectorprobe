@@ -3,6 +3,7 @@
 from . import catalog as gateway_catalog, search as gateway_search
 from ...planning.request_policy import admission_policy, effective_generation
 from ...configuration.schema import StudyError
+from ...model_metadata.rules import for_request
 from ...configuration.search_locations import gateway_issue
 
 
@@ -32,14 +33,15 @@ def _qualify_endpoint(request, facts, assignment, scoped):
         profiles = [location["fields"]] if location.get("fields") else location.get("paired_profiles")
         if profiles and (issue := gateway_issue(request, facts, profiles)):
             uncertainty = issue[1]
-        uncertainty = gateway_search.check_native(facts, model, options) or uncertainty
+        override = request.get("model_rules")
+        uncertainty = gateway_search.check_native(facts, model, options, override) or uncertainty
         engine = options.get("engine")
         if engine is None and {"mode", "max_uses", "max_results"} & options.keys():
-            engine = {True: "native", False: "exa"}.get(gateway_search.native_support(facts, model))
+            engine = {True: "native", False: "exa"}.get(gateway_search.native_support(facts, model, override))
             if engine is None:
                 uncertainty = "search engine for the requested controls is unverified"
         if engine == "native" and ("mode" in options or "max_results" in options
-                                   or ("max_uses" in options and not model.startswith("anthropic/"))):
+                                   or ("max_uses" in options and not for_request(request).get("native_max_uses"))):
             raise StudyError("native search cannot enforce the requested search controls")
     candidate = request | {"route": facts["tag"], "gateway_endpoint": facts}
     policy = admission_policy(candidate, assignment, {}, scoped=scoped)["reasoning"]
@@ -61,7 +63,6 @@ def qualify_pool(request, catalog, assignment, *, scoped=None):
     model, preferred = request["model"], request.get("route")
     rows = catalog["models"].get(model, {}).get("endpoints", [])
     allowed, considered = [], []
-    preferred_issue = "preferred endpoint is unavailable"
     for row in sorted(rows, key=lambda r: (r["tag"] != preferred, r["tag"])):
         tag = row["tag"]
         facts = gateway_catalog.dated_endpoint(catalog, model, row)
@@ -81,10 +82,13 @@ def qualify_pool(request, catalog, assignment, *, scoped=None):
                 if uncertainty:
                     request["reasoning"].setdefault("eligibility", {"status": "unverified", "reason": uncertainty})
         if reason and tag == preferred:
-            preferred_issue = reason
+            # Structural validity and any ZDR requirement were checked at selection.
+            # A capability warning must not remove the requested endpoint.
+            request["reasoning"].setdefault("eligibility", {"status": "unverified", "reason": reason})
+            allowed.append(facts)
+            reason = None
         considered.append({"tag": tag, "precision": precision, "precision_source": source,
                            "disposition": reason or ("preferred" if tag == preferred else "alternate")})
     if not allowed or allowed[0]["tag"] != preferred:
-        request["reasoning"]["eligibility"] = {"status": "unsupported", "reason": preferred_issue}
-        allowed = []
+        raise StudyError(f"Missing preferred endpoint {preferred} for {model}")
     request.update(gateway_pool=allowed, gateway_candidates=considered)

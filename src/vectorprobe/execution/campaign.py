@@ -248,7 +248,8 @@ def compare(plan: Plan, campaign: Campaign, db=None, *, budget=None) -> Preview:
         if job is None and legacy_grok and cell.request["provider"] == "xai" and cell.request["model"] == "grok-4.3":
             raise StudyError("This campaign contains Grok 4.3 with legacy EFFORT_NONE. Use a new run key for new Grok 4.3 cells.")
         if (mode == "direct" and plan.study.transport is None and not isinstance(cell.admission.coordinate, ReasoningCoordinate)
-                and "eligibility" not in cell.request.get("reasoning", {}) and not qualification(cell.request)
+                and "study_skip" not in cell.request and "eligibility" not in cell.request.get("reasoning", {})
+                and not qualification(cell.request)
                 and not (plan.study.search_location and cell.request["web_search"])):
             status, reason = planner.assess(cell.request)
             if status == "unsupported":

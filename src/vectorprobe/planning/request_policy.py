@@ -1,11 +1,12 @@
 """Freeze effective generation controls, capture options and transport policy at admission."""
 
-from ..model_metadata.reasoning_modes import DATE, SOURCES, model_modes
+from ..model_metadata.reasoning_modes import model_modes
+from ..model_metadata.rules import for_request
 from ..configuration.schema import StudyError
 
 
 REQUIRED = "api-required, set to model maximum"
-MINIMAL_SEARCH_CONFLICT = "Responses web search is unavailable at GPT-5 minimal reasoning effort"
+SEARCH_EFFORT_WARNING = "web search may be rejected at the requested reasoning effort"
 MANUAL_SOURCE = "https://platform.claude.com/docs/en/build-with-claude/extended-thinking"
 WORKER_GRACE = 30
 # Keep whole seconds representable by Windows socket polling and millisecond SDK options.
@@ -40,7 +41,7 @@ def _timeout(request, entry, generation, enabled, explicit):
         tool_limit = request["search_options"].get("max_uses") if search else 0
         if search and request["provider"] == "openrouter":
             options = request["search_options"]
-            if options.get("engine") == "native" and not request["model"].startswith("anthropic/"):
+            if options.get("engine") == "native" and not for_request(request).get("native_max_uses"):
                 tool_limit = None
             steps = options.get("max_tool_calls")
             if steps is not None:
@@ -67,15 +68,13 @@ def _required_output(request, entry, generation, origins):
                              "in TOML because this operation has no dated output maximum.")
         generation["max_output_tokens"] = limit
         origins["max_output_tokens"] = REQUIRED
-    elif limit and generation["max_output_tokens"] > limit:
-        raise StudyError(f"{request['model']}: max_output_tokens exceeds the dated Messages maximum of {limit}")
 
 
-def _manual_budget(model, generation, origins):
+def _manual_budget(model, generation, origins, rules):
     maximum = generation["max_output_tokens"] - 1
     value = generation.get("thinking_budget")
     if value is None:
-        if not model.startswith(("claude-haiku-4-5", "claude-opus-4-5", "claude-sonnet-4-5")):
+        if not rules.get("manual_max"):
             raise StudyError(f"{model}: Messages thinking.budget_tokens has no qualified maximum. "
                              "Set generation.thinking_budget in TOML.")
         value = maximum
@@ -108,70 +107,64 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
     generation = request["generation"].copy()
     origins = dict.fromkeys(generation, "explicit TOML")
     facts = request.get("gateway_endpoint") or {}
-    modes = model_modes(provider, model, facts, web_search=request["web_search"])
+    rules = for_request(request)
+    modes = model_modes(provider, model, facts, web_search=request["web_search"], override=request.get("model_rules"))
     default = {"enabled": modes.default_enabled, "effort": modes.default_effort,
                "model": model, "api_version": request["api_version"], "endpoint": request["endpoint"],
-               "route": request.get("route"), "date": facts.get("retrieved_at", DATE)[:10],
-               "source": facts.get("source", modes.default_source or SOURCES[provider])}
+               "route": request.get("route"), "date": facts.get("retrieved_at", rules["date"])[:10],
+               "source": facts.get("source", rules["source"])}
     scoped = scoped or {}
     action = modes.action(assignment, scoped)
     enabled = modes.default_enabled if assignment is None else assignment
-    uncertain = action == "unverified"
-    if uncertain:
-        action = _generic_action(provider, assignment, generation)
+    if request.get("model_rules"):
+        default.update(source=request["model_rules"].get("source", "study TOML"), date=rules["date"])
+    uncertain = action in {"unverified", "unsupported"}
     issue = None
     if action == "unsupported":
-        detail = "default-effort enablement" if assignment else "disabled mode"
-        issue = (action, f"{model}: {detail} is {action} on this endpoint")
-        if assignment and modes.default_effort == "none":
-            issue = (action, f"{model} defaults to none. Enabling reasoning requires an explicit non-default effort.")
-    if provider == "anthropic" and not issue:
+        issue = f"reasoning {'on' if assignment else 'off'} may be rejected on this endpoint"
+    if uncertain:
+        action = _generic_action(provider, assignment, generation)
+    if provider == "anthropic":
         _required_output(request, entry, generation, origins)
-    if assignment is not None and not issue:
-        if uncertain:
-            # A supplied on value need only enable reasoning when no default is known.
-            effort = generation.get("reasoning_effort")
-            conflict = None
-            if ((effort is not None and (effort != "none") != assignment)
-                    or ("thinking_budget" in generation and (generation["thinking_budget"] != 0) != assignment)
-                    or ("thinking_level" in generation and not assignment)):
-                conflict = "Generation settings conflict with the reasoning assignment"
-        else:
-            conflict = modes.conflict(generation, provider, assignment, action, scoped)
-        if conflict:
-            issue = ("unsupported", conflict)
+        if entry.get("output_limit") and generation["max_output_tokens"] > entry["output_limit"]:
+            issue = "max_output_tokens exceeds the listed model maximum"
+    if assignment is not None:
+        effort = generation.get("reasoning_effort")
+        if ((effort is not None and (effort != "none") != assignment)
+                or ("thinking_budget" in generation and (generation["thinking_budget"] != 0) != assignment)
+                or ("thinking_level" in generation and not assignment)):
+            raise StudyError(f"{model}: generation settings conflict with the reasoning assignment")
+        if not uncertain:
+            issue = issue or modes.conflict(generation, provider, assignment, action, scoped)
     if assignment is None:
         if "reasoning_effort" in generation:
             enabled = generation["reasoning_effort"] != "none"
         if "thinking_budget" in generation:
             enabled = generation["thinking_budget"] != 0
-            if provider == "anthropic" and modes.on == "manual":
+            if provider == "anthropic":
                 action = "manual"
         if "thinking_level" in generation:
             enabled = True
-    if (provider == "openai" and (model == "gpt-5" or model.startswith("gpt-5-"))
-            and request["web_search"] and generation.get("reasoning_effort") == "minimal"):
-        issue = ("unsupported", MINIMAL_SEARCH_CONFLICT)
+    if request["web_search"] and generation.get("reasoning_effort") in rules.get("search_excludes", ()):
+        issue = SEARCH_EFFORT_WARNING
     if action == "none":
         generation.setdefault("reasoning_effort", "none")
     elif action in ("dynamic", "zero"):
         generation.setdefault("thinking_budget", -1 if action == "dynamic" else 0)
     controls, capture = {}, {}
     if provider == "anthropic":
+        if "thinking_budget" in generation and enabled:
+            action = "manual"
         if action == "manual":
-            reason = _manual_budget(model, generation, origins)
+            reason = _manual_budget(model, generation, origins, rules)
             if reason:
-                issue = ("unsupported", reason)
+                issue = reason
             controls["thinking.type"] = "enabled"
-        elif "thinking_budget" in generation:
-            issue = ("unsupported", f"{model}: thinking_budget requires manual extended thinking")
         elif action in ("adaptive", "disabled", "between_tools"):
             controls["thinking.type"] = action
         elif enabled and modes.on == "adaptive":
             # The API requires a discriminator to request the default adaptive mode's display.
             controls["thinking.type"] = "adaptive"
-        if enabled and ("top_p" in generation or generation.get("temperature", 1) != 1):
-            issue = ("unsupported", "Extended thinking requires compatible Messages sampling settings")
     if action in ("gateway_enabled", "gateway_disabled") and "reasoning_effort" not in generation:
         controls["reasoning.enabled"] = action == "gateway_enabled"
     paths = {"openai": "reasoning.effort", "openrouter": "reasoning.effort", "xai": "reasoning_effort",
@@ -193,7 +186,7 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
             capture = {"thinkingConfig.includeThoughts": True}
         elif modes.visibility == "xai":
             capture = {"use_encrypted_content": True}
-        elif modes.visibility == "gateway" and model.startswith("openai/") and "reasoning" in facts.get("parameters", []):
+        elif modes.visibility == "gateway" and rules.get("capture_summary") and "reasoning" in facts.get("parameters", []):
             capture = {"reasoning.summary": "auto"}
     assignment_origin = "generic provider control" if uncertain else "documented assignment"
     for key in generation:
@@ -218,12 +211,12 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
     reasoning = {"requested": requested, "effective_enabled": enabled, "provider_default": default,
                  "controls": controls, "origins": control_origins, "capture": capture, "capture_origin": capture_origin,
                  "visibility": modes.visibility,
-                 "source": SOURCES[provider], "date": DATE}
+                 "source": default["source"], "date": default["date"]}
     generation_policy = {"effective": generation, "origins": origins,
                          "output_maximum": entry.get("output_limit"), "sources": entry.get("sources", []),
                          "retrieved": entry.get("retrieved"), "manual_budget_source": MANUAL_SOURCE if action == "manual" else None}
     if issue:
-        reasoning["eligibility"] = {"status": issue[0], "reason": issue[1]}
+        reasoning["eligibility"] = {"status": "unverified", "reason": issue}
     elif uncertain or (provider == "mistral" and modes.visibility is None and "reasoning_effort" in generation):
         reasoning["eligibility"] = {"status": "unverified", "reason": f"{model}: reasoning control not confirmed"}
     return {"reasoning": reasoning, "generation_policy": generation_policy,

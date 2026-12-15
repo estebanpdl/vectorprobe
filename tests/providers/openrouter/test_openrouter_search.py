@@ -77,7 +77,7 @@ class GatewaySearchTests(StudyCase):
                     self.assertIn("returned search engine parallel", gateway_mismatches(req, body))
         unsupported = base["gateway_endpoint"] | {"native_web_search": False}
         self.assertEqual(assess(base | {"search_options": {"engine": "native"}, "gateway_endpoint": unsupported})[0],
-                         "unsupported")
+                         "unverified")
         prior = {k: v for k, v in base["gateway_endpoint"].items() if k != "native_web_search"}
         possible = "openai/gpt-5"
         unknown = base | {"model": possible, "gateway_endpoint": prior | {"model": possible},
@@ -94,8 +94,10 @@ class GatewaySearchTests(StudyCase):
         self.assertEqual(quote(enabled, prices).expected_tool_usd, Decimal("0.013"))
         self.assertIsNone(quote(enabled, prices, gateway_credits_confirmed=True).bound)
         self.refresh(native=False)
-        with self.assertRaisesRegex(StudyError, "does not support native"):
-            compile_plan(study)
+        cell = next(c for c in compile_plan(study).cells if c.request["web_search"])
+        self.assertEqual(cell.admission.capability, "unverified")
+        self.assertIn("does not support native", cell.request["capability_reason"])
+        self.assertEqual(cell.request["wire"]["tools"][0]["parameters"]["engine"], "native")
         for options in ({"engine": "other"}, {"mode": "unknown"}, {"max_results": 26},
                         {"max_uses": False}, {"max_tool_calls": 31}, {"engine": "native", "mode": "fast"}):
             with self.subTest(options=options), self.assertRaises(StudyError):

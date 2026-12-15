@@ -54,11 +54,11 @@ class ReasoningCampaignTests(StudyCase):
             with self.assertRaisesRegex(StudyError, "distinct booleans"):
                 self.study(BASE + ROW + "\n[run]\nreasoning=" + bad)
         cases = [
-            ("openai", "gpt-4.1", {False: "supported", True: "unsupported"}),
-            ("openai", "gpt-6.2-astra", {True: "supported", False: "unsupported"}),
-            ("gemini", "gemini-3.5-flash-lite", {True: "supported", False: "unsupported"}),
-            ("mistral", "mistral-small-2603", {True: "unsupported", False: "supported"}),
-            ("xai", "grok-4.7", {True: "supported", False: "unsupported"}),
+            ("openai", "gpt-4.1", {False: "supported", True: "unverified"}),
+            ("openai", "gpt-6.2-astra", {True: "supported", False: "unverified"}),
+            ("gemini", "gemini-3.5-flash-lite", {True: "supported", False: "unverified"}),
+            ("mistral", "mistral-small-2603", {True: "unverified", False: "supported"}),
+            ("xai", "grok-4.7", {True: "supported", False: "unverified"}),
             ("xai", "future-model", {True: "unverified", False: "unverified"}),
             ("anthropic", "future-model", {True: "unverified", False: "unverified"}),
         ]
@@ -75,20 +75,20 @@ class ReasoningCampaignTests(StudyCase):
                 for row in rows:
                     mode = row["reasoning_requested"]
                     self.assertEqual(row["capability"], expected[mode])
-                    self.assertEqual(row["attempt_count"], int(expected[mode] != "unsupported"))
+                    self.assertEqual(row["attempt_count"], 1)
                     self.assertEqual(row["reasoning"]["requested"], "on" if mode else "off")
-                    if not row["attempt_count"]:
-                        self.assertEqual(row["reasoning"]["observed"], "not_applicable")
+                    self.assertEqual(row["status"], "answered")
+                    if expected[mode] == "unverified":
                         self.assertTrue(row["capability_reason"])
                 self.assertEqual(sends.call_count, sum(r["attempt_count"] for r in rows))
         cfg = study_text("openai", "gpt-6-luna", [False, True], 'transport="direct"\n[defaults.generation]\ntemperature=0.4')
         plan = compile_plan(self.study(cfg))
-        self.assertEqual([c.admission.capability for c in plan.cells], ["supported", "unsupported"])
+        self.assertEqual([c.admission.capability for c in plan.cells], ["supported", "unverified"])
         cfg = study_text("openai", "gpt-5", None,
                          'transport="direct"\nweb_search=[false,true]\n[defaults.generation]\nreasoning_effort="minimal"')
         plan = compile_plan(self.study(cfg))
-        self.assertEqual([c.admission.capability for c in plan.cells], ["supported", "unsupported"])
-        self.assertIsNone(plan.cells[1].request["wire"])
+        self.assertEqual([c.admission.capability for c in plan.cells], ["supported", "unverified"])
+        self.assertEqual(plan.cells[1].request["wire"]["reasoning"]["effort"], "minimal")
         cfg = study_text("anthropic", "claude-3-7-sonnet", [True], "[defaults.generation]\nmax_output_tokens=7000")
         with self.assertRaisesRegex(StudyError, "thinking_budget"):
             compile_plan(self.study(cfg))
@@ -113,10 +113,10 @@ class ReasoningCampaignTests(StudyCase):
         listing["endpoints"] = [shared]
         sidecar(self.path).write_text(json.dumps(db), encoding="utf-8")
         plan = compile_plan(self.study(case))
-        self.assertEqual([c.admission.capability for c in plan.cells if c.request["web_search"]], ["unsupported"] * 2)
+        self.assertEqual([c.admission.capability for c in plan.cells if c.request["web_search"]], ["unverified"] * 2)
         send = Mock(side_effect=fake_transport)
         publish(plan, send, silent)
-        self.assertEqual(send.call_count, 2)
+        self.assertEqual(send.call_count, 4)
         self.assertEqual(len(records(plan.study.output / plan.run_id)), 4)
 
     def seed_legacy(self, provider, model):

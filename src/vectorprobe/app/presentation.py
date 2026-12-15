@@ -25,16 +25,18 @@ OUTCOMES = {
     "received_error": Outcome("✕", "Error", "red", 3),
     "unverified": Outcome("?", "Not sent · unverified", "gray", 1),
     "unsupported": Outcome("–", "Not sent · unsupported", "gray", 1),
+    "skipped": Outcome("–", "Skipped by study", "gray", 1),
 }
 OTHER_OUTCOME = Outcome("○", "Other outcome", "gray", 1)
 OBSERVER_OUTCOMES = {"answer": "Answer", "refusal": "Refusal", "no_answer": "No answer"}
-NOT_SENT = {"unverified", "unsupported"}
+NOT_SENT = {"unverified", "unsupported", "skipped"}
 COUNT_LABELS = {
     "answered": "answered",
     "incomplete": "incomplete",
     "received_error": "errors",
     "unverified": "not sent (unverified)",
     "unsupported": "not sent (unsupported)",
+    "skipped": "skipped by study",
 }
 SOURCE_CAVEAT = ("Citation evidence varies by provider, so cited shares cannot be compared across providers. "
                  "Gemini grounding URLs are redirects.")

@@ -39,11 +39,15 @@ class ReasoningProviderTests(StudyCase):
                 with self.subTest(provider=provider, coordinate=coord):
                     on = coord.reasoning_requested
                     self.assertEqual(cell.admission.capability, "supported")
-                    if on and provider == "openrouter":
+                    if on:
                         self.assertEqual(old[coord].admission.capability, "unverified")
-                        self.assertEqual(old[coord].request["wire"]["reasoning"], {"enabled": True})
-                    elif on:
-                        self.assertIsNone(old[coord].request["wire"])
+                        if provider == "openrouter":
+                            self.assertEqual(old[coord].request["wire"]["reasoning"], {"enabled": True})
+                        else:
+                            args = {"reasoning_effort": "high"}
+                            if coord.search_requested:
+                                args["tool_choice"] = "auto"
+                            self.assertEqual(old[coord].request["wire"]["completion_args"], args)
                     else:
                         self.assertEqual(cell, old[coord])
                     if provider == "openrouter":
@@ -185,8 +189,8 @@ class ReasoningProviderTests(StudyCase):
                     self.assertEqual(default["effort"], default_effort)
                     self.assertEqual(default["enabled"], default_effort != "none")
                     eligible = default["enabled"] if requested else search in off_search
-                    self.assertEqual(cell.admission.capability, "supported" if eligible else "unsupported")
-                    self.assertEqual(cell.request["wire"] is not None, eligible)
+                    self.assertEqual(cell.admission.capability, "supported" if eligible else "unverified")
+                    self.assertIsNotNone(cell.request["wire"])
                     if requested and eligible:
                         effective = cell.request["generation_policy"]["effective"]
                         self.assertFalse({"reasoning_effort", "thinking_level", "thinking_budget"} & effective.keys())
@@ -204,8 +208,9 @@ class ReasoningProviderTests(StudyCase):
                 off = self.wire("mistral", model, False)
                 self.assertEqual(off["wire"]["completion_args"], {"reasoning_effort": "none"})
                 self.exchange(off, body_for("mistral", model))
-                blocked = self.wire("mistral", model, True)
-                self.assertIn("explicit non-default effort", blocked["reasoning"]["eligibility"]["reason"])
+                attempted = self.wire("mistral", model, True)
+                self.assertEqual(attempted["reasoning"]["eligibility"]["status"], "unverified")
+                self.assertEqual(attempted["wire"]["completion_args"], {"reasoning_effort": "high"})
                 explicit = self.wire("mistral", model, None, '[providers.mistral.generation]\nreasoning_effort="high"')
                 self.assertEqual(explicit["wire"]["completion_args"], {"reasoning_effort": "high"})
                 self.exchange(explicit, body_for("mistral", model))

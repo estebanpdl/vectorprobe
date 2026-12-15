@@ -78,14 +78,15 @@ class SearchLocationTests(StudyCase):
                                 "openrouter": {"type": "openrouter:web_search"}}
                     self.assertEqual(tool, required[provider])
                 config = configured(provider, model, 'search_location=["colombia","city"]\n')
+                if provider in {"gemini", "mistral"}:
+                    with self.assertRaisesRegex(StudyError, "no mapping for the supplied location"):
+                        compile_plan(self.study(config))
+                    continue
                 plan = compile_plan(self.study(config))
                 self.assertEqual(plan.cells[0], off)
                 for cell, fields in zip(plan.cells[1:], ({"country": "CO"}, CITY), strict=True):
                     self.assertEqual(cell.request["search_location"]["fields"], fields)
-                    if provider in {"gemini", "mistral"}:
-                        self.assertIsNone(cell.request["wire"])
-                        self.assertEqual(cell.admission.capability, "unsupported")
-                    elif provider == "openrouter":
+                    if provider == "openrouter":
                         self.assertEqual(cell.admission.capability, "unverified")
                         tool, = cell.request["wire"]["tools"]
                         self.assertEqual(tool["parameters"]["user_location"], {"type": "approximate", **fields})
@@ -118,12 +119,11 @@ class SearchLocationTests(StudyCase):
                 self.assertEqual(wire["tools"], [{"type": "web_search", "user_location": {"type": "approximate", **fields}}])
                 self.assertEqual((receipt["status"], receipt["raw_request"]), ("answered", wire))
 
-    def test_unassigned_country_is_unsupported(self):
+    def test_unassigned_country_is_invalid(self):
         bad = configured("openai", "gpt-6-luna", 'search_location=["other"]\n',
                          '[search_locations.other]\ncountry="zz"')
-        on = compile_plan(self.study(bad)).cells[1]
-        self.assertEqual(on.admission.capability, "unsupported")
-        self.assertIsNone(on.request["wire"])
+        with self.assertRaisesRegex(StudyError, "ISO 3166"):
+            compile_plan(self.study(bad))
 
     def test_named_hints_reach_direct_sdk_transports(self):
         for provider, model in (("anthropic", "unlisted-claude"), ("xai", "unlisted-grok")):
@@ -149,10 +149,12 @@ class SearchLocationTests(StudyCase):
 
     def test_ineligible_cells_preserve_requests_and_have_zero_exposure(self):
         spec = configured("gemini", "gemini-3.5-flash-lite", SELECT)
+        spec += '\n[providers.gemini.model_settings."gemini-3.5-flash-lite"]\n'
+        spec += 'skip=[{search_location="colombia"}, {search_location="city"}]\n'
         plan = compile_plan(self.study(spec))
         send = Mock(side_effect=fake_transport)
         outcomes = publish(plan, send, silent)
-        self.assertEqual(outcomes, {"answered": 2, "unsupported": 2})
+        self.assertEqual(outcomes, {"answered": 2, "skipped": 2})
         self.assertEqual(send.call_count, 2)
         rows = records(plan.study.output / plan.run_id)
         for row in rows[2:]:
@@ -164,12 +166,12 @@ class SearchLocationTests(StudyCase):
         output = io.StringIO()
         with redirect_stdout(output):
             self.assertEqual(main(["estimate", str(fresh)]), 0)
-        self.assertIn("2 unsupported", output.getvalue())
+        self.assertIn("2 skipped", output.getvalue())
         for profile in ("colombia", "city"):
-            self.assertIn(f"search location {profile} is not supported", output.getvalue())
+            self.assertIn(f"search location {profile}   skipped by study TOML", output.getvalue())
         path, = self.root.rglob("*.estimate.summary.json")
         details = json.loads(path.read_bytes())
-        self.assertIn(dict(profile="city", status="unsupported", count=1), details["locations"])
+        self.assertIn(dict(profile="city", status="skipped", count=1), details["locations"])
         self.assertEqual(details["pricing"]["selected"]["calls"], 2)
 
     def test_legacy_openai_disjoint_growth_and_resends_keep_the_admitted_wire(self):
@@ -285,7 +287,7 @@ class SearchLocationTests(StudyCase):
         non_native = spec.replace("allow_fallbacks=true", "allow_fallbacks=false").replace(
             "web_search=[true]", "web_search=[false,true]").replace('id = "canopy"', 'id = "non-native"')
         self.assertEqual([c.admission.capability for c in compile_plan(self.study(non_native)).cells],
-                         ["supported", "unsupported", "unsupported"])
+                         ["supported", "unverified", "unverified"])
 
     def test_search_echo_action_conflict_and_dated_neutral_basis(self):
         neutral, named = (c.request for c in compile_plan(self.study(

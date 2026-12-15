@@ -63,7 +63,7 @@ class GatewayCatalogTests(StudyCase):
         self.assertIsNone(endpoints["example/fp4"]["model_alias"])
         self.assertIsNone(endpoints["other/fast"]["model_alias"])
 
-    def test_gateway_preflight_refuses_entire_direct_matrix_before_credentials_or_dispatch(self):
+    def test_gateway_preflight_distinguishes_zdr_and_listing_predictions(self):
         for label in ("absent", "temperature", "tool_choice", "auto", "zdr", "output", "effort"):
             with self.subTest(label=label):
                 self.data = public_listing()
@@ -87,6 +87,12 @@ class GatewayCatalogTests(StudyCase):
                     config = config.replace("max_output_tokens=32", "max_output_tokens=301")
                 self.write(config)
                 self.refresh()
+                if label not in {"zdr", "absent"}:
+                    plan = compile_plan(self.study(config))
+                    cells = [c for c in plan.cells if c.request["provider"] == "openrouter"]
+                    self.assertTrue(all(c.dispatchable for c in cells))
+                    self.assertIn("unverified", [c.admission.capability for c in cells])
+                    continue
                 send = Mock(side_effect=AssertionError)
                 with patch.object(CredentialStore, "read", side_effect=AssertionError), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                     self.assertEqual(main(["run", str(self.path)], dispatch=send), 2)

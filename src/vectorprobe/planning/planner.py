@@ -10,7 +10,6 @@ from ..execution.adapter import wire_request
 from ..providers.openrouter import catalog as gateway_catalog, pool as gateway_pool
 from ..configuration import search_locations
 from ..configuration.queries import provenance_fields
-from ..providers import capabilities
 from ..providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess
 from ..providers.requests import OPERATIONS, fixture_wire
 from ..accounting.pricing import load_catalog, snapshot
@@ -166,6 +165,7 @@ def same_intent(old, proposed):
         spec = req.get("search_location") or {}
         return spec.get("profile", "none"), spec.get("fields", {}), spec.get("paired_profiles", [])
     return (all(old[k] == proposed[k] for k in fields) and location(old) == location(proposed)
+            and all(old.get(k) == proposed.get(k) for k in ("model_rules", "study_skip", "gateway_defaults"))
             and requires_zdr(old) == requires_zdr(proposed)
             and gateway_pool.material_pool(old) == gateway_pool.material_pool(proposed))
 
@@ -194,21 +194,14 @@ def _gateway_targets(study, admitted):
         else:
             if catalog is None:
                 catalog = gateway_catalog.read_snapshot(path if path and path.exists() else gateway_catalog.BUNDLED)
-            try:
-                route = target.route or (prior and prior["tag"])
-                facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation,
-                                                        any(study.search), reasoning=study.reasoning, searches=study.search,
-                                                        options=target.search, reasoning_settings=target.reasoning_settings)
-            except gateway_catalog.RouteError:
-                raise
-            except StudyError as exc:
-                if study.reasoning == (None,) and not study.search_location:
-                    settings = dict(provider=target.provider, model=target.model, route=route, gateway_zdr=zdr,
-                                    generation=target.generation, web_search=any(study.search), search_options=target.search)
-                    raise capability_error(settings, "unverified", str(exc)) from exc
-                # Resolve the pin independently of individual arm restrictions.
-                # A missing listing or invalid pin is still a configuration error.
-                facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, {}, False)
+            route = target.route or (prior and prior["tag"])
+            if not route and not zdr and not catalog["models"].get(target.model, {}).get("endpoints"):
+                selected[target.model] = {}, False, None
+                continue
+            facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation,
+                                                    any(study.search), reasoning=study.reasoning, searches=study.search,
+                                                    options=target.search, reasoning_settings=target.reasoning_settings,
+                                                    rules=target.rules)
         selected[target.model] = facts, zdr, catalog if target.allow_fallbacks else None
     return selected
 
@@ -218,6 +211,13 @@ def _request(study, query, target, search, gateway, profile, assignment):
                "endpoint": target.endpoint, "region": target.region, "route": target.route,
                "generation": target.generation_for(assignment), "system_prompt": study.system_prompt, "prompt": query.text,
                "web_search": search, "search_options": target.search if search else {}}
+    if target.rules:
+        request["model_rules"] = target.rules
+    axes = {"web_search": search, "reasoning": assignment, "search_location": profile}
+    for skip in target.skip:
+        if all(axes[k] == v for k, v in skip.items()):
+            request["study_skip"] = skip
+            break
     if search:
         location = search_locations.design(target.provider, profile, study.search_locations.get(profile, {}))
         if gateway and profile == "none" and study.search_location:
@@ -230,12 +230,21 @@ def _request(study, query, target, search, gateway, profile, assignment):
         facts, zdr, _ = gateway
         if "tag" in facts:
             request.update(route=facts["tag"], gateway_endpoint=facts)
+        else:
+            request.update(gateway_unlisted=True, gateway_defaults=target.allow_fallbacks)
         if zdr:
             request["gateway_zdr"] = True
     return request
 
 
 def _qualify(request, study, assignment, catalogs, gateway, scoped):
+    if "study_skip" in request:
+        mode = "provider_default" if assignment is None else "on" if assignment else "off"
+        request.update(reasoning={"requested": mode, "controls": {}, "capture": {}, "effective_enabled": assignment,
+                                  "provider_default": None, "origins": {}, "capture_origin": None, "visibility": None},
+                       adapter="unimplemented/1", operation=None, wire=None, capability_matrix=MATRIX_VERSION,
+                       capability_reason="Skipped by study TOML")
+        return request, research_digest(request), "skipped"
     entry = {}
     for catalog in catalogs:
         # A price-only supplement may not establish an API maximum.
@@ -248,14 +257,10 @@ def _qualify(request, study, assignment, catalogs, gateway, scoped):
                                          scoped=scoped)
     if gateway and gateway[2] is not None:
         gateway_pool.qualify_pool(request, gateway[2], assignment, scoped=scoped)
-    if (assignment is None and "eligibility" not in request["reasoning"] and not search_locations.qualification(request)
-            and not (study.search_location and request["web_search"])
-            and (request["provider"] == "openrouter" or study.transport == "direct")):
-        status, reason = capabilities.assess(request)
-        if status == "unsupported":
-            raise capability_error(request, status, reason)
+    status, reason = assess(request)
+    if status == "unsupported":
+        raise capability_error(request, status, reason)
     request.update(offline_mapping(request))
-    status, _ = assess(request)
     if request["wire"] is None and status == "supported":
         status = "unverified"
     return request, research_digest(request), status

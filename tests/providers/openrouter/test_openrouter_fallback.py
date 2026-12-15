@@ -126,7 +126,9 @@ engine="native"
         self.assertIn("aggregate billing bound", json.dumps(details["pricing"]["selected"]["groups"]))
         self.rows[0]["context"] = 20
         self.save_listing()
-        self.assertTrue(all(c.request["wire"] is None for c in compile_plan(self.study(config)).cells))
+        for cell in compile_plan(self.study(config)).cells:
+            self.assertEqual(cell.admission.capability, "unverified")
+            self.assertEqual(cell.request["wire"]["max_output_tokens"], 32)
 
     def test_final_route_source_aliases_and_provider_only_comparisons(self):
         req = compile_plan(self.study(ENABLED)).cells[0].request
@@ -203,7 +205,7 @@ engine="native"
         body["output"] = [{"type": "message", "content": [{"type": "refusal", "refusal": "Cannot answer."}]}]
         self.assertEqual(successful("openrouter", body, True, request=req)["status"], "refused")
         blocked = compile_plan(self.study(config + search.replace('"exa"', '"native"'))).cells[0]
-        self.assertIsNone(blocked.request["wire"])
+        self.assertTrue(blocked.dispatchable)
         self.assertIn("cannot enforce", blocked.request["capability_reason"])
 
     def test_error_hop_stays_unserved_and_resend_keeps_the_pool_and_original_debt(self):

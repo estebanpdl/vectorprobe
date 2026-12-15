@@ -198,7 +198,7 @@ def _result(campaign, job, attempts, revisions, exposures, version):
         "provider_created_at": metadata.get("provider_created_at"), "provider_status": metadata.get("finish_reason"),
         "finish_reason": metadata.get("finish_reason"),
         "status": status, "answer": outcome.get("answer"),
-        "reason": outcome.get("reason") if selected else reason if status != "pending" else None,
+        "reason": outcome.get("reason") if selected or status == "pending" else reason,
         "error_code": outcome.get("error_code"), "error_message": outcome.get("error_message"),
         **({"sdk_error": selected["sdk_error"]} if "sdk_error" in selected else {}),
         "error_class": outcome.get("error_class"), "retry_at": selected.get("retry_at"),

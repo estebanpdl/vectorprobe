@@ -301,6 +301,8 @@ def _pinned_mismatches(request, body, header_upstream):
         if (isinstance(model, str) and model != request["model"]
                 and model != endpoint_alias(request["model"], request.get("gateway_endpoint"))):
             mismatches.append("returned model " + model)
+        if request.get("gateway_unlisted") and not route:
+            continue
         if isinstance(provider, str) and provider.casefold() not in (route, route.split("/", 1)[0], vendor):
             mismatches.append("returned upstream " + provider)
         for tag in (information.get("endpoint_tag"), information.get("tag")):
@@ -308,13 +310,13 @@ def _pinned_mismatches(request, body, header_upstream):
                 mismatches.append("returned endpoint " + tag)
     evidence = gateway_route(request, body, header_upstream)
     tag = evidence["reported_endpoint"]
-    if isinstance(tag, str) and tag.casefold() != route:
+    if not request.get("gateway_unlisted") and isinstance(tag, str) and tag.casefold() != route:
         mismatches.append("returned endpoint " + tag)
     if evidence["zdr_required"] and evidence["zdr_reported"] is False:
         mismatches.append("reported endpoint does not satisfy ZDR")
     attempt = metadata.get("attempt")
-    if (len(objects(metadata.get("attempts"))) > 1 or (type(attempt) is int and attempt > 1)
-            or metadata.get("strategy") == "fallback"):
+    if not request.get("gateway_defaults") and (len(objects(metadata.get("attempts"))) > 1
+            or (type(attempt) is int and attempt > 1) or metadata.get("strategy") == "fallback"):
         mismatches.append("gateway reported fallback or multiple attempts")
     return mismatches
 

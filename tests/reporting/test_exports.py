@@ -72,7 +72,8 @@ class ExportTests(StudyCase):
         with self.assertRaises(Interrupted):
             publish(first, Mock(side_effect=AssertionError), silent, fault=interrupt("after_admission"))
         config = (BASE.replace('"gpt-6-luna"', '"gpt-6-luna","gpt-6.2-astra"') + SECOND
-                  + 'tags=["control","árbol 🌳"]\n[run]\nreasoning=[false,true]\n')
+                  + 'tags=["control","árbol 🌳"]\n[run]\nreasoning=[false,true]\n'
+                  + '[providers.openai.model_settings."gpt-6.2-astra"]\nskip=[{reasoning=false}]\n')
         second = compile_plan(self.study(config))
         marker = "synthetic-opaque-payload"
         def respond(wire):
@@ -86,7 +87,7 @@ class ExportTests(StudyCase):
         publish(second, respond, silent)
         expected = records(directory)
         self.assertEqual(len(expected), 5)
-        self.assertTrue({"pending", "unsupported", "truncated"} <= {r["status"] for r in expected})
+        self.assertTrue({"pending", "skipped", "truncated"} <= {r["status"] for r in expected})
         # The TOML is a locator even after its original queries have gone.
         self.write('[study]\nid="canopy"\n[output]\ndirectory="observations"\n')
         original = image(directory)

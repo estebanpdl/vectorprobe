@@ -100,7 +100,7 @@ class SkipGroupTests(TestCase):
             with self.subTest(status=status):
                 text, issues = self.render_rejections(status, [dict(raw_response={}, raw_issue="Local diagnostic")])
                 self.assertIn("example", text)
-                self.assertNotIn("provider:", text)
+                self.assertNotIn("provider said:", text)
                 self.assertNotIn("Local diagnostic", text)
                 self.assertEqual(issues[0]["reason"], "Local diagnostic")
 
@@ -110,7 +110,14 @@ class SkipGroupTests(TestCase):
         text, issues = self.render_rejections("received_error", rows)
         self.assertEqual([issue["count"] for issue in issues], [2])
         for message in messages:
-            self.assertIn(f'1 cell   openai/example   language = en   (provider: {json.dumps(message)})', text)
+            self.assertIn(f'1 cell   openai/example   language = en   (provider said: {json.dumps(message)})', text)
+
+    def test_a_local_filter_label_does_not_become_a_provider_quote(self):
+        row = dict(raw_response={"finish_reason": "SAFETY"}, reason="Local filter")
+        text, _ = self.render_rejections("filtered", [row])
+        self.assertNotIn("provider said:", text)
+        text, _ = self.render_rejections("filtered", [dict(row, reason="SAFETY")])
+        self.assertIn('provider said: "SAFETY"', text)
 
     def test_failed_report_write_leaves_no_hidden_groups_or_broken_link(self):
         items = [skip(f"model-{i}", 1, reasoning="on") for i in range(7)]
