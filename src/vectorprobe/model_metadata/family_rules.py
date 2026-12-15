@@ -19,30 +19,32 @@ def check_generation(provider, model, values):
 
 
 def generation_warning(rules, values, enabled):
-    """Return an advisory without changing the requested settings."""
+    """Return the advisory and the rule field responsible for it."""
     effort = values.get("reasoning_effort")
     if effort and (effort in rules.get("exclude_efforts", ()) or effort not in rules.get("efforts", [effort])):
-        return f"reasoning effort {effort} may be rejected"
+        key = "exclude_efforts" if effort in rules.get("exclude_efforts", ()) else "efforts"
+        return f"reasoning effort {effort} may be rejected", key
     sampling = {"temperature", "top_p"} & values.keys()
     policy = rules.get("sampling")
     if values.get("temperature", 0) > rules.get("temperature_max", 2):
-        return "temperature exceeds the listed maximum"
+        return "temperature exceeds the listed maximum", "temperature_max"
     if sampling:
         if policy == "none" or (policy == "reasoning_off" and (effort or rules.get("default_effort")) != "none"):
-            return "sampling controls may be rejected with reasoning enabled"
+            return "sampling controls may be rejected with reasoning enabled", "sampling"
         if policy in ("exclusive", "default") and len(sampling) > 1:
-            return "only one sampling control is expected"
+            return "only one sampling control is expected", "sampling"
         if policy == "default" and (values.get("temperature", 1) != 1 or values.get("top_p", 0.99) != 0.99):
-            return "only default sampling values are expected"
+            return "only default sampling values are expected", "sampling"
         if enabled and rules.get("thinking_sampling") == "default" and (
                 "top_p" in sampling or values.get("temperature", 1) != 1):
-            return "extended thinking may reject the sampling settings"
+            return "extended thinking may reject the sampling settings", "thinking_sampling"
     level, budget = values.get("thinking_level"), values.get("thinking_budget")
     if level and (rules.get("thinking") == "budget" or level not in rules.get("levels", [level])):
-        return f"thinking_level {level} may be rejected"
+        return f"thinking_level {level} may be rejected", "thinking" if rules.get("thinking") == "budget" else "levels"
     if budget is not None:
         if rules.get("thinking") == "level":
-            return "thinking_budget may require a level instead"
+            return "thinking_budget may require a level instead", "thinking"
         if budget > 0 and not rules.get("budget_min", 1) <= budget <= rules.get("budget_max", budget):
-            return "thinking_budget is outside the listed range"
+            key = "budget_min" if budget < rules.get("budget_min", 1) else "budget_max"
+            return "thinking_budget is outside the listed range", key
     return None

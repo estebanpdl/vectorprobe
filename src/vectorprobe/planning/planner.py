@@ -10,7 +10,7 @@ from ..execution.adapter import wire_request
 from ..providers.openrouter import catalog as gateway_catalog, pool as gateway_pool
 from ..configuration import search_locations
 from ..configuration.queries import provenance_fields
-from ..providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess
+from ..providers.capabilities import ADAPTERS, LEGACY_OPENAI, MATRIX_VERSION, assess, assess_with_source
 from ..providers.requests import OPERATIONS, fixture_wire
 from ..accounting.pricing import load_catalog, snapshot
 from .conditions import capability_error
@@ -67,7 +67,8 @@ def research_digest(request: dict) -> str:
     if not isinstance(request, dict):
         raise ValueError("expected a saved request object")
     provenance = {"adapter", "sdk", "sdk_version", "capability_matrix", "capability_reason", "gateway_endpoint",
-                  "gateway_zdr", "gateway_candidates", "reasoning", "generation_policy", "request_timeout"}
+                  "capability_source", "gateway_snapshot", "gateway_zdr", "gateway_candidates",
+                  "reasoning", "generation_policy", "request_timeout"}
     material = {key: value for key, value in request.items() if key not in provenance}
     location = material.pop("search_location", None)
     if location and location["fields"]:
@@ -196,7 +197,7 @@ def _gateway_targets(study, admitted):
                 catalog = gateway_catalog.read_snapshot(path if path and path.exists() else gateway_catalog.BUNDLED)
             route = target.route or (prior and prior["tag"])
             if not route and not zdr and not catalog["models"].get(target.model, {}).get("endpoints"):
-                selected[target.model] = {}, False, None
+                selected[target.model] = gateway_catalog.snapshot_source(catalog), False, None
                 continue
             facts = gateway_catalog.select_endpoint(catalog, target.model, route, zdr, target.generation,
                                                     any(study.search), reasoning=study.reasoning, searches=study.search,
@@ -231,7 +232,7 @@ def _request(study, query, target, search, gateway, profile, assignment):
         if "tag" in facts:
             request.update(route=facts["tag"], gateway_endpoint=facts)
         else:
-            request.update(gateway_unlisted=True, gateway_defaults=target.allow_fallbacks)
+            request.update(gateway_unlisted=True, gateway_defaults=target.allow_fallbacks, gateway_snapshot=facts)
         if zdr:
             request["gateway_zdr"] = True
     return request
@@ -257,9 +258,11 @@ def _qualify(request, study, assignment, catalogs, gateway, scoped):
                                          scoped=scoped)
     if gateway and gateway[2] is not None:
         gateway_pool.qualify_pool(request, gateway[2], assignment, scoped=scoped)
-    status, reason = assess(request)
+    status, reason, source = assess_with_source(request)
     if status == "unsupported":
         raise capability_error(request, status, reason)
+    if source:
+        request["capability_source"] = source
     request.update(offline_mapping(request))
     if request["wire"] is None and status == "supported":
         status = "unverified"

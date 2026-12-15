@@ -26,17 +26,19 @@ and any conditions the study explicitly excludes.
 ```text
   Coverage   40 unverified
   Planned    40 cells will be attempted (capability not confirmed)
-  Warning    Vectorprobe expects: openai/gpt-6.2-sol   reasoning off may be rejected on this endpoint (rules 2026-12-15)
+  Warning    Vectorprobe expects: openai/gpt-6.2-sol   reasoning off may be rejected on this endpoint (rules 2026-12-15) https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort
 ```
 
 An unverified cell with a valid request is included in the estimate and
 scheduled for dispatch. `Vectorprobe expects:` introduces a local prediction
 from [the model rules or endpoint snapshot](how-vectorprobe-decides.md).
 `(rules 2026-12-15)` gives the date the rule was recorded.
-`(OpenRouter snapshot 2026-12-15)` gives the endpoint listing's retrieval date.
-Study overrides show `(study TOML)` with a date if one was supplied. The
-report's `unconfirmed` list retains the source URL when available, the reason
-and the condition. `unverified_calls` counts new calls only.
+`(OpenRouter snapshot 2026-12-15)` gives the retrieval date of the endpoint
+listing or the model index searched for an absent model. A warning caused by
+a study override shows `(study TOML)` with a date if one was supplied. The
+source URL follows the label when available. The report's `unconfirmed` list
+records the same source, date, reason and condition. `unverified_calls` counts
+new calls only.
 
 With fallbacks enabled, check `gateway_pools` in the report. A candidate
 marked `alternate (unconfirmed: …)` can still serve the request. The

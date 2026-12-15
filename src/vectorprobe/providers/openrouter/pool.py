@@ -77,7 +77,9 @@ def qualify_pool(request, catalog, assignment, *, scoped=None):
         if tag == preferred:
             # Structural validity and any ZDR requirement were checked at selection.
             if issue := failure or warning:
-                request["reasoning"].setdefault("eligibility", {"status": "unverified", "reason": issue})
+                request["reasoning"].setdefault("eligibility", {
+                    "status": "unverified", "reason": issue, "provenance": gateway_catalog.snapshot_source(facts),
+                })
             allowed.append(facts)
             disposition = "preferred"
         elif failure:

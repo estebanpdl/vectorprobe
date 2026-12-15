@@ -159,7 +159,7 @@ class Preview:
 def _upgrade_allowed(db, job: Job, proposed: Cell) -> bool:
     old = job.cell
     derived = {"adapter", "sdk", "sdk_version", "operation", "wire", "api_version", "reasoning", "generation_policy", "request_timeout",
-               "capability_reason", "capability_matrix", "gateway_endpoint"}
+               "capability_reason", "capability_matrix", "capability_source", "gateway_endpoint", "gateway_snapshot"}
     if old.request["provider"] == "openrouter" and old.request.get("route") is None:
         derived.add("route")
     if not (old.endpoint_explicit or proposed.endpoint_explicit):

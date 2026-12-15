@@ -1,7 +1,8 @@
 """Freeze effective generation controls, capture options and transport policy at admission."""
 
 from ..model_metadata.reasoning_modes import model_modes
-from ..model_metadata.rules import for_request
+from ..model_metadata.rules import for_request, rule_source
+from ..providers.openrouter.catalog import snapshot_source
 from ..configuration.schema import StudyError
 
 
@@ -109,17 +110,23 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
     facts = request.get("gateway_endpoint") or {}
     rules = for_request(request)
     modes = model_modes(provider, model, facts, web_search=request["web_search"], override=request.get("model_rules"))
+
+    def mode_source(key):
+        if provider == "openrouter" and key not in rules:
+            return snapshot_source(facts) if facts else request.get("gateway_snapshot")
+        return rule_source(request, key)
+
+    default_source = mode_source("default_enabled") or {}
     default = {"enabled": modes.default_enabled, "effort": modes.default_effort,
                "model": model, "api_version": request["api_version"], "endpoint": request["endpoint"],
-               "route": request.get("route"), "date": facts.get("retrieved_at", rules["date"])[:10],
-               "source": facts.get("source", rules["source"])}
+               "route": request.get("route"), "date": default_source.get("date"), "source": default_source.get("source")}
     scoped = scoped or {}
     action = modes.action(assignment, scoped)
     enabled = modes.default_enabled if assignment is None else assignment
-    if request.get("model_rules"):
-        default.update(source=request["model_rules"].get("source", "study TOML"), date=rules["date"])
     uncertain = action in {"unverified", "unsupported"}
     issue = None
+    off_key = "off_search" if request["web_search"] and "off_search" in rules else "off"
+    issue_source = mode_source("on" if assignment else off_key) if uncertain else None
     if action == "unsupported":
         issue = f"reasoning {'on' if assignment else 'off'} may be rejected on this endpoint"
     if uncertain:
@@ -128,14 +135,18 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
         _required_output(request, entry, generation, origins)
         if entry.get("output_limit") and generation["max_output_tokens"] > entry["output_limit"]:
             issue = "max_output_tokens exceeds the listed model maximum"
+            issue_source = dict(source_kind="model catalog", source=(entry.get("sources") or [None])[0],
+                                date=entry.get("retrieved"))
     if assignment is not None:
         effort = generation.get("reasoning_effort")
         if ((effort is not None and (effort != "none") != assignment)
                 or ("thinking_budget" in generation and (generation["thinking_budget"] != 0) != assignment)
                 or ("thinking_level" in generation and not assignment)):
             raise StudyError(f"{model}: generation settings conflict with the reasoning assignment")
-        if not uncertain:
-            issue = issue or modes.conflict(generation, provider, assignment, action, scoped)
+        if not uncertain and not issue:
+            issue = modes.conflict(generation, provider, assignment, action, scoped)
+            if issue:
+                issue_source = mode_source("default_effort")
     if assignment is None:
         if "reasoning_effort" in generation:
             enabled = generation["reasoning_effort"] != "none"
@@ -147,6 +158,7 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
             enabled = True
     if request["web_search"] and generation.get("reasoning_effort") in rules.get("search_excludes", ()):
         issue = SEARCH_EFFORT_WARNING
+        issue_source = rule_source(request, "search_excludes")
     if action == "none":
         generation.setdefault("reasoning_effort", "none")
     elif action in ("dynamic", "zero"):
@@ -159,6 +171,7 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
             reason = _manual_budget(model, generation, origins, rules)
             if reason:
                 issue = reason
+                issue_source = dict(source_kind="adapter", source=MANUAL_SOURCE, date=None)
             controls["thinking.type"] = "enabled"
         elif action in ("adaptive", "disabled", "between_tools"):
             controls["thinking.type"] = action
@@ -215,9 +228,10 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
     generation_policy = {"effective": generation, "origins": origins,
                          "output_maximum": entry.get("output_limit"), "sources": entry.get("sources", []),
                          "retrieved": entry.get("retrieved"), "manual_budget_source": MANUAL_SOURCE if action == "manual" else None}
+    if not issue and (uncertain or (provider == "mistral" and modes.visibility is None and "reasoning_effort" in generation)):
+        issue = f"{model}: reasoning control not confirmed"
+        issue_source = issue_source or mode_source("visibility")
     if issue:
-        reasoning["eligibility"] = {"status": "unverified", "reason": issue}
-    elif uncertain or (provider == "mistral" and modes.visibility is None and "reasoning_effort" in generation):
-        reasoning["eligibility"] = {"status": "unverified", "reason": f"{model}: reasoning control not confirmed"}
+        reasoning["eligibility"] = {"status": "unverified", "reason": issue, "provenance": issue_source}
     return {"reasoning": reasoning, "generation_policy": generation_policy,
             "request_timeout": _timeout(request, entry, generation, enabled, timeout)}

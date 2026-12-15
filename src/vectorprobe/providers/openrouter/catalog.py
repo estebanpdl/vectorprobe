@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from ...resources import RESOURCE_ROOT
 from ...configuration.schema import StudyError
 from ...model_metadata.reasoning_modes import model_modes
+from ...model_metadata.rules import rule_source
 from . import search as gateway_search
 
 
@@ -343,17 +344,33 @@ def request_endpoint(request):
     return facts
 
 
+def snapshot_source(facts):
+    """Use the model index for an unsuccessful lookup and the endpoint URL for a hit."""
+    sources = facts.get("sources") or []
+    source = facts.get("source") or (sources[0] if isinstance(sources, list) and sources else None)
+    return dict(source_kind="OpenRouter snapshot", source=source, date=(facts.get("retrieved_at") or "")[:10] or None)
+
+
 def endpoint_warning(request, facts):
     if not facts:
-        return "Model absent from snapshot. The gateway will select the endpoint"
+        return "Model absent from snapshot. The gateway will select the endpoint", request.get("gateway_snapshot")
+    source = snapshot_source(facts)
     if facts.get("modality_warning"):
-        return facts["modality_warning"]
+        return facts["modality_warning"], source
     generation = request.get("generation_policy", {}).get("effective", request["generation"])
     try:
         validate_endpoint(facts, generation, request["web_search"], False)
-        if request["web_search"]:
-            return gateway_search.check_native(facts, request["model"], request.get("search_options", {}),
-                                               request.get("model_rules"))
     except StudyError as exc:
-        return str(exc)
+        return str(exc), source
+    if request["web_search"]:
+        try:
+            issue = gateway_search.check_native(facts, request["model"], request.get("search_options", {}),
+                                                request.get("model_rules"))
+        except StudyError as exc:
+            # Older listings omit this field. Only a family rule can then rule out native search.
+            if "native_web_search" not in facts:
+                source = rule_source(request, "native_search")
+            return str(exc), source
+        if issue:
+            return issue, source
     return None

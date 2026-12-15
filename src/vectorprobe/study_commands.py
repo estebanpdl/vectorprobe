@@ -174,6 +174,9 @@ def _plan_summary(data, path=None):
             if source := group.get("source_kind"):
                 date = f" {group['date']}" if group.get("date") else ""
                 reason += f" ({source}{date})"
+                url = group.get("source")
+                if isinstance(url, str) and url.startswith(("https://", "http://")):
+                    reason += " " + one_line(url)
             attention.append(("Warning", f"Vectorprobe expects: {model}   {reason}"))
         if len(predictions) > GROUP_LIMIT:
             attention.append(("More", f"{len(predictions) - GROUP_LIMIT} more predictions in the report"))

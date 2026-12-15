@@ -2,7 +2,7 @@
 
 from .openrouter import catalog as gateway_catalog, search as gateway_search
 from ..model_metadata.family_rules import check_generation, generation_warning
-from ..model_metadata.rules import catalog, for_request
+from ..model_metadata.rules import catalog, for_request, rule_source
 from ..planning.request_policy import effective_generation
 from ..configuration.schema import StudyError
 from ..configuration.search_locations import qualification
@@ -43,22 +43,27 @@ def search_tool_issue(request):
 
 
 def assess(request):
+    return assess_with_source(request)[:2]
+
+
+def assess_with_source(request):
+    """Select the diagnostic and its evidence together, in qualification order."""
     provider = request["provider"]
     if provider not in ADAPTERS:
-        return "unverified", "No offline mapping for this provider"
+        return "unverified", "No offline mapping for this provider", None
     if endpoint_conflicts(request):
-        return "unsupported", DIRECT_MAPPING
+        return "unsupported", DIRECT_MAPPING, None
     location = qualification(request)
     if location and location[0] == "unsupported":
-        return location
+        return *location, None
     eligibility = request.get("reasoning", {}).get("eligibility")
     if eligibility and eligibility["status"] == "unsupported":
-        return eligibility["status"], eligibility["reason"]
+        return eligibility["status"], eligibility["reason"], None
     generation = effective_generation(request)
     try:
         check_generation(provider, request["model"], generation)
     except StudyError as exc:
-        return "unsupported", str(exc)
+        return "unsupported", str(exc), None
     rules = for_request(request)
     unverified = sorted(generation.keys() - set(rules["controls"]))
     if provider == "openrouter":
@@ -66,20 +71,22 @@ def assess(request):
             gateway_search.validate_options(request.get("search_options", {}), "search")
             facts = gateway_catalog.request_endpoint(request)
         except StudyError as exc:
-            return "unsupported", str(exc)
-        if issue := gateway_catalog.endpoint_warning(request, facts):
-            return "unverified", issue
+            return "unsupported", str(exc), None
+        if warning := gateway_catalog.endpoint_warning(request, facts):
+            return "unverified", *warning
     if issue := search_tool_issue(request):
-        return "unsupported", issue
+        return "unsupported", issue, None
     if unverified:
-        return "unverified", "Unconfirmed generation controls: " + ", ".join(unverified)
+        return "unverified", "Unconfirmed generation controls: " + ", ".join(unverified), rule_source(request, "controls")
     if location:
-        return location
+        facts = request.get("gateway_endpoint")
+        return *location, gateway_catalog.snapshot_source(facts) if facts else None
     if eligibility:
-        return eligibility["status"], eligibility["reason"]
+        return eligibility["status"], eligibility["reason"], eligibility.get("provenance")
     if warning := generation_warning(rules, generation, request.get("reasoning", {}).get("effective_enabled")):
-        return "unverified", warning
-    return "supported", "Request mapping qualified with offline fixtures"
+        message, key = warning
+        return "unverified", message, rule_source(request, key)
+    return "supported", "Request mapping qualified with offline fixtures", None
 
 
 def sent_tool(request):

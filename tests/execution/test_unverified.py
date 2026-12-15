@@ -150,7 +150,7 @@ class UnverifiedTests(StudyCase):
                 plan = compile_plan(self.study(config))
                 text = self.cli("validate")
                 self.assertIn("(OpenRouter snapshot 2026-11-01)", text)
-                self.assertNotIn("https://example.org", text)
+                self.assertIn(entry["source"], text)
                 self.assertNotIn("provider said:", text)
                 path = plan.study.output / f"{plan.run_id[:16]}.validate.summary.json"
                 entries = json.loads(path.read_bytes())["unconfirmed"]
@@ -166,6 +166,63 @@ class UnverifiedTests(StudyCase):
                     self.assertEqual(plan.cells[0].admission.capability, "unverified")
                     self.assertEqual(plan.cells[0].request["wire"]["reasoning"], {"enabled": False})
 
+    def check_warning(self, config, kind, source, date, message):
+        plan = compile_plan(self.study(config))
+        text = self.cli("validate")
+        self.assertIn(message, text)
+        self.assertIn(f"({kind} {date})", text)
+        self.assertIn(source, text)
+        self.assertNotIn("provider said:", text)
+        path = plan.study.output / f"{plan.run_id[:16]}.validate.summary.json"
+        warning, = json.loads(path.read_bytes())["unconfirmed"]
+        self.assertIn(message, warning["reason"])
+        self.assertEqual((warning["source_kind"], warning["source"], warning["date"]), (kind, source, date))
+
+    def test_unrelated_study_rule_does_not_relabel_a_snapshot_warning(self):
+        tag = endpoint(PREFERRED, "Vendor A", reasoning={"mandatory": True})
+        entry = dict(input=["text"], output=["text"], source="https://example.org/endpoints", endpoints=[tag])
+        data = dict(format=1, retrieved_at="2026-11-01T00:00:00Z", models={MODEL: entry})
+        catalog.sidecar(self.path).write_text(json.dumps(data), "utf-8")
+        config = ENABLED.replace('transport="direct"', "reasoning=[false]")
+        override = '\nrules.temperature_max=1\nrules.date=2026-11-04\nrules.source="https://example.org/limits"\n'
+        self.check_warning(config + override, "OpenRouter snapshot", entry["source"], "2026-11-01",
+                           "reasoning off may be rejected")
+
+    def test_native_search_rejection_cites_the_listing_or_the_rule_that_filled_its_gap(self):
+        tag = endpoint(PREFERRED, "Vendor A", native_web_search=False)
+        entry = dict(input=["text"], output=["text"], source="https://example.org/endpoints", endpoints=[tag])
+        data = dict(format=1, retrieved_at="2026-11-01T00:00:00Z", models={MODEL: entry})
+        config = ENABLED.replace("web_search=[false]", "web_search=[true]").replace('transport="direct"', "")
+        config += '\nrules.native_search=false\nrules.date=2026-11-04\nrules.source="https://example.org/native"\n'
+        config += '[providers.openrouter.search]\nengine="native"\n'
+        message = "does not support native web search"
+        catalog.sidecar(self.path).write_text(json.dumps(data), "utf-8")
+        self.check_warning(config, "OpenRouter snapshot", entry["source"], "2026-11-01", message)
+        del tag["native_web_search"]
+        catalog.sidecar(self.path).write_text(json.dumps(data), "utf-8")
+        self.check_warning(config, "study TOML", "https://example.org/native", "2026-11-04", message)
+
+    def test_unlisted_model_cites_the_searched_snapshot(self):
+        config = study_text("openrouter", "example/absent-model", None, "web_search=[false]\n")
+        bundled = catalog.read_snapshot(catalog.BUNDLED)
+        self.check_warning(config, "OpenRouter snapshot", bundled["sources"][0], bundled["retrieved_at"][:10],
+                           "Model absent from snapshot")
+        data = dict(format=1, retrieved_at="2026-10-31T00:00:00Z", sources=["https://example.org/models"], models={})
+        catalog.sidecar(self.path).write_text(json.dumps(data), "utf-8")
+        self.check_warning(config, "OpenRouter snapshot", data["sources"][0], "2026-10-31",
+                           "Model absent from snapshot")
+
+    def test_generation_warning_cites_the_rule_that_supplied_the_limit(self):
+        config = study_text("openai", "example-model", None, """
+[providers.openai.model_settings."example-model"]
+generation.temperature=1.5
+rules.temperature_max=1
+rules.date=2026-11-04
+rules.source="https://example.org/limits"
+""")
+        self.check_warning(config, "study TOML", "https://example.org/limits", "2026-11-04",
+                           "temperature exceeds the listed maximum")
+
     def test_study_rule_warning_uses_only_the_supplied_date(self):
         base = STUDY + f'[providers.mistral.model_settings."{MODEL_ID}".rules]\non="unsupported"\n'
         for setting, expected in (("", "(study TOML)"), ("date=2026-11-04", "(study TOML 2026-11-04)")):
@@ -173,7 +230,8 @@ class UnverifiedTests(StudyCase):
                 self.study(base + setting)
                 text = self.cli("validate")
                 self.assertIn(expected, text)
-                self.assertNotIn("(rules ", text)
+                # The off arm still relies on the provider rules.
+                self.assertIn("(rules ", text)
 
     def test_unknown_model_still_needs_required_fields_and_respects_a_scoped_control(self):
         with self.assertRaisesRegex(StudyError, "max_output_tokens"):

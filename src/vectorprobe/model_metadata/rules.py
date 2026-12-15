@@ -103,3 +103,17 @@ def resolve(provider, model, override=None):
 
 def for_request(request):
     return resolve(request["provider"], request["model"], request.get("model_rules"))
+
+
+def rule_source(request, key):
+    """Cite the rule that set this particular field, even when several patterns match."""
+    override = request.get("model_rules") or {}
+    if key in override:
+        return dict(source_kind="study TOML", source=override.get("source", "study TOML"), date=override.get("date"))
+    record = catalog()["providers"][request["provider"]]
+    if override.get("inherit", True):
+        for entry in reversed(record["models"]):
+            if key in entry and re.match(entry["pattern"], request["model"]):
+                record = entry
+                break
+    return dict(source_kind="rules", source=record["source"], date=record["date"])
