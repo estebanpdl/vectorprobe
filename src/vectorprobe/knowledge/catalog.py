@@ -88,17 +88,19 @@ def current_snapshot():
         raise StudyError(f"Invalid shared OpenRouter catalog: {exc}") from exc
 
 
-def publish(models, sources, *, targeted):
+def publish(models, sources, *, targeted, skipped=()):
     """Merge only after taking the lock so independent refreshes cannot lose each other."""
     directory = _directory(create=True)
     with protection.private_lock(directory / ".catalog.lock", busy="Model catalog is busy. Retry later."):
-        previous = current_snapshot() if targeted else None
+        previous = current_snapshot() if targeted or skipped else None
         now = datetime.now(timezone.utc)
         stamp = now.isoformat(timespec="microseconds")
         path = directory / f"openrouter-{now:%Y%m%dT%H%M%S.%fZ}.json"
-        rows = previous.data["models"].copy() if previous else {}
+        keep = set(skipped)
+        rows = {key: row for key, row in previous.data["models"].items() if targeted or key in keep} if previous else {}
         rows.update({key: value | {"retrieved_at": stamp} for key, value in models.items()})
-        data = {"format": 1, "retrieved_at": stamp, "sources": sources, "models": rows}
+        data = {"format": 1, "retrieved_at": stamp, "sources": sources, "models": rows,
+                "skipped_models": list(skipped)}
         raw = (json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
         write_new(path, raw)
         pointer = {"file": path.name, "sha256": sha256(raw).hexdigest(), "retrieved_at": stamp}

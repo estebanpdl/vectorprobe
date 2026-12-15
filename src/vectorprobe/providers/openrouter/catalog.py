@@ -2,11 +2,13 @@
 
 from decimal import Decimal, InvalidOperation
 from difflib import get_close_matches
+from email.utils import parsedate_to_datetime
 from functools import cache
 import json
 from pathlib import Path
 import re
-from urllib.error import URLError
+import time
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from ...resources import RESOURCE_ROOT
@@ -81,15 +83,89 @@ def endpoint_alias(model, facts):
     return None
 
 
-def _text_model(row):
-    model = row["id"]
-    if not isinstance(model, str) or not LITERAL.fullmatch(model) or gateway_alias(model):
-        return False
-    architecture = row["architecture"]
-    return "text" in architecture["input_modalities"] and "text" in architecture["output_modalities"]
+_FETCH_ERRORS = (OSError, URLError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError)
 
 
-def refresh(study_path=None, models=None, *, fetch=public_json, progress=None):
+def _retry_wait(error, attempt):
+    header = (error.headers or {}).get("Retry-After")
+    if header:
+        try:
+            return max(0, int(header))
+        except ValueError:
+            try:
+                return max(0, parsedate_to_datetime(header).timestamp() - time.time())
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass
+    return 2 ** attempt
+
+
+def _fetch(url, fetch, sleep):
+    for attempt in range(3):
+        try:
+            return fetch(url)
+        except HTTPError as exc:
+            exc.close()
+            if attempt == 2 or (exc.code != 429 and not 500 <= exc.code < 600):
+                raise
+            wait = _retry_wait(exc, attempt)
+            if wait > 60:
+                # Skip this model instead of retrying earlier than the server allows.
+                raise
+            sleep(wait)
+
+
+def _text_models(listed, skipped):
+    models = []
+    for model, row in listed.items():
+        if not LITERAL.fullmatch(model) or gateway_alias(model):
+            continue
+        architecture = row.get("architecture")
+        if not isinstance(architecture, dict) or not all(
+                isinstance(architecture.get(key), list) for key in ("input_modalities", "output_modalities")):
+            skipped.append(model)
+        elif "text" in architecture["input_modalities"] and "text" in architecture["output_modalities"]:
+            models.append(model)
+    return sorted(models)
+
+
+def _model_listing(model, url, details, listing, zdr):
+    if details["id"] != model:
+        raise StudyError(f"Endpoint listing returned another model for {model}")
+    architecture = listing["architecture"]
+    for key in ("input_modalities", "output_modalities"):
+        if not isinstance(architecture.get(key), list) or not all(isinstance(v, str) for v in architecture[key]):
+            raise StudyError(f"Invalid public {key} for {model}")
+    endpoints = []
+    for row in details["endpoints"]:
+        if row.get("model_id") != model or not row.get("tag"):
+            continue
+        params = row.get("supported_parameters") or []
+        prices = row.get("pricing") or {}
+        endpoints.append({
+            "tag": row["tag"], "provider": row["provider_name"], "context": row.get("context_length"),
+            "model_alias": _listed_alias(row, model),
+            "max_output": row.get("max_completion_tokens"), "parameters": sorted(set(params)),
+            "auto_tools": (row.get("supports_tool_choice") or {}).get("auto") is True,
+            "reasoning": (listing.get("reasoning") or {}) | (row.get("reasoning") or {}),
+            "zdr": (model, row["tag"]) in zdr, "prices": {
+                k: _rate(prices.get(k), per_million=True)
+                for k in ("prompt", "completion", "input_cache_read", "input_cache_write")},
+            "per_request": _rate(prices.get("request", "0")),
+            "published_prices": prices,
+        })
+        native = row.get("native_tools")
+        if isinstance(native, dict):
+            endpoints[-1]["native_web_search"] = gateway_search.TOOL in native
+        if isinstance(row.get("quantization"), str):
+            endpoints[-1]["quantization"] = row["quantization"]
+        validate_endpoint(endpoints[-1], {}, False, False)
+    if not endpoints:
+        raise StudyError(f"No public OpenRouter endpoints for {model}")
+    return {"input": architecture.get("input_modalities"), "output": architecture.get("output_modalities"),
+            "source": url, "endpoints": sorted(endpoints, key=lambda r: r["tag"])}
+
+
+def refresh(study_path=None, models=None, *, fetch=public_json, progress=None, sleep=time.sleep):
     if study_path is not None and models is None:
         from ...configuration.study import load_study
 
@@ -103,18 +179,27 @@ def refresh(study_path=None, models=None, *, fetch=public_json, progress=None):
     def receive(url, index, label):
         status = "failed"
         try:
-            result = fetch(url)
+            result = _fetch(url, fetch, sleep)
             status = "received"
             return result
         finally:
             if progress:
                 progress("Call", index, len(models) + 2 if models is not None else None, status, label)
 
+    skipped = []
     try:
-        listed = {r["id"]: r for r in receive(f"{ROOT}/models", 1, "model catalog")}
+        entries = receive(f"{ROOT}/models", 1, "model catalog")
+        listed = {}
+        for position, row in enumerate(entries, 1):
+            model = row.get("id") if isinstance(row, dict) else None
+            if not isinstance(model, str) or not model:
+                if not targeted:
+                    skipped.append(f"<index row {position}>")
+                continue
+            listed[model] = row
         if not targeted:
-            models = sorted(model for model, row in listed.items() if _text_model(row))
-        if not models:
+            models = _text_models(listed, skipped)
+        if not models and not skipped:
             raise StudyError("No public OpenRouter text models found")
         zdr = {(r["model_id"], r["tag"]) for r in receive(f"{ROOT}/endpoints/zdr", 2, "retention policies")
                if r.get("safety_retention") is False}
@@ -123,49 +208,23 @@ def refresh(study_path=None, models=None, *, fetch=public_json, progress=None):
             if model not in listed:
                 raise StudyError(f"OpenRouter has no public listing for {model}")
             url = f"{ROOT}/models/{model}/endpoints"
-            details = receive(url, index, model)
-            if details["id"] != model:
-                raise StudyError(f"Endpoint listing returned another model for {model}")
-            architecture = listed[model]["architecture"]
-            for key in ("input_modalities", "output_modalities"):
-                if not isinstance(architecture.get(key), list) or not all(isinstance(v, str) for v in architecture[key]):
-                    raise StudyError(f"Invalid public {key} for {model}")
-            endpoints = []
-            for row in details["endpoints"]:
-                if row.get("model_id") != model or not row.get("tag"):
-                    continue
-                params = row.get("supported_parameters") or []
-                prices = row.get("pricing") or {}
-                endpoints.append({
-                    "tag": row["tag"], "provider": row["provider_name"], "context": row.get("context_length"),
-                    "model_alias": _listed_alias(row, model),
-                    "max_output": row.get("max_completion_tokens"), "parameters": sorted(set(params)),
-                    "auto_tools": (row.get("supports_tool_choice") or {}).get("auto") is True,
-                    "reasoning": (listed[model].get("reasoning") or {}) | (row.get("reasoning") or {}),
-                    "zdr": (model, row["tag"]) in zdr, "prices": {
-                        k: _rate(prices.get(k), per_million=True)
-                        for k in ("prompt", "completion", "input_cache_read", "input_cache_write")},
-                    "per_request": _rate(prices.get("request", "0")),
-                    "published_prices": prices,
-                })
-                native = row.get("native_tools")
-                if isinstance(native, dict):
-                    endpoints[-1]["native_web_search"] = gateway_search.TOOL in native
-                if isinstance(row.get("quantization"), str):
-                    endpoints[-1]["quantization"] = row["quantization"]
-                validate_endpoint(endpoints[-1], {}, False, False)
-            if not endpoints:
-                if not targeted and details["endpoints"] == []:
-                    continue
-                raise StudyError(f"No public OpenRouter endpoints for {model}")
-            models_data[model] = {"input": architecture.get("input_modalities"), "output": architecture.get("output_modalities"),
-                                  "source": url, "endpoints": sorted(endpoints, key=lambda r: r["tag"])}
+            try:
+                details = receive(url, index, model)
+                listing = _model_listing(model, url, details, listed[model], zdr)
+                json.dumps(listing, allow_nan=False)
+            except _FETCH_ERRORS:
+                if targeted:
+                    raise
+                skipped.append(model)
+                continue
+            models_data[model] = listing
         if not models_data:
-            raise StudyError("No public OpenRouter endpoints found")
-        return shared_catalog.publish(models_data, [f"{ROOT}/models", f"{ROOT}/endpoints/zdr"], targeted=targeted)
+            return None, {"models": {}, "retrieved_at": None, "skipped_models": sorted(skipped)}
+        return shared_catalog.publish(models_data, [f"{ROOT}/models", f"{ROOT}/endpoints/zdr"],
+                                      targeted=targeted, skipped=sorted(skipped))
     except StudyError:
         raise
-    except (OSError, URLError, ValueError, TypeError, KeyError, AttributeError) as exc:
+    except _FETCH_ERRORS as exc:
         raise StudyError(f"OpenRouter snapshot refresh failed: {exc}") from exc
 
 

@@ -7,7 +7,8 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
+from urllib.error import HTTPError
 
 from vectorprobe.auth import protection
 from vectorprobe.auth.store import CredentialStore
@@ -75,6 +76,71 @@ class SharedCatalogTests(StudyCase):
             protection.check_private(private)
         self.assertFalse((self.home / "credentials.json").exists())
         self.assertFalse(list(self.root.iterdir()))
+
+    def test_full_refresh_reports_failed_ids_and_keeps_prior_evidence(self):
+        _, previous = refresh(MODEL)
+        data = public_listing()
+        good = listing_for(OTHER)
+        data[INDEX].extend([*good[INDEX], {"id": "example/malformed"}])
+        data[f"{INDEX}/{OTHER}/endpoints"] = good[f"{INDEX}/{OTHER}/endpoints"]
+        failed = f"{INDEX}/{MODEL}/endpoints"
+
+        def fetch(url):
+            if url == failed:
+                raise HTTPError(url, 429, "busy", {"Retry-After": "0"}, None)
+            return data[url]
+
+        with patch.object(catalog, "public_json", side_effect=fetch) as calls:
+            for args in (["--json"], []):
+                with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    self.assertEqual(main(["refresh-models", *args]), 0, err.getvalue())
+                self.assertEqual(calls.call_args_list.count(call(failed)), 3)
+                calls.reset_mock()
+                if args:
+                    report = json.loads(out.getvalue())
+                    self.assertEqual((report["models"], report["skipped"]), (1, 2))
+                    self.assertEqual(report["skipped_models"], ["example/malformed", MODEL])
+                else:
+                    self.assertIn(f"Skipped    2 (example/malformed, {MODEL})", out.getvalue())
+                snapshot = current_snapshot().data
+                self.assertEqual(snapshot["models"][MODEL], previous["models"][MODEL])
+                self.assertIn(OTHER, snapshot["models"])
+
+    def test_transient_retry_waits_and_targeted_failure_is_atomic(self):
+        sleep = Mock()
+        failures = [503, 429]
+        data = public_listing()
+
+        def fetch(url):
+            if url.endswith("/endpoints") and failures:
+                raise HTTPError(url, failures.pop(0), "busy", {"Retry-After": "4"}, None)
+            return data[url]
+
+        catalog.refresh(fetch=fetch, sleep=sleep)
+        self.assertEqual(sleep.call_args_list, [call(4), call(4)])
+        before = self.pointer.read_bytes()
+        failures.extend([503] * 3)
+        with self.assertRaisesRegex(StudyError, "503"):
+            catalog.refresh(self.write(STUDY), fetch=fetch, sleep=sleep)
+        self.assertEqual(self.pointer.read_bytes(), before)
+        self.assertEqual(sleep.call_count, 4)
+        failures.append(404)
+        path, skipped = catalog.refresh(fetch=fetch, sleep=sleep)
+        self.assertIsNone(path)
+        self.assertEqual(skipped["skipped_models"], [MODEL])
+        self.assertEqual(self.pointer.read_bytes(), before)
+        self.assertEqual(sleep.call_count, 4)
+
+    def test_invalid_endpoint_does_not_block_later_models(self):
+        data = public_listing()
+        invalid = listing_for(OTHER)
+        data[INDEX].extend(invalid[INDEX])
+        key = f"{INDEX}/{OTHER}/endpoints"
+        data[key] = invalid[key]
+        data[key]["endpoints"][0]["context_length"] = -1
+        _, snapshot = catalog.refresh(fetch=data.__getitem__)
+        self.assertEqual(snapshot["skipped_models"], [OTHER])
+        self.assertEqual(list(snapshot["models"]), [MODEL])
 
     def test_targeted_update_preserves_unrelated_models_and_their_actual_age(self):
         first, data = refresh(MODEL)

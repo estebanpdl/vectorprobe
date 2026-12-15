@@ -30,12 +30,17 @@ def _refresh(args, report):
     path, data = refresh(args.study, fetch=public_json, progress=None if args.json else progress)
     refreshed = [model for model in data["models"].values() if model["retrieved_at"] == data["retrieved_at"]]
     endpoints = sum(len(model["endpoints"]) for model in refreshed)
-    report.update(models=len(refreshed), endpoints=endpoints, retrieved_at=data["retrieved_at"], file=str(path))
+    skipped = data["skipped_models"]
+    report.update(models=len(refreshed), endpoints=endpoints, retrieved_at=data["retrieved_at"],
+                  file=str(path) if path else None, skipped=len(skipped), skipped_models=skipped)
     if not args.json:
         print()
-    _show(args, report, "OpenRouter catalog", [("Models", report["models"]), ("Endpoints", endpoints),
-                                               ("Retrieved", data["retrieved_at"])],
-          files=[("Snapshot", display_path(path))])
+    rows = [("Models", report["models"]), ("Endpoints", endpoints)]
+    if path:
+        rows.append(("Retrieved", data["retrieved_at"]))
+    attention = [("Skipped", f"{len(skipped)} ({', '.join(skipped)})")] if skipped else []
+    files = [("Snapshot", display_path(path) if path else "No update. All selected models failed.")]
+    _show(args, report, "OpenRouter catalog", rows, attention, files)
 
 
 def _export(args, report):
