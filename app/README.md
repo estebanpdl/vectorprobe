@@ -6,7 +6,14 @@ The first visit follows your system's Light or Dark setting. Open the menu in th
 
 Read opens on the first question and selects the first axis with at least two values, checking Language, Search, Reasoning and Model in order. Values follow campaign and admission order. Two values appear side by side. With three or more, choose which two to compare. Error cards show the recorded HTTP status, provider fields and message when available. Expand **Error field sources** to see which fields and response paths supplied the values.
 
-Coverage uses the same condition order and opens a selected cell and repetition in Read. Selecting an error opens its details first. Choose **Open in Read** to see the full cell.
+Coverage uses the same condition order and opens a selected cell and repetition in Read. Select a repetition above the grid, then a model and condition. Each symbol represents one repetition, in order.
+
+- **● Supported (answered)** means this request produced an answer. Check the recorded controls and reasoning evidence to see whether the service applied a setting.
+- **R Rejected** identifies an explicit parameter rejection. Select it for the recorded HTTP status, code, type and message. **Open in Read** places it beside the other condition.
+- **H Held in campaign** marks a matching repeat that was never sent. Its card names the control and the earlier rejected attempt. The short attempt reference matches the rejection card. Expand **Cell details** for the full ID.
+- **✕ Error** covers other received errors. Historical unsupported cells without a campaign reference and study exclusions keep their original labels.
+
+The sidebar toggle for unsent cells also hides held repeats. The reader derives these labels from the export and leaves the saved capability prediction and outcome unchanged.
 
 Sources groups cited, returned and media rows from the default takes by exported domain. Filter by condition, model route and evidence kind, then select a domain to see its repetition matrix and source rows. Select a row and choose **Open in Read** to view that take. Titles and URLs are plain text.
 

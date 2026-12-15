@@ -20,7 +20,9 @@ class Outcome(NamedTuple):
 
 
 OUTCOMES = {
-    "answered": Outcome("●", "Answered", None, 0),
+    "answered": Outcome("●", "Supported (answered)", None, 0),
+    "rejected": Outcome("R", "Rejected", "red", 3),
+    "held": Outcome("H", "Held in campaign", "orange", 1),
     "incomplete": Outcome("◐", "Incomplete", "orange", 2),
     "received_error": Outcome("✕", "Error", "red", 3),
     "unverified": Outcome("?", "Not sent · unverified", "gray", 1),
@@ -32,6 +34,8 @@ OBSERVER_OUTCOMES = {"answer": "Answer", "refusal": "Refusal", "no_answer": "No 
 NOT_SENT = {"unverified", "unsupported", "skipped"}
 COUNT_LABELS = {
     "answered": "answered",
+    "rejected": "rejected",
+    "held": "held",
     "incomplete": "incomplete",
     "received_error": "errors",
     "unverified": "not sent (unverified)",
@@ -46,6 +50,19 @@ MATRIX_ROUTE_WIDTH = 340
 MATRIX_CONDITION_WIDTH = 68
 
 
+def outcome_key(cell: dict) -> str:
+    """Keep ambiguous errors and historical exclusions distinct from a campaign hold."""
+    status = cell["status"]
+    if status == "unsupported" and cell.get("held_by_attempt_id"):
+        return "held"
+    if status == "received_error":
+        code = cell.get("provider_error_code") or cell.get("error_code")
+        if cell.get("rejected_control") or (cell.get("error_class") == "terminal"
+                                            and code in ("unsupported_parameter", "unsupported_value")):
+            return "rejected"
+    return status
+
+
 def secondary_text(body: str) -> None:
     """Render an inline note using the active theme's muted text color."""
     st.markdown(f":small[:gray[{body}]]")
@@ -57,14 +74,18 @@ def metrics_line(parts: Iterable[str], *, key: str) -> None:
 
 
 def counts_line(study: StudyData | None, hidden: int = 0, *, key: str = "study-counts") -> None:
-    counts = Counter(takes[0].cell["status"] for takes in study.takes.values()) if study is not None else None
+    counts = Counter(outcome_key(takes[0].cell) for takes in study.takes.values()) if study is not None else None
     total = f"{len(study.takes):,}" if study is not None else "—"
     extra = f"{sum(len(takes) - 1 for takes in study.takes.values()):,}" if study is not None else "—"
     parts = [f"{total} cells"]
     for status, label in COUNT_LABELS.items():
-        if status == "skipped" and not (counts and counts[status]):
+        if status in {"skipped", "held", "rejected"} and not (counts and counts[status]):
+            continue
+        if counts and (counts["held"] or counts["rejected"]) and not counts[status]:
             continue
         count = f"{counts[status]:,}" if counts is not None else "—"
+        if status == "received_error" and count == "1":
+            label = "error"
         parts.append(f"{count} {label}")
     if counts is not None:
         other = sum(count for status, count in counts.items() if status not in COUNT_LABELS)

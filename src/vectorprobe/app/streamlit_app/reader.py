@@ -56,7 +56,8 @@ def show_reader() -> None:
     st.sidebar.header("Study")
     st.sidebar.text(study.study_id or study_path.name)
     with st.sidebar:
-        secondary_text(f"{schema_label(study)} · {len(study.campaigns):,} campaign exports")
+        exports = len(study.campaigns)
+        secondary_text(f"{schema_label(study)} · {exports:,} campaign {'export' if exports == 1 else 'exports'}")
     show_not_sent = st.sidebar.toggle("Show cells that were not sent", value=True) if study.takes else True
     page.run()
     with st.sidebar:
