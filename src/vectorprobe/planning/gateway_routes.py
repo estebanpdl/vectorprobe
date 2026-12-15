@@ -12,6 +12,11 @@ def requires_zdr(request):
     return bool(request.get("gateway_zdr") or (request.get("wire") or {}).get("provider", {}).get("zdr"))
 
 
+def _saved_endpoints(request):
+    preferred = request.get("gateway_endpoint") or {"tag": request["route"]}
+    return [preferred, *request.get("gateway_pool", ()), *request.get("gateway_candidates", ())]
+
+
 class _SavedRoutes:
     """Resolve a pin or missing listing from the matching admission."""
 
@@ -38,8 +43,7 @@ class _SavedRoutes:
         facts = request["gateway_endpoint"]
         pin = self.target.route
         if pin and pin != facts["tag"]:
-            rows = [facts, *request.get("gateway_pool", ()), *request.get("gateway_candidates", ())]
-            if gateway_catalog.resolve_route(self.target.model, pin, rows) != facts["tag"]:
+            if gateway_catalog.resolve_route(self.target.model, pin, _saved_endpoints(request)) != facts["tag"]:
                 raise gateway_catalog.RouteError(f'route "{pin}" differs from the saved endpoint '
                                                  f'for {self.target.model}. Use a new run key')
         zdr = self.target.zdr if self.target.zdr is not None else requires_zdr(request)
@@ -54,7 +58,26 @@ class _SavedRoutes:
         return source, (facts, zdr, pool, reference)
 
 
-def _check_exclusion(target, coord, request, saved):
+def _legacy_pin_matches(target, saved, snapshot_for):
+    pin, tag = target.route, saved["route"]
+    if pin is None or pin == tag:
+        return True
+    if tag is None:
+        return False
+
+    # A shorter string may itself name a different endpoint. Resolve it
+    # against the listing before falling back to this admission's tags.
+    listing = snapshot_for(target.model, legacy_skip=True)
+    rows = listing.data["models"].get(target.model, {}).get("endpoints") if listing else None
+    try:
+        return gateway_catalog.resolve_route(target.model, pin, rows or _saved_endpoints(saved)) == tag
+    except gateway_catalog.RouteError:
+        return False
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise StudyError(f"Invalid OpenRouter endpoint facts for {target.model}: {exc}") from exc
+
+
+def _check_exclusion(target, coord, request, saved, snapshot_for):
     """Compare study settings before restoring any derived gateway fields."""
     previous = saved.get("gateway_skip_settings")
     if previous is not None:
@@ -62,13 +85,8 @@ def _check_exclusion(target, coord, request, saved):
             target.route is not None and target.route == saved["route"])
         same_fallbacks = target.allow_fallbacks == previous["allow_fallbacks"]
     else:
-        # Older exclusions kept only the resolved tag. An absent pool is
-        # inconclusive because exclusions never went through qualification.
-        tag = saved["route"]
-        if tag is None:
-            same_pin = target.route is None or not saved.get("gateway_unlisted")
-        else:
-            same_pin = target.route is None or tag.startswith(target.route)
+        same_pin = _legacy_pin_matches(target, saved, snapshot_for)
+        # A skipped request never qualified a pool, even with fallbacks enabled.
         same_fallbacks = "gateway_defaults" not in saved or target.allow_fallbacks == saved["gateway_defaults"]
     if not (same_pin and same_fallbacks and request.get("study_skip") == saved["study_skip"]):
         raise StudyError(f"changed overlapping cell {coord}. Use a new run.key for different study settings")
@@ -121,15 +139,21 @@ def gateway_resolver(study, admitted, conditions):
                 return original.reference()
         return {"origin": "inherited", "retrieved_at": facts.get("retrieved_at")}
 
-    def snapshot_for(model):
+    @cache
+    def snapshot_for(model, *, legacy_skip=False):
         legacy = model in references and (references[model] or {}).get("origin", "sidecar") == "sidecar"
         if legacy and path and path.exists():
-            return local(path, "sidecar")
+            sidecar = local(path, "sidecar")
+            if not legacy_skip or sidecar.covers(model):
+                return sidecar
         shared = current()
         if shared and shared.covers(model):
             return shared
         if path and path.exists():
             return local(path, "sidecar")
+        if legacy_skip:
+            # A bundled baseline cannot establish what an older study pinned.
+            return None
         baseline = local(gateway_catalog.BUNDLED, "bundled")
         if model in baseline.data["models"]:
             return baseline
@@ -160,7 +184,7 @@ def gateway_resolver(study, admitted, conditions):
     def select(model):
         target = targets[model]
         if model in references and all(target.skip_for(*axes) is not None for axes in conditions):
-            # An extension with no calls should never depend on today's catalog.
+            # New exclusions for an admitted model need no endpoint selection.
             return None
         prior = saved.get(model)
         if prior and not target.allow_fallbacks and target.route in (None, prior["tag"]):
@@ -171,7 +195,7 @@ def gateway_resolver(study, admitted, conditions):
 
     def for_cell(target, coord, prior, request, condition):
         if prior and prior.admission.capability == "skipped":
-            _check_exclusion(target, coord, request, prior.request)
+            _check_exclusion(target, coord, request, prior.request, snapshot_for)
             request.update((key, value) for key, value in prior.request.items()
                            if key == "route" or key.startswith("gateway_"))
             return coord, None

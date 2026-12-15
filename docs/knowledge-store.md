@@ -164,15 +164,20 @@ Each endpoint in its pool keeps its original source and retrieval time.
 Refresh the model before adding a dispatchable condition that has no
 matching admission. Give a changed route or pool a new [run key](study-reference.md).
 
-Study exclusions apply before saved route lookup. An unchanged skipped cell
-keeps its recorded request even if a newer listing has retired its endpoint.
-A study extension containing only skipped conditions for an admitted model
-needs no current listing for that model. Without a listing, a new skip has
-no effective route, fallback pool or wire request.
-
 New skipped cells record the requested pin and fallback setting in
-`gateway_skip_settings`. Changing the endpoint, fallback setting or matching
-exclusion on an admitted cell requires a new run key. Older skipped requests
-may contain only the resolved tag. Vectorprobe checks a legacy pin against
-that tag and compares fallback settings when recorded. The absence of a
-pool on a skipped cell tells you nothing about the original fallback setting.
+`gateway_skip_settings`. An unchanged exclusion keeps its recorded request
+even after its endpoint retires. Changing the endpoint, fallback setting or
+matching exclusion requires a new run key. A new exclusion needs no fallback
+pool or wire request and can be added to an existing model without a listing.
+
+Older skipped requests may record only the resolved endpoint tag. An exact
+match can replay without a listing. For a shorter pin, Vectorprobe checks the
+study sidecar or current shared listing. An exact tag takes precedence over
+a prefix match. For example, if both `example` and `example/region` are
+listed, changing the latter to `example` selects a different endpoint. If
+there is no listing, only the tags saved for that admission count. A prefix
+must identify the saved endpoint uniquely. If it is ambiguous, missing or
+resolves to a different tag, use a new run key. An older exclusion with
+neither a recorded pin nor a tag cannot verify an explicit pin, so it also
+requires a new run key for that pin. Vectorprobe compares legacy fallback
+settings only when recorded.
