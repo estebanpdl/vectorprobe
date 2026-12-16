@@ -134,9 +134,10 @@ def _base(command, study_id, run_id, transport, requests):
                 gateway_pools=pools, warnings=warnings)
 
 
-def group_issue(groups, request, language, status, reason, *, code=None, parameter=None, terminal=False):
+def group_issue(groups, request, language, status, reason, *, code=None, parameter=None, terminal=False,
+                report_reason=None):
     """Use the same grouping for the proposed matrix and the campaign's saved outcomes."""
-    item = dict(provider=request["provider"], model=request["model"], status=status, reason=reason)
+    item = dict(provider=request["provider"], model=request["model"], status=status, reason=report_reason or reason)
     if status in UNAVAILABLE or status in {"refused", "filtered", "received_error"}:
         condition, axes = describe_condition(request, language, status, reason, code=code, parameter=parameter)
         if status != "received_error" or terminal or axes:
@@ -148,6 +149,7 @@ def group_issue(groups, request, language, status, reason, *, code=None, paramet
     key = encode(item)
     group = groups.setdefault(key, item)
     group["count"] = group.get("count", 0) + 1
+    return group
 
 
 def groups_by_cause(unavailable):
@@ -187,7 +189,7 @@ def proposal_report(command, plan, view):
         if not rejection and cell.dispatchable:
             request = cell.request
             item = dict(provider=request["provider"], model=request["model"], route=request.get("route"),
-                        condition=condition(request), status=status, **prediction_source(request, plan.history))
+                        condition=condition(request), status=status, **prediction_source(request))
             group = predictions.setdefault(encode(item), item)
             group["count"] = group.get("count", 0) + 1
         profile = (cell.request.get("search_location") or {}).get("profile")

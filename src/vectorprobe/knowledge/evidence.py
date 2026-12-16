@@ -8,7 +8,7 @@ from statistics import median
 
 from . import ledger
 from .observations import canonical, scope
-from ..evidence.provider_errors import unsupported_control
+from ..execution.rejections import rejection_diagnostic
 from ..model_metadata.rules import catalog, for_request
 
 
@@ -26,26 +26,13 @@ def _distribution(values):
     return {"count": len(ordered), "median": median(ordered), "p90": ordered[ceil(len(ordered) * 0.9) - 1]}
 
 
-def _legacy_control(row):
-    """Older observations labelled every received error as rejected, even without a control."""
-    provider, error = row["provider"], row["error"]
-    # Only these direct validation errors identify a value in the saved reasoning controls.
-    # A gateway error needs upstream evidence that the projection does not retain.
-    if (provider, error["type"], error["code"]) not in {
-        ("anthropic", "invalid_request_error", None),
-        ("anthropic", "invalid_request_error", "invalid_request_error"),
-        ("mistral", "invalid_request_error", 3051),
-        ("xai", None, 3),  # gRPC INVALID_ARGUMENT
-    }:
-        return None
-    return unsupported_control(provider, error["message"], row["condition"]["reasoning_controls"])
-
-
 def _group(rows):
     rows.sort(key=_instant)
     first, last = rows[0], rows[-1]
     result = {key: last[key] for key in _SCOPE}
     accepted = [r for r in rows if r["outcome"] == "accepted"]
+    # Legacy errors without a field lack transport and parameter evidence.
+    # Only a matching campaign receipt can supply that decision.
     rejected = [r for r in rows if r["outcome"] == "rejected" and r["control"]]
     # An overload, a policy refusal or a generic error says nothing about parameter support.
     decisive = next((r for r in reversed(rows) if r["outcome"] == "accepted" or r["control"]), None)
@@ -74,8 +61,6 @@ def rebuild(rows):
     for row in rows:
         if row["kind"] != "api":
             continue
-        if row["outcome"] == "rejected" and not row["control"]:
-            row = row | {"control": _legacy_control(row)}
         key = {name: row[name] for name in _SCOPE}
         if row["provider"] == "openrouter" and row["outcome"] == "accepted":
             # Do not credit an alternate's answer to the preferred upstream.
@@ -159,15 +144,11 @@ def apply_evidence(request, capability, history):
     return request | {"capability_source": source, "capability_reason": reason}, "supported" if accepted else "unverified"
 
 
-def prediction_source(request, history=None):
+def prediction_source(request):
     source = request.get("capability_source")
     if source:
-        # Keep a prior study's error text in the report, outside the new campaign's request.
-        if source.get("outcome") == "rejected":
-            facts = lookup(history, request)
-            event = facts and facts["latest"]
-            if event and event["receipt"] == source["receipt"] and event["control"]:
-                return source | dict(control=event["control"], provider_message=event["error"]["message"])
+        if source.get("outcome") == "rejected" and source.get("control"):
+            return source | dict(diagnostic=rejection_diagnostic(request, source["control"]))
         return source
     if override := request.get("model_rules"):
         return dict(source_kind="study TOML", source=override.get("source"), date=override.get("date"))

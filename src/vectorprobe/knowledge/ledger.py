@@ -197,11 +197,49 @@ def _warn():
         pass
 
 
+def merge_recovered(rows, *, add_missing=False):
+    """Repair only verified local receipts. Ordinary imports still reject conflicting rows."""
+    batch = _unique(rows)
+    if not batch:
+        return 0
+    directory = knowledge_directory(create=add_missing)
+    if directory is None:
+        return 0
+    path = directory / _NAME
+    changed = 0
+    with protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later."):
+        seen = _read(path, repair=True)
+        for key, row in batch.items():
+            prior = seen.get(key)
+            if prior is None:
+                if add_missing:
+                    seen[key] = row
+                    changed += 1
+                continue
+            original = prior | {"imports": []}
+            if original == row:
+                continue
+            # Before the outcome split all received errors were labelled rejected.
+            # An undecided duplicate already records the receipt. Leave it intact.
+            if (prior["outcome"] != "rejected" or prior["control"] is not None
+                    or row["outcome"] not in ("received_error", "rejected")
+                    or original != (row | {"outcome": "rejected", "control": None})):
+                raise StudyError("Conflicting knowledge records for one receipt")
+            if row["control"]:
+                seen[key] = prior | {"control": row["control"]}
+                changed += 1
+        if changed:
+            replace_private(path, _encode(seen.values()))
+    return changed
+
+
 def record_api(*args, recovering=False):
     try:
         row = received(*args)
-        if row:
-            append([row], check_existing=recovering)
+        if row and recovering:
+            merge_recovered([row], add_missing=True)
+        elif row:
+            append([row], check_existing=False)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         _warn()
 

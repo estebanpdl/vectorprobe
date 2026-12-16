@@ -33,6 +33,22 @@ a shared span of 30 characters after normalizing whitespace and case.
 Shorter fragments and paraphrases can remain. Review error fields, study
 identifiers and location details before sharing a file.
 
+The original provider response stays in the campaign's `journal.sqlite` and
+local attempt records. The private ledger retains the error message subject
+to the omissions above. A shared observation can therefore carry provider
+text. The `validate`, `estimate` and `run` JSON summaries use a diagnostic
+such as `Provider rejected thinking.type=disabled` for a learned rejection.
+The field and value come from the request. See [terminal output](terminal-output.md)
+for the distinction between a summary and a current response.
+
+A received error without a confirmed control now has the outcome
+`received_error`. The minimum reader for these rows is Vectorprobe 0.1.0
+from commit `d99e8de` or later. Earlier builds can report the same package
+version. Once the store contains such a row, those builds cannot read the
+store or import its export. Planning warns and proceeds without learned
+evidence. Reinstall the current build in every environment sharing the
+store before switching between them. Keep the existing data.
+
 A newline completes each record. After an interruption, planning reads the
 complete records and ignores the unfinished tail. The next append, removal
 or `knowledge show` discards that tail under the store lock. The next display
@@ -46,12 +62,38 @@ with uncertain delivery, held cells and study exclusions add no observations.
 A write failure leaves the campaign receipt intact. Vectorprobe warns about
 the missing observation and continues without resending the request.
 
+### Recover controls from an earlier campaign
+
+Older builds recorded every received error as `rejected`. A row with no
+`control` counts as an observation only. Its text cannot tell a rejected
+setting from a retryable response or a conflicting parameter. To check
+those rows against the original direct campaign, run this once offline.
+
+```sh
+vectorprobe knowledge recover-controls path/to/study.toml
+```
+
+You can also pass the campaign directory containing `journal.sqlite`.
+`Verified` counts confirmed control rejections in the journal. `Recovered`
+counts matching ledger rows that gained a control. The command checks
+the saved request, transport status and provider error. It preserves
+receipt dates, costs and import history. It leaves missing or forgotten
+observations absent and never contacts a provider or edits the campaign.
+Running it again recovers zero rows. A conflict stops the update.
+
+Without the original receipts, leave the rows undecided. New requests
+can supply their own evidence. If `resume` encounters the same generic
+receipt saved just before an upgrade, it keeps that row without a duplicate
+or a knowledge-write warning.
+
 ### How a new study uses the evidence
 
 Vectorprobe uses learned evidence only when the provider, model, endpoint,
 API version, adapter, route, routing constraints and all reasoning, search,
 location and generation settings match exactly. A rejection counts only
-when Vectorprobe can name the sent field the provider rejected. An answer
+when Vectorprobe can name the sent field the provider rejected. The
+structured parameter and any field named in the diagnostic must agree.
+An endpoint-specific error cannot reject an entire fallback pool. An answer
 from a fallback endpoint cannot establish support on the preferred one.
 Study rule overrides take precedence.
 An earlier explicit rejection warns at any age. Only a rejection in the

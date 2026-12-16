@@ -100,8 +100,7 @@ def received(study_id, job, attempt, observed, outcome, accounting, cost):
         served, upstream = sdk.get("endpoint") or request["endpoint"], provider
     counts = accounting.get("token_counts") or {}
     control = rejected_control(request, outcome, body, receipt=observed) if is_error else None
-    # Keep other errors distinct from older rejections with a missing control.
-    # The projection omits the transport status and error.param needed to rule those out again.
+    # A received error without a verified control carries no capability decision.
     result = "accepted" if status == "answered" else "rejected" if control else status
     return dict(
         version=1, kind="api", **metadata, study_id=study_id, campaign=job.cell.admission.run_id,

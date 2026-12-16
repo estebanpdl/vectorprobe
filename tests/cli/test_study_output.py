@@ -458,6 +458,8 @@ skip = [{{web_search = true}}]
         self.assertNotIn("\x1b", out)
         report = json.loads(self.report("run").read_bytes())
         self.assertEqual(report["results"]["issues"][0]["count"], 2)
+        self.assertEqual(report["results"]["issues"][0]["reason"], "Provider returned an error")
+        self.assertNotIn(r"invalid\ninput", json.dumps(report))
 
     def test_growth_and_read_only_json_preview_preserve_the_campaign(self):
         self.cli("run")

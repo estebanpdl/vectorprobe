@@ -66,10 +66,9 @@ class RejectionMessageTests(StudyCase):
         self.enterContext(forbid_provider_key_reads())
         self.pilot = compile_plan(self.study(STUDY))
 
-    def test_legacy_errors_inform_each_matching_search_setting_without_rewriting_receipts(self):
-        rows = [observation(cell, i) | dict(outcome="rejected", control=None)
-                for i, cell in enumerate(self.pilot.cells)]
-        rows.append(rows[0] | dict(receipt="a" * 64, error=dict(code=None, type=None, message="Bad request.")))
+    def test_verified_rejections_inform_each_search_setting_without_rewriting_receipts(self):
+        rows = [observation(cell, i) for i, cell in enumerate(self.pilot.cells)]
+        rows.append(rows[0] | dict(receipt="a" * 64, control=None, error=dict(code=None, type=None, message="Bad request.")))
         rows.append(rows[0] | dict(receipt="b" * 64, campaign="b" * 64, observed_at="2026-11-01T00:00:00Z"))
         ledger.append(rows)
         self.write(STUDY + 'key="next"\n')
@@ -88,7 +87,8 @@ class RejectionMessageTests(StudyCase):
                           for p in report["predictions"]}, {(False, "learned", 2), (True, "learned", 2)})
         for p in report["predictions"]:
             self.assertEqual((p["date"], p["study_id"], p["campaign"]), ("2026-12-16", "pilot", self.pilot.run_id))
-            self.assertEqual((p["control"], p["provider_message"]), ("thinking.type", MESSAGE))
+            self.assertEqual((p["control"], p["diagnostic"]), ("thinking.type", "Provider rejected thinking.type=disabled"))
+            self.assertNotIn("provider_message", p)
             self.assertIn(p["receipt"], {r["receipt"] for r in rows[:4]})
         self.assertNotIn("provider_message", plan.cells[0].request["capability_source"])
         self.assertEqual(sum(g["rejected"] for g in plan.history.values()), 5)
@@ -164,6 +164,59 @@ class RejectionMessageTests(StudyCase):
             self.assertIsNone(rejected_control(request | {"wire": wire}, outcome, body))
         self.assertIsNone(rejected_control(request, outcome | {"status": "refused"}, body))
 
+    def test_structured_field_must_agree_with_opening_diagnostic_before_holding_a_repeat(self):
+        plan = compile_plan(self.study(study_text("anthropic", "claude-opus-5-5", [False], "repetitions=2\n")))
+        cell = plan.cells[0]
+        self.assertIn("max_tokens", cell.request["wire"])
+        error = ERROR | {"param": "max_tokens"}
+        send = Mock(return_value=TransportReceipt({"error": error}, 400))
+        self.assertEqual(publish(plan, send, silent, clock=TestClock()), {"received_error": 2})
+        self.assertEqual(send.call_count, 2)
+        self.assertTrue(all(not row["held_control"] for row in records(plan.study.output / plan.run_id)))
+        for code in ("unsupported_value", "unsupported_parameter", "unsupported_max_tokens"):
+            self.assertIsNone(observation(cell, 1, {"error": error | {"code": code}})["control"])
+        for param in ("thinking", "thinking.type"):
+            self.assertEqual(observation(cell, 1, {"error": ERROR | {"param": param}})["control"], "thinking.type")
+        aliased = dict(param="max_output_tokens", message="max_tokens is unsupported.")
+        self.assertEqual(observation(cell, 1, {"error": aliased})["control"], "max_tokens")
+        mismatch = ERROR | dict(param="thinking.type", code="unsupported_value",
+                                message=MESSAGE.replace("disabled", "enabled"))
+        self.assertIsNone(observation(cell, 1, {"error": mismatch})["control"])
+
+    def test_prior_error_excerpt_never_reaches_a_new_study_summary(self):
+        marker = "parcel-703"
+        cell = self.pilot.cells[0]
+        prior = cell.request | {"prompt": "Look up the following shipment ID in the archive " + marker}
+        row = observation(SimpleNamespace(request=prior, admission=cell.admission), 1,
+                          {"error": ERROR | {"message": MESSAGE + " Reference " + marker}})
+        self.assertIn(marker, row["error"]["message"])
+        ledger.append([row])
+        self.write(STUDY + 'key="public"\n')
+        for verb in ("validate", "estimate", "run"):
+            with self.subTest(verb=verb), redirect_stdout(StringIO()) as out:
+                self.assertEqual(main([verb, str(self.path), "--json"]), 0)
+                self.assertNotIn(marker, out.getvalue())
+                self.assertNotIn("provider_message", out.getvalue())
+                rejected, = [p for p in json.loads(out.getvalue())["predictions"] if p.get("control")]
+                self.assertEqual(rejected["diagnostic"], "Provider rejected thinking.type=disabled")
+
+    def test_legacy_undecided_rows_cannot_distinguish_400_429_503_and_unsent_parameters(self):
+        cell = self.pilot.cells[0]
+        rows = [observation(cell, 1, {"error": error}, status) | dict(outcome="rejected", control=None)
+                for status, error in ((400, ERROR), (429, ERROR), (503, ERROR), (400, ERROR | {"param": "unknown"}))]
+        self.assertTrue(all(row == rows[0] for row in rows))
+        ledger.append(rows)
+        group, = rebuild(ledger.read()).values()
+        self.assertEqual((group["count"], group["latest"], group["rejected"]), (1, None, 0))
+        self.write(STUDY + 'key="new"\n')
+        with redirect_stdout(StringIO()) as out:
+            self.assertEqual(main(["validate", str(self.path), "--json"]), 0)
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["eligible_calls"], 4)
+        self.assertEqual(report["capability_groups"]["unsupported"]["rejected_cells"], 0)
+        self.assertEqual(report["capability_groups"]["partly_tested"]["model_count"], 1)
+        self.assertTrue(all(p["source_kind"] == "rules" for p in report["predictions"]))
+
     def test_vetoed_receipts_cannot_become_rejections_during_rebuild(self):
         cell = self.pilot.cells[0]
         for status, error in ((503, ERROR), (429, ERROR), (400, ERROR | {"param": "temperature"}),
@@ -185,7 +238,7 @@ class RejectionMessageTests(StudyCase):
         for i, cell in enumerate(plan.cells):
             row = observation(cell, i, {"error": ERROR | {"message": CORRECTION}})
             self.assertEqual(row["control"], "thinking.type" if cell.request["web_search"] else None)
-            ledger.append([row | dict(outcome="rejected", control=None)])
+            ledger.append([row])
         self.write(study + 'key="next"\n')
         with redirect_stdout(StringIO()) as out:
             self.assertEqual(main(["validate", str(self.path), "--json"]), 0)
@@ -203,7 +256,7 @@ class RejectionMessageTests(StudyCase):
         body = {"type": "invalid_request_error", "code": 3051, "message": EFFORT}
         row = observation(low, 1, body)
         self.assertEqual(row["control"], "reasoning_effort")
-        ledger.append([row | dict(outcome="rejected", control=None)])
+        ledger.append([row])
         self.assertEqual(compile_plan(self.study(study)).cells[0].request["capability_source"]["control"],
                          "reasoning_effort")
         high, = compile_plan(self.study(study.replace('"low"', '"high"'))).cells
@@ -228,7 +281,7 @@ class RejectionMessageTests(StudyCase):
         self.assertEqual(body, {"code": 3, "message": GRPC_MESSAGE})
         row = observation(cell, 1, body, None, "INVALID_ARGUMENT")
         self.assertEqual(row["control"], "reasoning_effort")
-        group, = rebuild([row | dict(outcome="rejected", control=None)]).values()
+        group, = rebuild([row]).values()
         self.assertEqual(group["latest"]["control"], "reasoning_effort")
         other = body | {"message": GRPC_MESSAGE.replace("none", "high")}
         self.assertIsNone(observation(cell, 2, other, None, "INVALID_ARGUMENT")["control"])
@@ -240,6 +293,24 @@ class RejectionMessageTests(StudyCase):
         for options, field in (({"reasoning": {}}, "reasoning.enabled"), ({}, "reasoning.effort")):
             with self.subTest(field=field):
                 self.check_gateway(options, field)
+
+    def test_endpoint_diagnostic_without_upstream_identity_cannot_hold_a_pool(self):
+        message = "reasoning.effort is not supported on this endpoint. Retry with the default."
+        cfg = self.gateway_study().replace("reasoning=[false,true]", "reasoning=[false]\nrepetitions=2")
+        plan = compile_plan(self.study(cfg))
+        cell = plan.cells[0]
+        self.assertEqual(cell.request["wire"]["provider"]["only"], [PREFERRED, ALTERNATE])
+        body = {"error": {"code": 400, "message": message}}
+        send = Mock(return_value=TransportReceipt(body, 400))
+        self.assertEqual(publish(plan, send, silent, clock=TestClock()), {"received_error": 2})
+        self.assertEqual(send.call_count, 2)
+        other = {"error": dict(code="unsupported_parameter", param="reasoning_effort", message=message)}
+        self.assertIsNone(observation(cell, 1, other)["control"])
+        forwarded = {"error": dict(code="unsupported_parameter", param="reasoning_effort",
+                                   metadata={"raw": message}, message="Unsupported input.")}
+        self.assertIsNone(observation(cell, 1, forwarded)["control"])
+        single = compile_plan(self.study(cfg.replace("allow_fallbacks=true", "allow_fallbacks=false")))
+        self.assertEqual(observation(single.cells[0], 1, body)["control"], "reasoning.effort")
 
     def gateway_study(self, **options):
         listing = dict(input=["text"], output=["text"], source="https://example.org/endpoints",

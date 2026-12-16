@@ -12,7 +12,7 @@ from .knowledge.commands import prediction_rows
 from .evidence.provider_errors import reported_error_fields
 from .execution.campaign import preview
 from .execution.journal import check_directory, encode
-from .execution.rejections import rejected_control
+from .execution.rejections import rejected_control, rejection_diagnostic
 from .execution.runner import publish, resume
 from .planning.conditions import UNAVAILABLE, condition_label, requested_condition
 from .planning.planner import compile_plan
@@ -237,7 +237,7 @@ def _retained_skips(proposed, issues):
     return groups_by_cause(retained)
 
 
-def _result_summary(data, directory, detail, warning, rejections=()):
+def _result_summary(data, directory, detail, warning, rejections=(), failures=None):
     result = data["results"]
     counts = result["counts"]
     rows = [("Cells", ", ".join(f"{n} {_status(s, n)}" for s, n in counts.items())),
@@ -273,7 +273,8 @@ def _result_summary(data, directory, detail, warning, rejections=()):
     attention.extend(_condition_row(item) for item in rejections[:GROUP_LIMIT])
     if len(rejections) > GROUP_LIMIT:
         attention.append(("Check", f"{len(rejections) - GROUP_LIMIT} more rejection groups in results.jsonl."))
-    failures = [item for item in result["issues"] if "condition" not in item]
+    if failures is None:
+        failures = [item for item in result["issues"] if "condition" not in item]
     for issue in failures[:5]:
         attention.append(("Check", f"{issue['count']} {_status(issue['status'], issue['count'])} on "
                           f"{issue['provider']}/{issue['model']} - {issue['reason']}"))
@@ -310,6 +311,7 @@ class CampaignReport:
         self.stops = []
         self.issues = {}
         self.rejections = {}
+        self.terminal_failures = {}
 
     def _start(self, data):
         self.data = data
@@ -362,13 +364,26 @@ class CampaignReport:
             if not isinstance(error, dict):
                 error = raw
             request, language, status = row["effective_request"], row["language"], row["status"]
-            if rejected_control(request, row, raw):
+            control = row["rejected_control"] if "rejected_control" in row else rejected_control(request, row, raw)
+            if control:
                 self.rejected_controls += 1
             reason = row["capability_reason"] if status in UNAVAILABLE else _failure_reason(row)
+            # Use the original reason to identify the condition, but keep provider prose
+            # out of both the saved summary and stdout JSON.
+            diagnostic = None
+            if control:
+                diagnostic = rejection_diagnostic(request, control)
+            elif status in {"received_error", "refused", "filtered"} and (row.get("error_message") or row.get("reason")):
+                diagnostic = {"received_error": "Provider returned an error", "refused": "Provider refused the request",
+                              "filtered": "Provider filtered the response"}[status]
             fields = dict(code=row.get("error_code"), parameter=error.get("param") if isinstance(error, dict) else None,
                           terminal=row.get("error_class") == "terminal")
-            group_issue(self.issues, request, language, status, reason, **fields)
-            if not self.as_json and status in {"received_error", "refused", "filtered"}:
+            issue = group_issue(self.issues, request, language, status, reason, report_reason=diagnostic, **fields)
+            if self.as_json:
+                return
+            if "condition" not in issue:
+                group_issue(self.terminal_failures, request, language, status, reason, **fields)
+            elif status in {"received_error", "refused", "filtered"}:
                 # Distinct replies can have the same shortened reason in the report.
                 replies = self.rejections.setdefault(_response_message(row), {})
                 group_issue(replies, request, language, status, reason, **fields)
@@ -404,7 +419,8 @@ class CampaignReport:
                 print()
             rejections = [dict(item, provider_message=message) for message, groups in self.rejections.items()
                           for item in groups.values() if "condition" in item]
-            _result_summary(self.data, self.directory, self.detail, self.warning, rejections)
+            _result_summary(self.data, self.directory, self.detail, self.warning, rejections,
+                            list(self.terminal_failures.values()))
 
 
 def run(args, transport, dispatch):

@@ -15,32 +15,27 @@ _UNSUPPORTED = re.compile(_FIELD + r" (?:is )?(?:unsupported|not supported)" + _
 _PREFIX = re.compile("unsupported " + _FIELD + _END, re.I)
 
 
-def unsupported_control(provider, message, controls):
-    """Match the opening diagnostic, never a field mentioned only in subsequent advice."""
+def unsupported_field(provider, message):
+    """Extract the opening diagnostic's field and optional value, before checking the request."""
     if not isinstance(message, str):
         return None
     message = message.strip()
-    match = _UNSUPPORTED.match(message) or _PREFIX.match(message)
-    if match:
-        field = match["field"]
-        for name, value in controls.items():
-            if name.lower() == field.lower():
-                return name
-            # A dotted value is evidence only for that exact serialized setting.
-            if isinstance(value, str) and field == f"{name}.{value}":
-                return name
-    if provider == "anthropic" and controls.get("thinking.type") == "disabled" and message.startswith(
+    if match := _UNSUPPORTED.match(message) or _PREFIX.match(message):
+        # A generic description supplies no second field alongside a structured parameter.
+        if match["field"].lower() not in {"input", "effort", "value", "parameter", "request"}:
+            return match["field"], None
+    if provider == "anthropic" and message.startswith(
             'To turn thinking off on this model, send "thinking": {"type": "between_tools"} '
             'instead of {"type": "disabled"}.'):
-        return "thinking.type"
+        return "thinking.type", "disabled"
     if provider == "mistral":
         match = re.match(r"reasoning_effort='(\w+)' is not supported" + _END, message)
-        if match and match[1] == controls.get("completion_args.reasoning_effort"):
-            return "reasoning_effort"
+        if match:
+            return "reasoning_effort", match[1]
     if provider == "xai":
         match = re.fullmatch(r"This model does not support `reasoning_effort` value `(\w+)`\.", message)
-        if match and "EFFORT_" + match[1].upper() == controls.get("reasoning_effort"):
-            return "reasoning_effort"
+        if match:
+            return "reasoning_effort", "EFFORT_" + match[1].upper()
     return None
 
 
