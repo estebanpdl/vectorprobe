@@ -139,7 +139,7 @@ class GatewaySearchTests(StudyCase):
                 output = io.StringIO()
                 with redirect_stdout(output), forbid_provider_key_reads():
                     self.assertEqual(main(["estimate", str(self.path)]), 0)
-                self.assertIn("Unbounded for 1 call", output.getvalue())
+                self.assertIn("1 call with no fixed ceiling", output.getvalue())
                 self.assertEqual("Cannot reserve 1 of 1 call" in output.getvalue(), capped)
 
     def test_saved_one_result_journal_remains_readable_and_refuses_dispatch(self):

@@ -237,7 +237,7 @@ def cell_records(db, campaign, revisions, *, version=None):
         yield result, attempts
 
 
-def project(db, directory, campaign, fault, *, version=None, on_result=None):
+def project(db, directory, campaign, fault, *, version=None, on_result=None, on_attempt=None):
     revisions = revision_digests(db)
     counts = Counter()
     snapshot = campaign.manifest | {"revision": campaign.revision, "spec_digest": revisions[campaign.revision],
@@ -248,6 +248,8 @@ def project(db, directory, campaign, fault, *, version=None, on_result=None):
         for result, attempts in cell_records(db, campaign, revisions, version=version):
             for record in attempts:
                 ledger.write(encode(record) + "\n")
+                if on_attempt:
+                    on_attempt(result["provider"], record)
             results.write(encode(result) + "\n")
             counts[result["status"]] += 1
             if on_result:

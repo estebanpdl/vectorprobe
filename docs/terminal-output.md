@@ -1,120 +1,114 @@
 # Terminal output and JSON reports
 
-The `retrieval-control` walkthrough uses a fresh copy of `examples/study.toml`
-from the repository root and the offline fixture. Prices and IDs depend on
-the study and catalog. Paths below use forward slashes.
+The examples use a fresh copy of `examples/study.toml`, the offline fixture
+and no previous observations. Paths use forward slashes. The examples
+abbreviate model names and the campaign directory. Timing and prices can vary.
 
 ## Check the plan
 
 ```text
 $ vectorprobe validate examples/study.toml
-Validation | retrieval-control
+ Validate · retrieval-control
+ 16 cells = 2 queries × 2 models × 2 conditions × 2 repetitions
+ All new · offline fixture
 
-  Plan       16 cells, 2 queries, 2 models
-  New work   16 calls
-  Transport  offline fixture
+ Capabilities, from past runs
+  · Not tested         2 models  <first model>, <second model>
 
-  Details    examples/results/30429258563094ca.validate.summary.json
+ Details  examples/results/30429258563094ca.validate.summary.json
 ```
 
-A cell is one combination of query, model and study conditions. `New work`
-counts eligible additions to the campaign. The plan includes existing cells
-and any conditions the study explicitly excludes.
-
-Both planning commands show the basis for each prediction. These examples
-come from two different conditions in a simulated campaign.
-
-```text
-  Basis      openai/example-reasoner   learned 15 Dec (canopy / 6da0c13f, 1 rejection)
-  Basis      openai/example-reasoner   learned 15 Dec (canopy / 6da0c13f, 3 answers)
-```
-
-A `baseline rules` date identifies bundled advice. `no evidence: will attempt`
-means the model lacks matching evidence. Use the report's `predictions` list
-to match each source to its condition.
+A cell combines a query, a model, a condition and a repetition. Conditions
+include the distinct combinations of search, reasoning and location in the
+study. The matrix includes existing cells and exclusions. `eligible_calls`
+counts new requests eligible for dispatch.
 
 ### Read the capability counts
 
+The plan groups models by evidence from past runs. It shows each matching
+rejection on the model's line. For example, another study might show
+
 ```text
-  Coverage   40 unverified
-  Planned    40 cells will be attempted (capability not confirmed)
-  Warning    Vectorprobe expects: openai/gpt-6.2-sol   reasoning off may be rejected on this endpoint (rules 2026-12-15) https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort
+ Capabilities, from past runs
+  ✓ Answered           2 models  every condition answered before
+  ✗ Unsupported         1 model  20 cells rejected before
+      openai   example-text   reasoning off + search on
+      Tried again in each run; an answer marks it supported.
+  ◐ Partly tested       1 model  example-small
+  · Not tested         4 models  example-a, example-b, example-c, 1 more
 ```
 
-An unverified cell with a valid request is included in the estimate and
-scheduled for dispatch. `Vectorprobe expects:` introduces a local prediction
-from [prior responses, model rules or endpoint listings](how-vectorprobe-decides.md).
-`(rules 2026-12-15)` gives the date the rule was recorded.
-`(OpenRouter snapshot 2026-12-15)` gives the retrieval date of the endpoint
-listing or the model index searched for an absent model. A warning caused by
-a study override shows `(study TOML)` with a date if one was supplied. The
-source URL follows the label when available. The report's `unconfirmed` list
-records the same source, date, reason and condition. `unverified_calls` counts
-new calls only.
+**Unsupported** means a past response rejected a specific control for a
+matching request. The count describes cells in this plan that match that
+evidence. A later answer replaces the rejection for its condition. Once
+every planned condition has a matching answer, the model moves to **Answered**.
+**Partly tested** models have observations with incomplete coverage. **Not
+tested** models have no API observations. Only nonempty groups appear.
+If the evidence cannot be read, the plan says so.
 
-With fallbacks enabled, check `gateway_pools` in the report. A candidate
-marked `alternate (unconfirmed: …)` can still serve the request. The
-preferred endpoint determines the cell's capability status.
+The report records the [source, date and condition](how-vectorprobe-decides.md)
+under `predictions`. A learned rejection may leave a request `unverified`
+and eligible. `unconfirmed` includes predictions from rules and endpoint
+listings. Inspect `gateway_pools` for OpenRouter candidates and their
+dispositions. A fallback may serve the request at a different price.
 
 ### Read a skipped group
 
-Suppose a study excludes reasoning off for one model. It has 20 repetitions
-with search on and 20 with search off.
+An explicit study exclusion prevents dispatch. For example, an exclusion of
+reasoning off can apply to 20 repetitions with search on and 20 with search off.
 
 ```text
-  Coverage   40 skipped
-  Skipped    40 skipped cells in 1 group (all shown)
-  Skipped    40 cells   openai/gpt-6.2-sol   reasoning off   skipped by study TOML
-  Details    all groups: examples/results/30429258563094ca.validate.summary.json
+  Skipped  40 skipped cells in 1 group (all shown)
+  Skipped  40 cells   openai/example-text   reasoning off   skipped by study TOML
 ```
 
-The cause is the same across both search settings. The report keeps each
-condition in `unavailable` and combines them in `groups_by_cause`. For each
-status, add the five largest groups shown to the `More` count to recover the
-total. `Details` points to the full report.
+The report keeps the conditions in `unavailable` and combines them in
+`groups_by_cause`. When there are more than five groups for a status, add
+the displayed counts to the `More` count for the full total.
 
-A provider's explicit rejection can leave later matching cells `unsupported`
-in the same campaign. The original cell keeps its error. Unsent matches
-reference that attempt and have no provider message of their own. Use
-`resume --retry-unsupported` to try those controls again. Study exclusions
-remain in force. Old campaigns can also contain unverified placeholders
-without a request.
-
-After dispatch, `run` and `resume` use `(provider said: "…")` only to quote
-text from a response. A rejection can include `(provider said: "Unsupported language")`.
-Quotes and line breaks are JSON-escaped to keep each message on one line.
-The refusal or error keeps its own outcome and condition fields in `results.issues`.
-The saved summary and `--json` use a local description for a provider error.
-For a learned rejection, `predictions[].diagnostic` identifies the control
-and, when available, its requested value. Read the original response in
-the campaign journal or local attempt records. The [knowledge store](knowledge-store.md)
-also retains error details and can recover missing control decisions from
-older journals.
+A rejection in the **current campaign** can hold later matching cells.
+The rejected request keeps its error and attempt ID. A held cell has
+status `unsupported`, a reference to the earlier attempt and no dispatch
+of its own. `resume --retry-unsupported` retries rejected controls and
+releases matching holds. Explicit study exclusions stay in force.
 
 ## Estimate the cost
 
 ```text
 $ vectorprobe estimate examples/study.toml
-Estimate | retrieval-control
+ Estimate · retrieval-control
+ 16 calls · offline fixture
 
-  New work       16 calls
-  Transport      offline fixture
-  List estimate  USD 1.56842240
-  Upper bound    Unbounded for 12 calls
-  Fixture spend  USD 0
+ Cost by provider (list prices only)
+provider   models   calls   estimate USD   tokens from past answers   unpriced
+──────────────────────────────────────────────────────────────────────────────
+openai          1       8           1.02                     0 of 8          0
+gemini          1       8           0.55                     0 of 8          0
+──────────────────────────────────────────────────────────────────────────────
+total           2      16           1.57                    0 of 16          0
 
-  Details        examples/results/30429258563094ca.estimate.summary.json
+ Can cost more   12 calls with no fixed ceiling — uncapped search, Gemini dynamic thinking
+ Rule of thumb   Output length uses a heuristic for 16 calls without past token data.
+ Fixture spend   USD 0.00
+
+ Capabilities, from past runs
+  · Not tested         2 models  <first model>, <second model>
+
+ Details  examples/results/30429258563094ca.estimate.summary.json   (per model: --by-model)
 ```
 
-The list estimate uses expected usage. An unbounded call lacks a finite maximum
-and can block direct dispatch under a cap. A partial estimate covers only the
-components with known prices. Check the report for each model's assumptions,
-missing rates and limits.
+Add `--by-model` to group models by provider, ordered by decreasing estimated
+cost within each provider. The total uses the full-precision known subtotal.
+Rounding each provider to cents can make their displayed sum differ from the
+total. `Unpriced` counts calls missing at least one price. A nonzero count
+means the subtotal is partial. Calls without a finite upper bound can block
+direct dispatch under a cap.
 
-For example, an `Output` line can show `based on 3 past answers, 15 Dec`,
-with output and reasoning medians and 90th percentiles. Look in
-`pricing.selected.groups[].learned_tokens` for the sample details. See
-[what the knowledge store retains](knowledge-store.md).
+`tokens from past answers` counts calls whose estimated output uses a matching
+sample. The report includes medians, sample sizes and 90th percentiles in
+`pricing.selected.groups[].learned_tokens`. See the [knowledge store](knowledge-store.md)
+for how to inspect the original evidence. Estimated output never changes the
+amount reserved under a spending cap.
 
 Both planning commands can create the configured output directory. They write
 `<first 16 characters of run_id>.<command>.summary.json` there and leave the
@@ -122,58 +116,67 @@ campaign journal untouched.
 
 ## Run and resume
 
-`run` and `resume` show a preflight when work or warnings need attention.
-Direct preflight includes the spend cap and existing exposure. Review the
-estimate before starting a direct run. Each completed attempt adds one progress
-line on stderr, including retries. The order can vary. Here are the first
-progress line and the final summary from the example.
+`run` previews the study and expected cost before dispatch. Direct campaigns
+show their spend cap and prior balance. The preview uses the same past-answer
+samples as `estimate`. For the full sample-based calculation, use
+`estimate --json`. The saved run report retains its original pricing basis.
+Resume preflight shows selected work and replacements when relevant.
+
+Setup uses a spinner. Once dispatch starts, a single bar counts completed
+attempts, including retries. ✓ counts answers, ✗ counts rejections and other
+errors, and ⚠ combines refusals and filtered replies. USD tracks settled
+campaign spend. Held repeats leave the progress total without a dispatch.
+When redirected, standard output includes a plain line at each crossed 10%
+threshold, at most one per update. `NO_COLOR` also selects plain output.
+
+Here are the final progress line and summary from the example.
 
 ```text
 $ vectorprobe run examples/study.toml
-Run preflight | retrieval-control
+...
+Calls 16/16 (100%)  ✓ 16  ✗ 0  ⚠ 0  USD 0.00
 
-  New work       16 calls
-  Transport      offline fixture
-  Fixture spend  USD 0
+ Run · retrieval-control · finished in 00:03
 
-  Call   1  answered      gemini/gemini-3.5-flash-lite  budburst-en #1  search off
-  ...
+ Results by provider
+provider   calls   answered   rejected   errors   refused    USD
+────────────────────────────────────────────────────────────────
+openai         8          8          0        0         0   0.00
+gemini         8          8          0        0         0   0.00
+────────────────────────────────────────────────────────────────
+total         16         16          0        0         0   0.00
 
-Run | retrieval-control
-
-  Cells          16 answered
-  This command   16 calls
-  Fixture spend  USD 0
-
-  Directory      examples/results/<run_id>
-  Records        results.jsonl, attempts.jsonl, journal.sqlite
-  Details        run.summary.json
+ Files  examples/results/<run_id>  (results.jsonl, attempts.jsonl, journal.sqlite, run.summary.json)
 ```
 
-`Cells` covers the entire saved campaign. `This command` counts just the attempts
-completed during this invocation. Resuming a completed study sends nothing.
-Run preflight shows the proposed study's skips. The final summary includes
-additional skips under `Retained` or `Campaign`. Resume shows all
-campaign skips together. `Unverified` counts cells actually attempted in the
-campaign, regardless of outcome. The final `Details` line points to the saved report.
+The table counts one final outcome per dispatched campaign cell. It excludes
+held, skipped, pending, prepared and unsent cells. USD includes settled
+charges for all attempts, even earlier retries. `This command` reports
+completed attempts during the invocation when that number differs or when
+resuming. Resuming the finished example shows the same table, `This command
+0 calls` and `resume.summary.json`.
+
+If problems occur, the summary can include
 
 ```text
-$ vectorprobe resume examples/study.toml
-Resume | retrieval-control
+ Rejected settings
+   openai/example-text   reasoning off   2   "Effort \"none\" is unavailable."
 
-  Cells          16 answered
-  This command   0 calls
-  Fixture spend  USD 0
-
-  Directory      examples/results/<run_id>
-  Records        results.jsonl, attempts.jsonl, journal.sqlite
-  Details        resume.summary.json
+ Errors   1 openai 429 (rate limit)
+          Resume eligible work with vectorprobe resume results/<run_id>
 ```
 
-Open the files under `Directory` to trace each result and attempt. If an outcome
-is unknown, check the attempt records before using `--resend-unknown`. A replacement
-can duplicate work and incur another charge. If a summary write fails after
-dispatch, check the saved records before taking any further action.
+A rejection needs evidence of the sent control. Messages are grouped by
+model, setting and exact response before any shortening. The quotes use JSON
+escaping for characters such as line breaks and double quotes. A terminal
+can shorten a long line with an ellipsis. The complete receipt stays in
+`attempts.jsonl`. A generic provider error stays in `Errors`. The saved
+summary and `--json` use local diagnostics in `results.issues`.
+
+The printed command resumes eligible work. Check unknown outcomes in
+`attempts.jsonl` before considering `--resend-unknown`. A replacement can
+duplicate work and incur another charge. If the summary cannot be written
+after dispatch, inspect the saved campaign before taking further action.
 
 ## Use the reports from scripts
 
@@ -195,6 +198,7 @@ an offline preview.
 | `version`, `command`, `study_id`, `run_id`, `transport` | Report format version 1, action and campaign identity |
 | `eligible_calls`, `warnings`, `gateway_pools` | Selected work, caveats and gateway candidates |
 | `matrix`, `comparison`, `capabilities`, `locations` | Study dimensions, changes and coverage for validate, estimate and run |
+| `capability_groups` | Prior evidence for each model in validation and estimation, or null if history was unreadable |
 | `unconfirmed`, `unverified_calls` | Conditions with a request but uncertain capability, and the count of new calls among them |
 | `unavailable` | Cells excluded by the study or campaign evidence, plus any legacy placeholders without a request |
 | `groups_by_cause` | The same cells combined by status, provider, model and cause, largest first within each status |

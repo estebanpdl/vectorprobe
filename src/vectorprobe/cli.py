@@ -50,6 +50,8 @@ def _parser(auth=False) -> argparse.ArgumentParser:
         cmd.add_argument("--runs", type=int, metavar="N", help="Override the repetition count")
         cmd.add_argument("--query", metavar="TEXT", help="Replace query inputs with one exact prompt")
         cmd.add_argument("--language", metavar="TAG", help="Select a language for a multilingual ad-hoc query")
+        if name == "estimate":
+            cmd.add_argument("--by-model", action="store_true", help="List models by decreasing cost within each provider")
     manual = commands.add_parser("manual", help="Record observations collected in a browser", allow_abbrev=False)
     manual.add_argument("--json", action="store_true", help="Print the complete JSON report")
     actions = manual.add_subparsers(dest="action", required=True)

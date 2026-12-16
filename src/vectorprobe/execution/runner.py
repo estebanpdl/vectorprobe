@@ -136,11 +136,12 @@ class Scheduler:
         self.running[future] = (job, work)
         self.active[job.provider] += 1
 
-    def collect(self, future, pending):
+    def collect(self, future, pending, progress):
         job, work = self.running.pop(future)
         self.active[job.provider] -= 1
         future.result()
-        status = attempts.finish(self.db, job, attempts.latest(self.db, job.id), self.clock.jitter, self.mode,
+        attempt = attempts.latest(self.db, job.id)
+        status = attempts.finish(self.db, job, attempt, self.clock.jitter, self.mode,
                                  self.campaign.rejections,
                                  study_id=self.campaign.manifest["study_id"] if self.journal_filename == "journal.sqlite" else None)
         if self.on_finish:
@@ -153,12 +154,27 @@ class Scheduler:
         cooldown = self.db.execute("SELECT until_time FROM cooldowns WHERE provider=?", (job.provider,)).fetchone()
         if cooldown:
             self.cooldowns[job.provider] = cooldown[0]
+        retry = None
         if work.resend_of is None:
             retry = attempts.eligible(self.db, job)
             if retry is not None:
                 pending.append((retry, self.clock.monotonic()))
 
-    def run(self, work_items):
+        if progress is not None:
+            cost = self.db.execute("SELECT cost_usd FROM exposures WHERE attempt_id=? AND state='settled'",
+                                   (attempt["attempt_id"],)).fetchone()
+            progress.update(status, cost[0] if cost else None, retry is not None)
+
+    def run(self, work_items, *, progress=None):
+        if progress is not None:
+            progress.start(len(work_items), balance(self.db).settled)
+        try:
+            self._run(work_items, progress)
+        finally:
+            if progress is not None:
+                progress.close()
+
+    def _run(self, work_items, progress):
         pending = deque((item, self.clock.monotonic()) for item in work_items)
         with ThreadPoolExecutor(max_workers=self.maximum) as pool:
             while pending or self.running:
@@ -170,6 +186,8 @@ class Scheduler:
                     work, queued = pending.popleft()
                     job = self.campaign.jobs[work.job_id]
                     if work.reason == "initial" and self.campaign.rejections.reason(job.cell):
+                        if progress is not None:
+                            progress.held()
                         continue
                     limit = self.policy["providers"][job.provider]["max_in_flight"]
                     now = self.clock.now()
@@ -197,7 +215,7 @@ class Scheduler:
                     pending.extend((work, queued) for work, queued, _ in blocked)
                     done, _ = wait(self.running, return_when=FIRST_COMPLETED, timeout=earliest)
                     for future in done:
-                        self.collect(future, pending)
+                        self.collect(future, pending, progress)
                 elif earliest is not None:
                     pending.extend((work, queued) for work, queued, _ in blocked)
                     self.clock.sleep(earliest)
@@ -233,7 +251,8 @@ def _verify_work(campaign, selected):
 def _publish_results(db, directory, campaign, fault, on_balance, observer):
     if on_balance:
         on_balance(campaign.manifest["transport_mode"], balance(db))
-    counts = project(db, directory, campaign, fault, on_result=observer.record if observer else None)
+    counts = project(db, directory, campaign, fault, on_result=observer.record if observer else None,
+                     on_attempt=getattr(observer, "record_charge", None))
     if observer:
         observer.complete(directory, campaign.revision, counts, balance(db))
     return counts
@@ -258,8 +277,9 @@ def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=
         attempts.recover(db, campaign, clock.now(), clock.jitter, study_id=campaign.manifest["study_id"])
         work = _work(db, campaign, (c.admission.job_id for c in view.additions))
         _verify_work(campaign, work)
-        Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
-                  on_finish=observer.finished if observer else None).run(work)
+        scheduler = Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
+                              on_finish=observer.finished if observer else None)
+        scheduler.run(work, progress=getattr(observer, "progress", None))
         return _publish_results(db, directory, campaign, fault, on_balance, observer)
 
 
@@ -298,6 +318,6 @@ def resume(locator, transport, preflight, *, resend=False, retry_unsupported=Fal
                 reason = ("prepared " if item.prepared_id else "") + item.reason
                 items.append((reason, request, prices))
             on_cost(items, scheduler.budget, balance(db))
-        scheduler.run(work)
+        scheduler.run(work, progress=getattr(observer, "progress", None))
         counts = _publish_results(db, directory, campaign, fault, on_balance, observer)
         return directory / "results.jsonl", counts

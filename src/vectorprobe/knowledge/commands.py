@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from . import catalog, ledger
-from .evidence import prediction_label, rebuild, token_label
+from .evidence import rebuild, token_label
 from ..cli_output import json_text, summary
 from ..configuration.schema import StudyError
 from ..configuration.settings import ENDPOINTS
@@ -34,35 +34,6 @@ def _token_summary(tokens):
             return f"{key} {stats['median']:g} median / {stats['p90']} p90"
         return f"{key} unreported"
     return f"{token_label(tokens)}. {describe('output')}, {describe('reasoning')}"
-
-
-def prediction_rows(data):
-    """Group equal sources in the console. Keep every condition in the JSON report."""
-    groups = {}
-    for item in data.get("predictions", ()):
-        source = prediction_label(item)
-        model = f"{item['provider']}/{item['model']}"
-        if item.get("route"):
-            model += f" via {item['route']}"
-        groups.setdefault(source, set()).add(model)
-    def labels(models):
-        return ", ".join(sorted(models)) if len(models) <= 5 else f"{len(models)} model routes"
-
-    rows = [("Basis", f"{labels(models)}   {label}") for label, models in groups.items()]
-    if data["command"] == "estimate":
-        methods = {}
-        for group in data["pricing"]["selected"]["groups"]:
-            model = f"{group['provider']}/{group['model']}"
-            if group["learned_tokens"]:
-                search = "on" if group["web_search"] else "off"
-                for tokens in group["learned_tokens"]:
-                    method = f"reasoning {group['reasoning']}, search {search}   {_token_summary(tokens)}"
-                    methods.setdefault(method, set()).add(model)
-            else:
-                for method in group["output_assumptions"]:
-                    methods.setdefault(method, set()).add(model)
-        rows.extend(("Output", f"{labels(models)}   {method}") for method, models in methods.items())
-    return rows
 
 
 def _show(provider, model):

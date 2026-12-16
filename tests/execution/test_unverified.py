@@ -34,7 +34,8 @@ class UnverifiedTests(StudyCase):
         directory = plan.study.output / plan.run_id
         for verb in ("validate", "estimate"):
             text = self.cli(verb)
-            self.assertIn("2 cells will be attempted (capability not confirmed)", text)
+            self.assertIn("Not tested", text)
+            self.assertIn(MODEL_ID, text)
             self.assertNotIn("Skipped", text)
             path = plan.study.output / f"{plan.run_id[:16]}.{verb}.summary.json"
             report = json.loads(path.read_bytes())
@@ -59,7 +60,9 @@ class UnverifiedTests(StudyCase):
         for verb in ("run", "resume"):
             text = self.cli(verb, send=send, code=1)
             self.assertNotIn("Skipped", text)
-            self.assertIn("2 cells attempted in this campaign", text)
+            self.assertRegex(text, r"total +2 +1 +0 +1 +0 +0\.00")
+            self.assertNotIn("Rejected settings", text)
+            self.assertIn(json.dumps(message, ensure_ascii=False).replace("\u00a0", r"\u00a0"), text)
             report = json.loads((directory / f"{verb}.summary.json").read_bytes())
             self.assertEqual(report["results"]["counts"], {"received_error": 1, "answered": 1})
             self.assertEqual(report["results"]["unverified_attempted"], 2)
@@ -67,6 +70,7 @@ class UnverifiedTests(StudyCase):
             off, on = records(directory)
             self.assertEqual([r["attempt_count"] for r in (off, on)], [1, 1])
             self.assertEqual(off["capability"], "unverified")
+            self.assertIsNone(off["rejected_control"])
             self.assertEqual(off["provider_error_message"], message)
             self.assertEqual(off["provider_error_code"], 4001)
             self.assertEqual(off["provider_error_type"], error["type"])
@@ -90,8 +94,9 @@ class UnverifiedTests(StudyCase):
         send = Mock(side_effect=respond)
         self.assertEqual(publish(plan, send, silent), {"received_error": 3, "unsupported": 1})
         summary_text = self.cli("resume", send=send, code=1)
-        self.assertIn('reasoning = off, reasoning_effort = none   (provider said: "Original  provider wording.")',
-                      summary_text)
+        self.assertIn("Rejected settings", summary_text)
+        self.assertIn('reasoning off   1   "Original  provider wording."', summary_text)
+        self.assertRegex(summary_text, r"total +3 +0 +1 +2 +0 +0\.00")
         self.assertIn("--retry-unsupported", summary_text)
         rows = records(directory)
         first, skipped = [row for row in rows if not row["reasoning_requested"]]
@@ -104,7 +109,7 @@ class UnverifiedTests(StudyCase):
         self.assertEqual(send.call_count, 3)
         grown = compile_plan(self.study(STUDY + "repetitions=3"))
         text = self.cli("estimate")
-        self.assertIn("1 cell will be attempted", text)
+        self.assertIn("1 call · offline fixture", text)
         view = preview(grown)
         self.assertEqual(sum(view.dispatchable(c) for c in view.additions), 1)
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()), forbid_provider_key_reads():
@@ -149,8 +154,8 @@ class UnverifiedTests(StudyCase):
                 config = ENABLED.replace('transport="direct"', f'key="test-{len(meta)}"\nreasoning=[false,true]')
                 plan = compile_plan(self.study(config))
                 text = self.cli("validate")
-                self.assertIn("(OpenRouter snapshot 2026-11-01)", text)
-                self.assertIn(entry["source"], text)
+                self.assertNotIn("(OpenRouter snapshot 2026-11-01)", text)
+                self.assertNotIn(entry["source"], text)
                 self.assertNotIn("provider said:", text)
                 path = plan.study.output / f"{plan.run_id[:16]}.validate.summary.json"
                 entries = json.loads(path.read_bytes())["unconfirmed"]
@@ -169,9 +174,9 @@ class UnverifiedTests(StudyCase):
     def check_warning(self, config, kind, source, date, message):
         plan = compile_plan(self.study(config))
         text = self.cli("validate")
-        self.assertIn(message, text)
-        self.assertIn(f"({kind} {date})", text)
-        self.assertIn(source, text)
+        self.assertNotIn(message, text)
+        self.assertNotIn(f"({kind} {date})", text)
+        self.assertNotIn(source, text)
         self.assertNotIn("provider said:", text)
         path = plan.study.output / f"{plan.run_id[:16]}.validate.summary.json"
         warning, = json.loads(path.read_bytes())["unconfirmed"]
@@ -229,9 +234,13 @@ rules.source="https://example.org/limits"
             with self.subTest(date=setting):
                 self.study(base + setting)
                 text = self.cli("validate")
-                self.assertIn(expected, text)
-                # The off arm still relies on the provider rules.
-                self.assertIn("(rules ", text)
+                self.assertNotIn(expected, text)
+                path, = self.root.rglob("*.validate.summary.json")
+                predictions = json.loads(path.read_bytes())["predictions"]
+                by_mode = {p["condition"]["reasoning"]: p for p in predictions}
+                self.assertEqual(by_mode["on"]["source_kind"], "study TOML")
+                self.assertEqual(by_mode["on"]["date"], "2026-11-04" if setting else None)
+                self.assertEqual(by_mode["off"]["source_kind"], "rules")
 
     def test_unknown_model_still_needs_required_fields_and_respects_a_scoped_control(self):
         with self.assertRaisesRegex(StudyError, "max_output_tokens"):

@@ -8,7 +8,12 @@ import re
 from unittest import TestCase
 
 from vectorprobe.preflight import groups_by_cause
-from vectorprobe.study_commands import CampaignReport, _condition_rows, _plan_summary, _result_summary, _retained_skips
+from vectorprobe.study_commands import CampaignReport
+from vectorprobe.terminal_plan import _condition_rows, _plan_summary, _retained_skips
+from vectorprobe.terminal_results import CampaignResults
+
+
+BALANCE = dict(settled_usd="0", known_subtotal_usd="0", outstanding_bounded_usd="0", outstanding_unbounded=0)
 
 
 def skip(model, count, *, status="unsupported", reason="No mapping", **cause):
@@ -25,20 +30,19 @@ class SkipGroupTests(TestCase):
         for value in ("on", "off"):
             unavailable.append(skip("pending", 40, status="unverified", reasoning=value))
         data = dict(command="validate", study_id="sample", transport="fake", eligible_calls=700, warnings=[],
-                    matrix=dict(cells=1760, queries=10, models=22), comparison=dict(new=1760, matched=0, kept=0, upgrades=0),
+                    matrix=dict(cells=1760, queries=10, models=22, repetitions=2), comparison=dict(new=1760, matched=0, kept=0, upgrades=0),
                     capabilities=dict(supported=700, unsupported=340, unverified=720),
                     groups_by_cause=groups_by_cause(unavailable))
         with redirect_stdout(StringIO()) as out:
             _plan_summary(data, Path("sample.summary.json"))
         text = out.getvalue()
-        self.assertIn("  Skipped    340 unsupported cells in 9 groups (largest 5 shown)\n", text)
-        self.assertIn("  More       140 unsupported cells in 4 more groups\n", text)
-        self.assertIn("  Skipped    720 unverified cells in 10 groups (largest 5 shown)\n", text)
-        self.assertTrue(text.endswith("  More       320 unverified cells in 5 more groups\n\n"
-                                      "  Details    all groups: sample.summary.json\n"))
-        coverage = next(line for line in text.splitlines() if line.strip().startswith("Coverage"))
+        self.assertIn("340 unsupported cells in 9 groups (largest 5 shown)", text)
+        self.assertIn("140 unsupported cells in 4 more groups", text)
+        self.assertIn("720 unverified cells in 10 groups (largest 5 shown)", text)
+        self.assertIn("320 unverified cells in 5 more groups", text)
+        self.assertIn("Details  sample.summary.json", text)
         for status in ("unsupported", "unverified"):
-            expected = int(re.search(rf"(\d+) {status}", coverage)[1])
+            expected = data["capabilities"][status]
             block = text.split(f"{status} cells in ", 1)[1].split("  More ", 1)
             shown = re.findall(r"^  Skipped +(\d+) cells? ", block[0], re.MULTILINE)
             self.assertEqual(len(shown), 5)
@@ -89,7 +93,8 @@ class SkipGroupTests(TestCase):
         for row in rows:
             report.record(dict(effective_request=request, language="en", status=status, error_class="terminal", **row))
         issues = list(report.issues.values())
-        report.data["results"] = dict(counts={status: len(rows)}, calls=0, stops=[], issues=issues)
+        report.data["results"] = dict(counts={status: len(rows)}, calls=0, stops=[], issues=issues,
+                                      balance=BALANCE, rejected_controls=report.rejected_controls)
         report.directory, report.detail, report.warning = Path("campaign"), None, None
         with redirect_stdout(StringIO()) as out:
             report.show()
@@ -101,7 +106,7 @@ class SkipGroupTests(TestCase):
                                    ("filtered", "Provider filtered the response")):
             with self.subTest(status=status):
                 text, issues = self.render_rejections(status, [dict(raw_response={}, raw_issue="Local diagnostic")])
-                self.assertIn("example", text)
+                self.assertIn("openai", text)
                 self.assertNotIn("provider said:", text)
                 self.assertNotIn("Local diagnostic", text)
                 self.assertEqual(issues[0]["reason"], diagnostic)
@@ -112,14 +117,15 @@ class SkipGroupTests(TestCase):
         text, issues = self.render_rejections("received_error", rows)
         self.assertEqual([issue["count"] for issue in issues], [2])
         for message in messages:
-            self.assertIn(f'1 cell   openai/example   language = en   (provider said: {json.dumps(message)})', text)
+            self.assertIn(f'language = en (provider said: {json.dumps(message)})', text)
 
     def test_a_local_filter_label_does_not_become_a_provider_quote(self):
         row = dict(raw_response={"finish_reason": "SAFETY"}, reason="Local filter")
         text, _ = self.render_rejections("filtered", [row])
         self.assertNotIn("provider said:", text)
         text, _ = self.render_rejections("filtered", [dict(row, reason="SAFETY")])
-        self.assertIn('provider said: "SAFETY"', text)
+        self.assertNotIn("Rejected settings", text)
+        self.assertRegex(text, r"total +1 +0 +0 +0 +1 +0\.00")
 
     def test_failed_report_write_leaves_no_hidden_groups_or_broken_link(self):
         items = [skip(f"model-{i}", 1, reasoning="on") for i in range(7)]
@@ -127,9 +133,10 @@ class SkipGroupTests(TestCase):
             with self.subTest(command=command):
                 data = dict(command=command, study_id="sample", transport="fake", unavailable=items,
                             groups_by_cause=groups_by_cause(items),
-                            results=dict(counts={"unsupported": 7}, calls=0, stops=[], issues=items))
+                            results=dict(counts={"unsupported": 7}, calls=0, stops=[], issues=items,
+                                         rejected_controls=0, balance=BALANCE))
                 with redirect_stdout(StringIO()) as out:
-                    _result_summary(data, Path("campaign"), None, "Results saved. Write failed.")
+                    CampaignResults().show(data, Path("campaign"), None, "Results saved. Write failed.")
                 text = out.getvalue()
                 self.assertNotIn("all groups:", text)
                 self.assertIn("Write failed.", text)

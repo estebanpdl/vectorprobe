@@ -49,6 +49,21 @@ class SpendTests(StudyCase):
     def resume_direct(self, locator, respond, **kwargs):
         return resume(locator, fake_transport, silent, clock=self.clock, dispatch=dispatch_for(respond), **kwargs)
 
+    def test_progress_and_provider_totals_include_existing_settled_charges(self):
+        def answer_with_charge(wire):
+            return TransportReceipt(answer(wire), reported_charge=dict(currency="USD", amount="0.125", source="fixture"))
+
+        self.run_plan(CONFIG, answer_with_charge)
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(["run", str(self.path), "--runs", "2"], dispatch=dispatch_for(answer_with_charge)), 0)
+        text = out.getvalue()
+        self.assertIn("Calls 1/1 (100%)  ✓ 1  ✗ 0  ⚠ 0  USD 0.25", text)
+        self.assertRegex(text, r"openai +2 +2 +0 +0 +0 +0\.25")
+        self.assertRegex(text, r"total +2 +2 +0 +0 +0 +0\.25")
+        data = json.loads((self.directory / "run.summary.json").read_bytes())["results"]
+        self.assertEqual(Decimal(data["balance"]["settled_usd"]), Decimal("0.25"))
+        self.assertEqual(data["calls"], 1)
+
     def test_concurrent_sqlite_reservations_and_prepared_attempt_under_reduced_cap(self):
         plan = compile_plan(self.study(CONFIG + budget(self.bound), runs=2))
         with self.assertRaises(Interrupted):
@@ -93,7 +108,7 @@ class SpendTests(StudyCase):
         out = io.StringIO()
         with redirect_stdout(out), patch.object(CredentialStore, "read", side_effect=AssertionError):
             self.assertEqual(main(["estimate", str(self.path)], transport=calls), 0)
-        self.assertRegex(out.getvalue(), r"New work +0 calls")
+        self.assertRegex(out.getvalue(), r"0 calls · direct")
         self.assertRegex(out.getvalue(), r"Cap change +USD 0\.0001 -> ")
         self.assertEqual(image(self.directory), before)
         self.run_plan(CONFIG + budget(self.bound), calls)
@@ -224,7 +239,7 @@ class SpendTests(StudyCase):
         estimate = io.StringIO()
         with redirect_stdout(estimate):
             self.assertEqual(main(["estimate", str(self.path), "--runs", "5"]), 0)
-        self.assertRegex(estimate.getvalue(), r"New work +0 calls")
+        self.assertRegex(estimate.getvalue(), r"0 calls · direct")
         self.assertEqual(diagnostics(estimate.getvalue()), [components])
         never = Mock(side_effect=AssertionError)
         search_on = CONFIG + 'web_search=[true]\n' + budget("0.000001") + 'price_catalog="zero.json"\n'
@@ -330,7 +345,7 @@ class SpendTests(StudyCase):
         out = io.StringIO()
         with redirect_stdout(out), patch.object(CredentialStore, "read", side_effect=AssertionError):
             self.assertEqual(main(["estimate", str(self.path)]), 0)
-        self.assertRegex(out.getvalue(), r"New work +5 calls")
+        self.assertRegex(out.getvalue(), r"5 calls · offline fixture")
         self.assertRegex(out.getvalue(), r"Later resume +1 call")
         path, = self.root.rglob("*.estimate.summary.json")
         group, = json.loads(path.read_bytes())["pricing"]["later_resume"]["groups"]
