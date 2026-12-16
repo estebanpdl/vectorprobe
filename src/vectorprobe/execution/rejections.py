@@ -155,7 +155,11 @@ def rejected_control(request, outcome, body, *, receipt=None):
     if not _covers_route(request, body, upstream, outcome):
         return None
     coded = _coded_field(code, parameter)
-    name, value = _message_field(request["provider"], message, fields, paths) or (None, None)
+    diagnostic = _message_field(request["provider"], message, fields, paths)
+    if diagnostic == (None, None):
+        # An explicit but unreadable value cannot be verified from the parameter alone.
+        return None
+    name, value = diagnostic or (None, None)
     # A value-only diagnostic needs a separately identified field.
     name = name or coded
     if name not in paths:

@@ -13,18 +13,18 @@ _FIELD = r"""(?P<quote>["'`]?)(?P<field>[\w:-]+(?:\.[\w:-]+)*)(?P=quote)"""
 _END = r"(?: (?:on|by|for) this (?:model|endpoint))?(?:$|[.!](?=\s|$))"
 _UNSUPPORTED = re.compile(_FIELD + r" (?:is )?(?:unsupported|not supported)" + _END, re.I)
 _PREFIX = re.compile("unsupported " + _FIELD + _END, re.I)
+_VALUE = re.compile(r"""\s*:\s*(?:'([^']+)'|"([^"]+)"|([\w-]+))(?=\s|$|[.!](?:\s|$))""")
 
 
 def unsupported_field(provider, message):
-    """Extract a field and/or value from the opening diagnostic, before checking the request."""
+    """Read the opening field or value. An unreadable value returns (None, None) instead of no diagnostic."""
     if not isinstance(message, str):
         return None
     message = message.strip()
-    if provider == "openai":
-        # Only the opening value is rejected. Later values are often suggestions.
-        match = re.match(r"""Unsupported value:\s*(?:'([^']*)'|"([^"]*)"|(\S+))""", message, re.I)
-        if match:
-            return None, match[match.lastindex]
+    if provider in ("openai", "openrouter") and (opening := re.match(r"Unsupported\s+value\b", message, re.I)):
+        # Later values can be suggestions. An unreadable opening is still a value claim.
+        match = _VALUE.match(message, opening.end())
+        return None, match[match.lastindex] if match else None
     if match := _UNSUPPORTED.match(message) or _PREFIX.match(message):
         # A generic description supplies no second field alongside a structured parameter.
         if match["field"].lower() not in {"input", "effort", "value", "parameter", "request"}:

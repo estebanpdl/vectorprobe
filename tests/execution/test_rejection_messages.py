@@ -17,6 +17,7 @@ from tests.support.reasoning import study_text
 from vectorprobe.cli import main
 from vectorprobe.evidence.evidence import received_error
 from vectorprobe.execution.adapter import TransportReceipt
+from vectorprobe.execution.campaign import preview
 from vectorprobe.execution.rejections import rejected_control, same_control
 from vectorprobe.execution.runner import publish, resume
 from vectorprobe.knowledge import ledger
@@ -340,6 +341,43 @@ class RejectionMessageTests(StudyCase):
         for options, field in (({"reasoning": {}}, "reasoning.enabled"), ({}, "reasoning.effort")):
             with self.subTest(field=field):
                 self.check_gateway(options, field)
+
+    def test_pooled_openrouter_value_must_match_the_wire_before_holding_a_repeat(self):
+        study = self.gateway_study()
+        error = dict(code="unsupported_value", param="reasoning.effort")
+        for index, (message, control) in enumerate((
+            ("Unsupported value: 'high' is not supported. Try 'none'.", None),
+            ("Unsupported value", None),
+            ("Unsupported value: 'none' is not supported. Try 'high'.", "reasoning.effort"),
+        )):
+            with self.subTest(message=message):
+                run = f'key="value-{index}"\nreasoning=[false]\nrepetitions=2'
+                plan = compile_plan(self.study(study.replace("reasoning=[false,true]", run)))
+                cell = plan.cells[0]
+                wire = cell.request["wire"]
+                self.assertEqual(wire["provider"]["only"], [PREFERRED, ALTERNATE])
+                self.assertEqual(wire["reasoning"]["effort"], "none")
+                body = {"error": error | {"message": message}}
+                send = Mock(return_value=TransportReceipt(body, 400))
+                counts = publish(plan, send, silent, clock=TestClock())
+                self.assertEqual(send.call_count, 1 if control else 2)
+                self.assertEqual(counts, {"received_error": 1, "unsupported": 1} if control else {"received_error": 2})
+                first, second = records(plan.study.output / plan.run_id)
+                self.assertEqual(first["rejected_control"], control)
+                self.assertEqual(second["held_control"], control)
+                self.assertEqual(observation(cell, 1, body)["control"], control)
+                self.assertEqual(list(preview(plan).rejections.controls.values()), [control] if control else [])
+
+    def test_unreadable_opening_value_cannot_fall_back_to_the_parameter(self):
+        direct = compile_plan(self.study(study_text("openai", "gpt-6.2-sol", [False])))
+        pooled = compile_plan(self.study(self.gateway_study()))
+        for cell in (direct.cells[0], pooled.cells[0]):
+            for message in ("Unsupported value", "Unsupported value:   ", "Unsupported value: 'none",
+                            "Unsupported value: 'none'other", "Unsupported value: '' Try 'none'.",
+                            "Unsupported value: 'reasoning.effort' does not support 'none'."):
+                with self.subTest(provider=cell.request["provider"], message=message):
+                    error = dict(code="unsupported_value", param="reasoning.effort", message=message)
+                    self.assertIsNone(observation(cell, 1, {"error": error})["control"])
 
     def test_endpoint_diagnostic_without_upstream_identity_cannot_hold_a_pool(self):
         message = "reasoning.effort is not supported on this endpoint. Retry with the default."
