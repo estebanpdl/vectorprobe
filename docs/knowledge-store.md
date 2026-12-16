@@ -48,13 +48,20 @@ the missing observation and continues without resending the request.
 
 ### How a new study uses the evidence
 
-A matching API condition includes the provider, model, route, endpoint, API
-version, adapter, reasoning and effort, search and location, generation
-settings and routing constraints. An answer from a fallback endpoint cannot
-establish support on the preferred one. Study rule overrides take precedence.
+Vectorprobe uses learned evidence only when the provider, model, endpoint,
+API version, adapter, route, routing constraints and all reasoning, search,
+location and generation settings match exactly. A rejection counts only
+when Vectorprobe can name the sent field the provider rejected. An answer
+from a fallback endpoint cannot establish support on the preferred one.
+Study rule overrides take precedence.
 An earlier explicit rejection warns at any age. Only a rejection in the
 current campaign can hold back subsequent calls. See
 [how Vectorprobe decides](how-vectorprobe-decides.md).
+
+In the `validate` and `estimate` JSON reports, `capability_groups` marks
+models with any matching rejection as `unsupported` and those with matching
+answers for every condition as `answered`. Other models are `partly_tested`
+if they have API observations and `not_tested` otherwise.
 
 For a matching condition, `estimate` uses the median reported output from
 past answers and shows the sample size, most recent sample date and

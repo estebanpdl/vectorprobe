@@ -2,10 +2,10 @@
 
 from dataclasses import dataclass, field
 import json
-import re
 
 from .journal import encode
 from ..evidence.evidence import transient_status
+from ..evidence.provider_errors import POLICY_CODES, unsupported_control
 from ..evidence.route_evidence import gateway_attempts, gateway_mismatches
 from ..providers.capabilities import sent_tool
 
@@ -39,7 +39,8 @@ _ALIASES = {
 
 def _serialized_controls(request):
     wire = request.get("wire") or {}
-    names = set()
+    fields = {}
+    aliases = set()
     for path in (*_ALIASES, "reasoning_effort", "max_output_tokens", "temperature", "top_p"):
         node = wire
         for part in path.split("."):
@@ -47,21 +48,22 @@ def _serialized_controls(request):
                 break
             node = node[part]
         else:
-            names.add(path)
-            names.update(_ALIASES.get(path, ()))
+            fields[path] = node
+            aliases.update(_ALIASES.get(path, ()))
     for key in (wire.get("completion_args") or {}).keys() & {"reasoning_effort", "max_tokens", "temperature", "top_p"}:
-        names.update((key, f"completion_args.{key}", *_ALIASES.get(key, ())))
+        fields[f"completion_args.{key}"] = wire["completion_args"][key]
+        aliases.update((key, *_ALIASES.get(key, ())))
     tool_name, _ = sent_tool(request)
     if tool_name:
-        names.add(tool_name)
+        aliases.add(tool_name)
         if tool_name == "openrouter:web_search":
-            names.add("web_search")
+            aliases.add("web_search")
         if tool_name == "google_search":
-            names.add("googleSearch")
+            aliases.add("googleSearch")
         for tool in wire["tools"]:
             if any("user_location" in node for node in (tool, tool.get("parameters") or {}, tool.get("web_search") or {})):
-                names.add("user_location")
-    return names
+                aliases.add("user_location")
+    return dict.fromkeys(aliases) | fields
 
 
 def _covers_route(request, body, upstream):
@@ -93,20 +95,25 @@ def rejected_control(request, outcome, body, *, receipt=None):
         return None
     error = body.get("error") if isinstance(body.get("error"), dict) else body
     code = outcome.get("error_code")
-    parameter = error.get("param")
-    names = _serialized_controls(request)
-    if parameter is not None and (not isinstance(parameter, str) or parameter not in names):
+    if any(value in POLICY_CODES for value in (code, error.get("code"), error.get("type"), body.get("error_type"))):
         return None
-    message = outcome.get("error_message") or ""
-    for name in sorted(names):
+    parameter = error.get("param")
+    controls = _serialized_controls(request)
+    if parameter is not None and (not isinstance(parameter, str) or parameter not in controls):
+        return None
+    for name in sorted(controls):
         if code in (f"unsupported_{name}", f"{name}_unsupported"):
             return name
         if code in ("unsupported_parameter", "unsupported_value") and parameter == name:
             return name
-        if re.fullmatch(rf"(?:unsupported {re.escape(name)}|{re.escape(name)} (?:is )?(?:unsupported|not supported))"
-                        r"(?: (?:on|by|for) this (?:model|endpoint))?[.!]?", message.strip(), re.I):
-            return name
-    return None
+    message = outcome.get("error_message")
+    if (request["provider"] == "openrouter" and len(request["wire"]["provider"].get("only", [])) == 1
+            and message == "Reasoning is mandatory for this endpoint and cannot be disabled."):
+        if controls.get("reasoning.enabled") is False:
+            return "reasoning.enabled"
+        if controls.get("reasoning.effort") == "none":
+            return "reasoning.effort"
+    return unsupported_control(request["provider"], message, controls)
 
 
 @dataclass

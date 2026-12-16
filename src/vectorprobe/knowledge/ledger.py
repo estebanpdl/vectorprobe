@@ -90,7 +90,8 @@ def _validate(row):
     _scalars(capture, _CAPTURE)
     _require(isinstance(row["usage"], dict) and row["usage"].keys() == {"input", "output", "reasoning"})
     _require(all(v is None or (type(v) is int and 0 <= v < 2**63) for v in row["usage"].values()))
-    if row["outcome"] == "rejected":
+    if row["outcome"] in ("rejected", "received_error"):
+        _require(row["outcome"] == "rejected" or row["control"] is None)
         _scalars(row["error"], {"code", "type", "message"})
         _require(row["error"].keys() == {"code", "type", "message"})
     else:

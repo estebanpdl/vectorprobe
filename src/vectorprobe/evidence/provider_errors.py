@@ -1,10 +1,47 @@
 """Read error fields from the captured response body and SDK exception."""
 
+import re
+
 
 ERROR_VALUES = ("provider_error_code", "provider_error_type", "upstream_error_code",
                 "upstream_provider", "provider_error_message", "sdk_error_type")
 ERROR_FIELDS = (*ERROR_VALUES, "provider_error_evidence")
 POLICY_CODES = ("content_policy_violation", "image_content_policy_violation")
+
+
+_FIELD = r"""(?P<quote>["'`]?)(?P<field>[\w:-]+(?:\.[\w:-]+)*)(?P=quote)"""
+_END = r"(?: (?:on|by|for) this (?:model|endpoint))?(?:$|[.!](?=\s|$))"
+_UNSUPPORTED = re.compile(_FIELD + r" (?:is )?(?:unsupported|not supported)" + _END, re.I)
+_PREFIX = re.compile("unsupported " + _FIELD + _END, re.I)
+
+
+def unsupported_control(provider, message, controls):
+    """Match the opening diagnostic, never a field mentioned only in subsequent advice."""
+    if not isinstance(message, str):
+        return None
+    message = message.strip()
+    match = _UNSUPPORTED.match(message) or _PREFIX.match(message)
+    if match:
+        field = match["field"]
+        for name, value in controls.items():
+            if name.lower() == field.lower():
+                return name
+            # A dotted value is evidence only for that exact serialized setting.
+            if isinstance(value, str) and field == f"{name}.{value}":
+                return name
+    if provider == "anthropic" and controls.get("thinking.type") == "disabled" and message.startswith(
+            'To turn thinking off on this model, send "thinking": {"type": "between_tools"} '
+            'instead of {"type": "disabled"}.'):
+        return "thinking.type"
+    if provider == "mistral":
+        match = re.match(r"reasoning_effort='(\w+)' is not supported" + _END, message)
+        if match and match[1] == controls.get("completion_args.reasoning_effort"):
+            return "reasoning_effort"
+    if provider == "xai":
+        match = re.fullmatch(r"This model does not support `reasoning_effort` value `(\w+)`\.", message)
+        if match and "EFFORT_" + match[1].upper() == controls.get("reasoning_effort"):
+            return "reasoning_effort"
+    return None
 
 
 def embedded_policy_rejection(status, body):

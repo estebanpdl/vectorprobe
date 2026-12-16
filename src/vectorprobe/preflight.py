@@ -6,7 +6,7 @@ from decimal import Decimal
 from .execution.journal import encode
 from .accounting.pricing import money, quote, snapshot, total_usd, usd
 from .planning.conditions import UNAVAILABLE, describe_condition
-from .knowledge.evidence import lookup, prediction_source
+from .knowledge.evidence import capability_groups, lookup, prediction_source
 from .knowledge.observations import condition
 
 
@@ -187,7 +187,7 @@ def proposal_report(command, plan, view):
         if not rejection and cell.dispatchable:
             request = cell.request
             item = dict(provider=request["provider"], model=request["model"], route=request.get("route"),
-                        condition=condition(request), status=status, **prediction_source(request))
+                        condition=condition(request), status=status, **prediction_source(request, plan.history))
             group = predictions.setdefault(encode(item), item)
             group["count"] = group.get("count", 0) + 1
         profile = (cell.request.get("search_location") or {}).get("profile")
@@ -212,6 +212,9 @@ def proposal_report(command, plan, view):
         eligible_calls=sum(view.dispatchable(c) for c in view.additions),
         unverified_calls=sum(c.admission.capability == "unverified" and view.dispatchable(c) for c in view.additions),
     )
+    if command in ("validate", "estimate"):
+        requests = (c.request for c in proposed if c.dispatchable)
+        data["capability_groups"] = None if plan.knowledge_warning else capability_groups(requests, plan.history)
     if command != "validate":
         def priced(cells):
             for cell in cells:
