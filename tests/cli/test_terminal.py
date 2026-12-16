@@ -13,7 +13,7 @@ from tests.support.blueprint_models import DRAFT_MODEL, MODELS, write_draft_pric
 from tests.support.campaigns import TestClock
 from vectorprobe.cli import main
 from vectorprobe.execution.adapter import TransportReceipt, fake_transport
-from vectorprobe.terminal_display import DispatchProgress
+from vectorprobe.terminal_display import DispatchProgress, ProgressSession
 from vectorprobe.terminal_results import CampaignResults, _resume_command
 
 
@@ -134,9 +134,33 @@ models = ["{MODELS['gemini']}"]
             self.assertIn("Calls 2/2 (100%)  ✓ 1  ✗ 1  ⚠ 0  USD 1.27", out.getvalue())
             self.assertNotIn("\x1b", out.getvalue())
             out.close()
-            progress.start(1, "0")
-            progress.update("answered", None, False)
-            progress.close()
+            session = ProgressSession()
+            session.setup("Checking…")
+            events = session.begin()
+            events.put_nowait(("start", 1, "0"))
+            events.put_nowait(("update", "answered", None, False))
+            session.finish()
+            self.assertEqual(err.getvalue().count("Progress display disabled"), 1)
+
+    def test_renderer_interrupt_reaches_the_caller(self):
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()) as err, \
+                patch.object(DispatchProgress, "start", side_effect=KeyboardInterrupt):
+            session = ProgressSession()
+            session.setup("Checking…")
+            session.begin().put_nowait(("start", 1, "0"))
+            with self.assertRaises(KeyboardInterrupt):
+                session.finish()
+            self.assertEqual(err.getvalue(), "")
+
+    def test_invalid_interval_after_tqdm_import_still_disables_progress(self):
+        with patch("tqdm.tqdm") as bar, patch.dict(os.environ, TERM="xterm", TQDM_MININTERVAL="invalid"), \
+                patch("vectorprobe.terminal_display.interactive", return_value=True), redirect_stderr(Terminal()) as err:
+            session = ProgressSession()
+            session.setup("Checking…")
+            session.begin().put_nowait(("start", 1, "0"))
+            session.finish()
+            bar.assert_not_called()
+            self.assertEqual(err.getvalue().count("Progress display disabled"), 1)
 
     def test_tty_stops_spinner_before_single_bar_and_closes_on_exit(self):
         env = {"TERM": "xterm-256color", "COLUMNS": "78"}

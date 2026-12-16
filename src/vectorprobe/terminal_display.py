@@ -1,8 +1,11 @@
 """Terminal formatting and the non-overlapping setup and dispatch displays."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from decimal import Decimal
+from math import isfinite
 import os
+from queue import SimpleQueue
 import sys
 
 from rich import box
@@ -65,7 +68,7 @@ def totals_table(headers, totals, *, compact=False):
 
 
 class DispatchProgress:
-    """Keep live output off pipes. A closed progress stream cannot cancel a dispatch."""
+    """Render ordered progress events on a single stream."""
 
     def __init__(self):
         self.live = interactive(sys.stdout) and interactive(sys.stderr)
@@ -74,18 +77,16 @@ class DispatchProgress:
 
     def setup(self, message):
         if self.live:
-            with suppress(OSError, ValueError):
-                if self.spinner is None:
-                    self.spinner = console(self.stream).status(message)
-                    self.spinner.start()
-                else:
-                    self.spinner.update(message)
+            if self.spinner is None:
+                self.spinner = console(self.stream).status(message)
+                self.spinner.start()
+            else:
+                self.spinner.update(message)
 
     def stop_setup(self):
         if self.spinner:
-            with suppress(OSError, ValueError):
-                self.spinner.stop()
-            self.spinner = None
+            spinner, self.spinner = self.spinner, None
+            spinner.stop()
 
     def start(self, total, settled):
         self.stop_setup()
@@ -96,6 +97,10 @@ class DispatchProgress:
             # tqdm inspects the environment on import. Keep it out of all offline previews and pipes.
             from tqdm import tqdm
 
+            # A long-lived process can change the setting after tqdm's first import.
+            interval = float(os.environ.get("TQDM_MININTERVAL", "0.1"))
+            if interval < 0 or not isfinite(interval):
+                raise ValueError("Invalid progress refresh interval")
             width = console(self.stream).width
             timing = " [{elapsed}<{remaining}]" if width >= 74 else ""
             if width >= 92:
@@ -103,9 +108,8 @@ class DispatchProgress:
             fmt = "Calls {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt}" + timing + "  {postfix[0]}"
             if width < 55:
                 fmt = "{n_fmt}/{total_fmt} |{bar}| {postfix[0]}"
-            with suppress(OSError, ValueError):
-                self.bar = tqdm(total=total, file=self.stream, unit="call", ncols=width, disable=False,
-                                bar_format=fmt, postfix=[self._counts()], mininterval=0.1, miniters=1)
+            self.bar = tqdm(total=total, file=self.stream, unit="call", ncols=width, disable=False,
+                            bar_format=fmt, postfix=[self._counts()], mininterval=interval, miniters=1)
 
     def _counts(self):
         return f"✓ {self.answered}  ✗ {self.failed}  ⚠ {self.refused}  USD {amount(self.spent)}"
@@ -120,13 +124,12 @@ class DispatchProgress:
         else:
             self.failed += 1
         self.spent = total_usd((self.spent, Decimal(cost or 0)))
-        with suppress(OSError, ValueError):
-            if self.bar is not None:
-                self.bar.total = self.total
-                self.bar.postfix[0] = self._counts()
-                self.bar.update()
-            elif not self.live:
-                self._checkpoint()
+        if self.bar is not None:
+            self.bar.total = self.total
+            self.bar.postfix[0] = self._counts()
+            self.bar.update()
+        elif not self.live:
+            self._checkpoint()
 
     def held(self):
         self.total -= 1
@@ -139,13 +142,96 @@ class DispatchProgress:
         percentage = self.done * 100 // self.total
         if percentage // 10 > self.decile:
             self.decile = percentage // 10
-            with suppress(OSError, ValueError):
-                print(f"Calls {self.done}/{self.total} ({percentage}%)  {self._counts()}",
-                      file=self.stream, flush=True)
+            print(f"Calls {self.done}/{self.total} ({percentage}%)  {self._counts()}",
+                  file=self.stream, flush=True)
 
     def close(self):
         self.stop_setup()
         if self.bar is not None:
-            with suppress(OSError, ValueError):
-                self.bar.close()
-            self.bar = None
+            bar, self.bar = self.bar, None
+            bar.close()
+
+
+def warn_display(message):
+    # A broken stderr must not replace an execution or publication error.
+    with suppress(Exception):
+        print(f"Warning: {message}", file=sys.stderr, flush=True)
+
+
+class ProgressSession:
+    """Own the renderer from preflight until after the campaign writer has finished."""
+
+    def __init__(self):
+        self.renderer = self.pool = self.worker = self.events = None
+        self.failed = False
+
+    def _disable(self):
+        if not self.failed:
+            self.failed = True
+            warn_display("Progress display disabled after a terminal error.")
+
+    def setup(self, message):
+        if self.failed:
+            return
+        try:
+            if self.renderer is None:
+                self.renderer = DispatchProgress()
+            self.renderer.setup(message)
+        except Exception:
+            self._disable()
+
+    def preflight(self, show):
+        try:
+            if self.renderer:
+                self.renderer.stop_setup()
+            show()
+        except Exception:
+            self._disable()
+
+    def begin(self):
+        if self.failed:
+            return None
+        try:
+            self.events = SimpleQueue()
+            self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="progress")
+            self.worker = self.pool.submit(self._render)
+            return self.events
+        except Exception:
+            self._disable()
+            return None
+
+    def _render(self):
+        try:
+            while (event := self.events.get()) is not None:
+                # Keep draining the queue after a failure so a long run cannot retain every event.
+                if self.failed:
+                    continue
+                name, *args = event
+                try:
+                    getattr(self.renderer, name)(*args)
+                except Exception:
+                    self._disable()
+                    self._close()
+        finally:
+            self._close()
+
+    def _close(self):
+        if self.renderer is not None:
+            try:
+                self.renderer.close()
+            except Exception:
+                self._disable()
+            self.renderer = None
+
+    def finish(self):
+        # Wait only outside the writer lock. A worker interrupt must reach the CLI.
+        if self.worker is None:
+            self._close()
+        try:
+            if self.pool is not None:
+                with self.pool:
+                    if self.worker is not None:
+                        self.events.put_nowait(None)
+                        self.worker.result()
+        except Exception:
+            self._disable()

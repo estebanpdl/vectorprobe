@@ -71,13 +71,28 @@ def _result_cells(values, spent):
 class CampaignResults:
     """Count each final dispatched cell once, and include charges for every attempt."""
 
-    def __init__(self):
-        self.started = monotonic()
+    def __init__(self, started=None):
+        self.started = monotonic() if started is None else started
         self.providers = defaultdict(Counter)
         self.charges = defaultdict(Decimal)
         self.rejections = defaultdict(list)
         self.errors = Counter()
         self.searched = set()
+
+    def load(self, directory, diagnostics):
+        """Stream the committed files in their shared cell order after saving the summary."""
+        with (directory / "results.jsonl").open(encoding="utf-8") as results, \
+                (directory / "attempts.jsonl").open(encoding="utf-8") as attempts:
+            for line in results:
+                row = json.loads(line)
+                for _ in range(row["attempt_count"]):
+                    attempt = json.loads(next(attempts))
+                    if attempt["job_id"] != row["job_id"]:
+                        raise ValueError("Attempt does not match the projected cell")
+                    self.charge(row["provider"], attempt)
+                self.record(row, *diagnostics.get(row["job_id"], ()))
+            if next(attempts, None) is not None:
+                raise ValueError("Unexpected attempts after the final cell")
 
     def charge(self, provider, attempt):
         if attempt["exposure"] == "settled" and attempt["cost_usd"] is not None:

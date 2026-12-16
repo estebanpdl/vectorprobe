@@ -129,6 +129,16 @@ campaign spend. Held repeats leave the progress total without a dispatch.
 When redirected, standard output includes a plain line at each crossed 10%
 threshold, at most one per update. `NO_COLOR` also selects plain output.
 
+Progress runs on a separate thread, so a slow terminal can lag behind
+dispatch. The retry window starts after preflight. If progress fails,
+Vectorprobe disables it for the rest of the command and writes one warning
+to stderr. An invalid `TQDM_MININTERVAL` value also disables progress.
+
+Vectorprobe builds the terminal totals from the published records after
+writing the summary. If the terminal cost summary is unavailable, check
+`results.jsonl`, `attempts.jsonl` and the command's summary file before
+deciding whether to resume. A display error alone requires no retry.
+
 Here are the final progress line and summary from the example.
 
 ```text

@@ -90,8 +90,10 @@ class SkipGroupTests(TestCase):
         request = dict(provider="openai", model="example", web_search=False)
         report = CampaignReport(as_json=False)
         report.data = dict(command="resume", study_id="sample", transport="fake", groups_by_cause=[])
+        report.results = CampaignResults()
         for row in rows:
-            report.record(dict(effective_request=request, language="en", status=status, error_class="terminal", **row))
+            cell = dict(effective_request=request, language="en", status=status, error_class="terminal", **row)
+            report.results.record(cell, *report.record(cell))
         issues = list(report.issues.values())
         report.data["results"] = dict(counts={status: len(rows)}, calls=0, stops=[], issues=issues,
                                       balance=BALANCE, rejected_controls=report.rejected_controls)

@@ -67,7 +67,6 @@ class Scheduler:
         self.journal_filename = journal_filename
         self.on_finish = on_finish
         self.maximum = self.policy["operations"]["max_in_flight"]
-        self.deadline = clock.monotonic() + self.policy["operations"]["retry_window_seconds"]
         self.active = Counter()
         self.running = {}
         self.starts = defaultdict(deque)
@@ -163,18 +162,13 @@ class Scheduler:
         if progress is not None:
             cost = self.db.execute("SELECT cost_usd FROM exposures WHERE attempt_id=? AND state='settled'",
                                    (attempt["attempt_id"],)).fetchone()
-            progress.update(status, cost[0] if cost else None, retry is not None)
+            progress.put_nowait(("update", status, cost[0] if cost else None, retry is not None))
 
     def run(self, work_items, *, progress=None):
+        # Resume pricing and preflight run after construction. Only dispatch uses the retry window.
         if progress is not None:
-            progress.start(len(work_items), balance(self.db).settled)
-        try:
-            self._run(work_items, progress)
-        finally:
-            if progress is not None:
-                progress.close()
-
-    def _run(self, work_items, progress):
+            progress.put_nowait(("start", len(work_items), balance(self.db).settled))
+        deadline = self.clock.monotonic() + self.policy["operations"]["retry_window_seconds"]
         pending = deque((item, self.clock.monotonic()) for item in work_items)
         with ThreadPoolExecutor(max_workers=self.maximum) as pool:
             while pending or self.running:
@@ -187,7 +181,7 @@ class Scheduler:
                     job = self.campaign.jobs[work.job_id]
                     if work.reason == "initial" and self.campaign.rejections.reason(job.cell):
                         if progress is not None:
-                            progress.held()
+                            progress.put_nowait(("held",))
                         continue
                     limit = self.policy["providers"][job.provider]["max_in_flight"]
                     now = self.clock.now()
@@ -200,7 +194,7 @@ class Scheduler:
                     if route_wait > rate_limits.MAX_WAIT_SECONDS:
                         continue
                     if ((work.reason != "initial" or self.cooldowns.get(job.provider, 0) > now or route_wait)
-                            and self.clock.monotonic() + delay > self.deadline):
+                            and self.clock.monotonic() + delay > deadline):
                         continue  # The saved attempt and its earliest retry survive this invocation.
                     if self.active[job.provider] >= limit or delay > 0:
                         pending.append((work, queued))
@@ -251,8 +245,7 @@ def _verify_work(campaign, selected):
 def _publish_results(db, directory, campaign, fault, on_balance, observer):
     if on_balance:
         on_balance(campaign.manifest["transport_mode"], balance(db))
-    counts = project(db, directory, campaign, fault, on_result=observer.record if observer else None,
-                     on_attempt=getattr(observer, "record_charge", None))
+    counts = project(db, directory, campaign, fault)
     if observer:
         observer.complete(directory, campaign.revision, counts, balance(db))
     return counts

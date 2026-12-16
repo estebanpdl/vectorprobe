@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from threading import Event
 from unittest.mock import Mock, patch
 
 from tests.support import BASE, ROW, SECOND, STUDY_HEADER, StudyCase, forbid_provider_key_reads
@@ -16,6 +17,7 @@ from vectorprobe.cli import main
 from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.providers.openrouter import catalog
+from vectorprobe.terminal_display import DispatchProgress
 
 
 class StudyOutputTests(StudyCase):
@@ -416,15 +418,23 @@ skip = [{{web_search = true}}]
                     self.assertEqual(data["results"]["calls"], int(verb == "run"))
                     self.assertNotIn("Where do leaves", out)
 
-    def test_progress_precedes_next_call_and_groups_distinct_failures(self):
+    def test_progress_during_dispatch_and_grouped_failures(self):
         self.write(BASE + ROW + SECOND + "[operations]\nmax_in_flight=1\n")
-        seen = []
+        seen, rendered = [], Event()
+        checkpoint = DispatchProgress._checkpoint
+
+        def signal(progress):
+            checkpoint(progress)
+            rendered.set()
 
         def error(wire):
+            if seen:
+                rendered.wait(5)
             seen.append(sys.stdout.getvalue())
             return {"status": "failed", "error": {"code": "bad", "message": "invalid\ninput\x1b[0m"}}
 
-        out, err = self.cli("run", transport=error, code=1)
+        with patch.object(DispatchProgress, "_checkpoint", signal):
+            out, err = self.cli("run", transport=error, code=1)
         self.assertNotIn("Calls ", seen[0])
         self.assertIn("Calls 1/2 (50%)  ✓ 0  ✗ 1", seen[1])
         self.assertEqual(err, "")

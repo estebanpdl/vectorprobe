@@ -1,6 +1,8 @@
 """Study CLI orchestration and versioned planning and campaign reports."""
 
+import json
 from textwrap import shorten
+from time import monotonic
 
 from .auth.schema import AuthError
 from .cli_output import json_text, one_line, save_summary
@@ -13,7 +15,7 @@ from .execution.runner import publish, resume
 from .planning.conditions import UNAVAILABLE
 from .planning.planner import compile_plan
 from .preflight import balance_record, group_issue, groups_by_cause, proposal_report, resume_report, run_preview
-from .terminal_display import DispatchProgress
+from .terminal_display import ProgressSession, warn_display
 from .terminal_plan import _plan_summary
 from .terminal_results import CampaignResults
 
@@ -41,26 +43,31 @@ class CampaignReport:
         self.rejected_controls = 0
         self.stops = []
         self.issues = {}
-        self.progress = None if as_json else DispatchProgress()
-        self.results = None if as_json else CampaignResults()
-        self.record_charge = self.results.charge if self.results else None
+        self.started = monotonic()
+        self.display = None if as_json else ProgressSession()
+        self.progress = None
 
     def setup(self, message):
-        if self.progress:
-            self.progress.setup(message)
+        if self.display:
+            self.display.setup(message)
 
     def _start(self, data, plan=None, view=None):
         self.data = data
-        if self.progress:
-            self.progress.stop_setup()
-        pricing = data["pricing"]
-        changed_cap = pricing.get("previous_cap_usd", pricing["cap_usd"]) != pricing["cap_usd"]
-        if not self.as_json and (data["eligible_calls"] or any(data.get("replacements", {}).values())
-                                 or data.get("unavailable") or pricing["later_resume"] or changed_cap):
-            _plan_summary(run_preview(data, plan, view) if plan else data)
-            print(flush=True)
+        if self.display is None:
+            return
+        self.display.preflight(lambda: self._preview(data, plan, view))
         if data["eligible_calls"]:
             self.setup("Preparing calls…")
+            self.progress = self.display.begin()
+
+    @staticmethod
+    def _preview(data, plan, view):
+        pricing = data["pricing"]
+        changed_cap = pricing.get("previous_cap_usd", pricing["cap_usd"]) != pricing["cap_usd"]
+        if (data["eligible_calls"] or any(data.get("replacements", {}).values())
+                or data.get("unavailable") or pricing["later_resume"] or changed_cap):
+            _plan_summary(run_preview(data, plan, view) if plan else data)
+            print(flush=True)
 
     def plan(self, plan, view):
         self._start(proposal_report("run", plan, view), plan, view)
@@ -81,33 +88,39 @@ class CampaignReport:
         if row.get("capability") == "unverified" and row.get("dispatch_order") is not None:
             self.unverified_attempted += 1
         if row["status"] == "answered":
-            if self.results:
-                self.results.record(row)
-        else:
-            raw = row.get("raw_response")
-            error = raw.get("error") if isinstance(raw, dict) else None
-            if not isinstance(error, dict):
-                error = raw
-            request, language, status = row["effective_request"], row["language"], row["status"]
-            control = row["rejected_control"] if "rejected_control" in row else rejected_control(request, row, raw)
-            if control:
-                self.rejected_controls += 1
-            reason = row["capability_reason"] if status in UNAVAILABLE else _failure_reason(row)
-            # Use the original reason to identify the condition, but keep provider prose
-            # out of both the saved summary and stdout JSON.
-            diagnostic = None
-            if control:
-                diagnostic = rejection_diagnostic(request, control)
-            elif status in {"received_error", "refused", "filtered"}:
-                diagnostic = {"received_error": "Provider returned an error", "refused": "Provider refused the request",
-                              "filtered": "Provider filtered the response"}[status]
-            fields = dict(code=row.get("error_code"), parameter=error.get("param") if isinstance(error, dict) else None,
-                          terminal=row.get("error_class") == "terminal")
-            issue = group_issue(self.issues, request, language, status, reason, report_reason=diagnostic, **fields)
-            if self.results:
-                self.results.record(row, control, issue, reason)
+            return ()
+        raw = row.get("raw_response")
+        error = raw.get("error") if isinstance(raw, dict) else None
+        if not isinstance(error, dict):
+            error = raw
+        request, language, status = row["effective_request"], row["language"], row["status"]
+        control = row["rejected_control"] if "rejected_control" in row else rejected_control(request, row, raw)
+        if control:
+            self.rejected_controls += 1
+        reason = row["capability_reason"] if status in UNAVAILABLE else _failure_reason(row)
+        # Use the original reason to identify the condition, but keep provider prose
+        # out of both the saved summary and stdout JSON.
+        diagnostic = None
+        if control:
+            diagnostic = rejection_diagnostic(request, control)
+        elif status in {"received_error", "refused", "filtered"}:
+            diagnostic = {"received_error": "Provider returned an error", "refused": "Provider refused the request",
+                          "filtered": "Provider filtered the response"}[status]
+        fields = dict(code=row.get("error_code"), parameter=error.get("param") if isinstance(error, dict) else None,
+                      terminal=row.get("error_class") == "terminal")
+        issue = group_issue(self.issues, request, language, status, reason, report_reason=diagnostic, **fields)
+        return control, issue, reason
 
     def complete(self, directory, revision, counts, balance):
+        # Read the published rows under the writer lock. Keep only the diagnostics,
+        # never the whole campaign's requests and response bodies, in memory.
+        diagnostics = {}
+        with (directory / "results.jsonl").open(encoding="utf-8") as stream:
+            for line in stream:
+                row = json.loads(line)
+                details = self.record(row)
+                if details and not self.as_json:
+                    diagnostics[row["job_id"]] = details
         issues = list(self.issues.values())
         if self.data["command"] == "resume":
             self.data["unavailable"] = [item for item in issues if item["status"] in UNAVAILABLE]
@@ -129,23 +142,40 @@ class CampaignReport:
             # The journal and projections have already been committed. Never suggest a repeat dispatch.
             self.warning = f"Results saved. Could not write {self.detail.name} ({exc})."
             self.detail = None
+        # Display failures must not invalidate a saved report or leak partial totals.
+        try:
+            self.results = CampaignResults(self.started)
+            self.results.load(directory, diagnostics)
+        except Exception:
+            self.results = None
 
     def show(self):
         if self.as_json:
             print(json_text(self.data))
-        else:
-            if self.calls:
-                print()
-            self.results.show(self.data, self.directory, self.detail, self.warning)
+            return
+        if self.results is not None:
+            try:
+                if self.calls:
+                    print()
+                self.results.show(self.data, self.directory, self.detail, self.warning)
+                return
+            except Exception:
+                pass
+        warn_display(f"Terminal cost summary unavailable. See results.jsonl and attempts.jsonl in {one_line(self.directory)}.")
+        if self.warning:
+            warn_display(self.warning)
 
 
 def run(args, transport, dispatch):
     report = CampaignReport(args.json)
     try:
-        return _execute(args, transport, dispatch, report)
+        status = _execute(args, transport, dispatch, report)
     finally:
-        if report.progress:
-            report.progress.close()
+        if report.display:
+            report.display.finish()
+    if args.command in {"run", "resume"}:
+        report.show()
+    return status
 
 
 def _execute(args, transport, dispatch, report):
@@ -175,5 +205,4 @@ def _execute(args, transport, dispatch, report):
             return 0
         report.setup("Checking the campaign and prices…")
         counts = publish(plan, transport, report.plan, dispatch=dispatch, on_stop=report.stopped, observer=report)
-    report.show()
     return int(any(counts[status] for status in INCOMPLETE))
