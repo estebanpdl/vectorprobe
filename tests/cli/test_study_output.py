@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from threading import Event
 from unittest.mock import Mock, patch
 
 from tests.support import BASE, ROW, SECOND, STUDY_HEADER, StudyCase, forbid_provider_key_reads
@@ -16,6 +17,7 @@ from vectorprobe.cli import main
 from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.providers.openrouter import catalog
+from vectorprobe.terminal_display import DispatchProgress
 
 
 class StudyOutputTests(StudyCase):
@@ -57,16 +59,12 @@ class StudyOutputTests(StudyCase):
     def test_validate(self):
         text, err = self.cli("validate")
         self.assertEqual(err, "")
-        self.assertEqual(text, f"""Validation | canopy
-
-  Plan       1 cell, 1 query, 1 model
-  New work   1 call
-  Transport  offline fixture
-
-  Basis      openai/{self.model}   baseline rules 15 Dec
-
-  Details    {self.report("validate")}
-""")
+        self.assertIn("Validate · canopy", text)
+        self.assertIn("1 cell = 1 query × 1 model × 1 condition × 1 repetition", text)
+        self.assertIn("All new · offline fixture", text)
+        self.assertRegex(text, rf"· Not tested +1 model +{self.model}")
+        self.assertNotIn("Basis", text)
+        self.assertIn(f"Details  {self.report('validate')}", text)
         data = self.check_json("validate")
         self.assertEqual(data["matrix"], dict(cells=1, queries=1, models=1, search_conditions=1,
                                               repetitions=1, reasoning_conditions=1))
@@ -77,19 +75,13 @@ class StudyOutputTests(StudyCase):
     def test_estimate(self):
         text, err = self.cli("estimate")
         self.assertEqual(err, "")
-        self.assertEqual(text, f"""Estimate | canopy
-
-  New work       1 call
-  Transport      offline fixture
-  List estimate  USD 0.00003310
-  Upper bound    USD 0.621000000
-  Fixture spend  USD 0
-
-  Basis          openai/{self.model}   baseline rules 15 Dec
-  Output         openai/{self.model}   aggregate output heuristic; no evidenced split
-
-  Details        {self.report("estimate")}
-""")
+        self.assertIn("Estimate · canopy", text)
+        self.assertIn("1 call · offline fixture", text)
+        self.assertRegex(text, r"total +1 +1 +0\.00 +0 of 1 +0")
+        self.assertIn("Rule of thumb", text)
+        self.assertIn("Upper bound     USD 0.62", text)
+        self.assertNotIn("aggregate output heuristic", text)
+        self.assertIn(f"Details  {self.report('estimate')}", text)
         selected = self.check_json("estimate")["pricing"]["selected"]
         self.assertEqual(selected["calls"], 1)
         self.assertEqual(selected["estimated_usd"], "0.00003310")
@@ -104,24 +96,13 @@ class StudyOutputTests(StudyCase):
 
     def test_run_and_idle_resume(self):
         run, progress = self.cli("run")
-        self.assertEqual(progress, "  Call   1  answered      openai/gpt-6-luna  q1 #1  search off\n")
-        self.assertEqual(run, f"""Run preflight | canopy
-
-  New work       1 call
-  Transport      offline fixture
-  Fixture spend  USD 0
-
-
-Run | canopy
-
-  Cells          1 answered
-  This command   1 call
-  Fixture spend  USD 0
-
-  Directory      {self.directory}
-  Records        results.jsonl, attempts.jsonl, journal.sqlite
-  Details        run.summary.json
-""")
+        self.assertEqual(progress, "")
+        self.assertIn("Calls 1/1 (100%)  ✓ 1  ✗ 0  ⚠ 0  USD 0.00", run)
+        self.assertIn("Run preflight · canopy", run)
+        self.assertIn("Run · canopy · finished in", run)
+        self.assertRegex(run, r"total +1 +1 +0 +0 +0 +0\.00")
+        self.assertIn(f"Files  {self.directory}", run)
+        self.assertIn("run.summary.json", run)
         data = json.loads(self.report("run").read_bytes())
         self.assertEqual(data["results"]["calls"], 1)
         self.assertEqual(data["results"]["counts"], {"answered": 1})
@@ -129,16 +110,11 @@ Run | canopy
             self.assertTrue(Path(path).is_file())
         resume, err = self.cli("resume", transport=Mock(side_effect=AssertionError))
         self.assertEqual(err, "")
-        self.assertEqual(resume, f"""Resume | canopy
-
-  Cells          1 answered
-  This command   0 calls
-  Fixture spend  USD 0
-
-  Directory      {self.directory}
-  Records        results.jsonl, attempts.jsonl, journal.sqlite
-  Details        resume.summary.json
-""")
+        self.assertIn("Resume · canopy · finished in", resume)
+        self.assertRegex(resume, r"total +1 +1 +0 +0 +0 +0\.00")
+        self.assertRegex(resume, r"This command +0 calls")
+        self.assertNotIn("Calls ", resume)
+        self.assertIn("resume.summary.json", resume)
         idle = self.check_json("resume")
         self.assertEqual(idle["results"]["calls"], 0)
         self.assertEqual(idle["results"]["counts"], {"answered": 1})
@@ -170,7 +146,7 @@ skip = [{reasoning = false}]
                 self.assertEqual(err, "")
                 self.assertEqual([row.split(maxsplit=1)[1] for row in text.splitlines()
                                   if row.strip().startswith("Skipped")], lines)
-                self.assertIn(f"all groups: {self.report(verb)}", text)
+                self.assertIn(self.report(verb).name, text)
                 self.assertNotIn("provider said:", text)
                 self.assertNotIn("disabled mode", text)
                 report = json.loads(self.report(verb).read_bytes())
@@ -201,9 +177,9 @@ models = ["gpt-6.2-sol"]
 """)
         for verb in ("validate", "estimate", "run"):
             text, _ = self.cli(verb)
-            self.assertIn("Vectorprobe expects: openai/gpt-6.2-sol   reasoning off may be rejected "
-                          "on this endpoint (rules 2026-12-15)", text)
-            self.assertIn("1 cell will be attempted (capability not confirmed)", text)
+            self.assertNotIn("Vectorprobe expects:", text)
+            self.assertNotIn("Unsupported", text)
+            self.assertIn("Not tested", text)
             self.assertNotIn("Skipped", text)
             self.assertNotIn("provider said:", text)
             data = json.loads(self.report(verb).read_bytes())
@@ -276,15 +252,15 @@ skip = true
             with self.subTest(verb=verb):
                 text, _ = self.cli(verb)
                 self.assertIn("11 skipped cells in 6 groups (largest 5 shown)", text)
-                self.assertNotIn("claude-sonnet-5-5", text)
+                self.assertNotIn("1 cell   anthropic/claude-sonnet-5-5", text)
                 self.assertIn("1 skipped cell in 1 more group", text)
                 self.assertNotIn("not yet verified", text)
                 if verb != "resume":
-                    self.assertIn("12 cells will be attempted (capability not confirmed)", text)
+                    self.assertIn("Not tested", text)
                 if verb in ("run", "resume"):
-                    self.assertIn("12 cells attempted in this campaign", text)
+                    self.assertRegex(text, r"total +13 +13 +0 +0 +0 +0\.00")
                 self.assertNotIn("provider said:", text)
-                self.assertEqual(text.count(f"all groups: {self.report(verb)}"), 1)
+                self.assertEqual(text.count(self.report(verb).name), 1)
                 data = json.loads(self.report(verb).read_bytes())
                 self.assertEqual(len(data["unavailable"]), 11)
                 self.assertEqual([g["count"] for g in data["groups_by_cause"]], [2] * 5 + [1])
@@ -313,7 +289,7 @@ skip = true
                         self.assertIn(f"{key} = {value}", err)
                     continue
                 text, _ = self.cli("validate")
-                self.assertIn("Vectorprobe expects:", text)
+                self.assertNotIn("Vectorprobe expects:", text)
                 item, = self.check_json("validate")["unconfirmed"]
                 self.assertEqual(item["cause_axis"], list(causes))
                 for key, value in causes.items():
@@ -357,10 +333,11 @@ country = "CO"
         msg = {"type": "message", "content": [{"type": "refusal", "refusal": "Unable to answer"}]}
         transport = Mock(return_value={"status": "completed", "output": [msg]})
         text, progress = self.cli("run", transport=transport)
-        self.assertIn("search = on", progress)
+        self.assertEqual(progress, "")
+        self.assertIn("✓ 0  ✗ 0  ⚠ 1", text)
         for output in (text, self.cli("resume")[0]):
-            self.assertIn("Refused", output)
-            self.assertIn('condition not identified   (provider said: "Unable to answer")', output)
+            self.assertRegex(output, r"total +1 +0 +0 +0 +1 +0\.00")
+            self.assertNotIn("Rejected settings", output)
             self.assertNotIn("Skipped", output)
         data = self.check_json("resume")
         self.assertEqual(data["unavailable"], [])
@@ -376,7 +353,7 @@ country = "CO"
         text, _ = self.cli("run", transport=Mock(return_value=failure), code=1)
         for output in (text, self.cli("resume", code=1)[0]):
             for language in ("en", "es"):
-                self.assertIn(f"language = {language}   (provider said: {json.dumps(message)})", output)
+                self.assertIn(f"language = {language} (provider said: {json.dumps(message)})", output)
         raw, _ = self.cli("resume", "--json", code=1)
         issues = json.loads(raw)["results"]["issues"]
         self.assertEqual([item["condition"]["language"] for item in issues], ["en", "es"])
@@ -441,20 +418,28 @@ skip = [{{web_search = true}}]
                     self.assertEqual(data["results"]["calls"], int(verb == "run"))
                     self.assertNotIn("Where do leaves", out)
 
-    def test_progress_precedes_next_call_and_groups_distinct_failures(self):
+    def test_progress_during_dispatch_and_grouped_failures(self):
         self.write(BASE + ROW + SECOND + "[operations]\nmax_in_flight=1\n")
-        seen = []
+        seen, rendered = [], Event()
+        checkpoint = DispatchProgress._checkpoint
+
+        def signal(progress):
+            checkpoint(progress)
+            rendered.set()
 
         def error(wire):
-            seen.append(sys.stderr.getvalue())
+            if seen:
+                rendered.wait(5)
+            seen.append(sys.stdout.getvalue())
             return {"status": "failed", "error": {"code": "bad", "message": "invalid\ninput\x1b[0m"}}
 
-        out, err = self.cli("run", transport=error, code=1)
-        self.assertEqual(seen[0], "")
-        self.assertIn("Call   1  provider error", seen[1])
-        self.assertEqual(len(err.strip().splitlines()), 2)
-        self.assertIn("2 provider errors", out)
-        self.assertEqual(out.count(r"invalid\ninput\x1b[0m"), 1)
+        with patch.object(DispatchProgress, "_checkpoint", signal):
+            out, err = self.cli("run", transport=error, code=1)
+        self.assertNotIn("Calls ", seen[0])
+        self.assertIn("Calls 1/2 (50%)  ✓ 0  ✗ 1", seen[1])
+        self.assertEqual(err, "")
+        self.assertIn("2 openai provider error", out)
+        self.assertEqual(out.count(r"invalid\ninput\u001b[0m"), 1)
         self.assertNotIn("\x1b", out)
         report = json.loads(self.report("run").read_bytes())
         self.assertEqual(report["results"]["issues"][0]["count"], 2)
@@ -491,7 +476,7 @@ skip = [{{web_search = true}}]
         with redirect_stderr(closed), redirect_stdout(StringIO()) as out:
             code = main(["run", str(self.path)], transport=fake_transport)
         self.assertEqual(code, 0)
-        self.assertIn("2 answered", out.getvalue())
+        self.assertRegex(out.getvalue(), r"total +2 +2 +0 +0 +0 +0\.00")
         report = json.loads(self.report("run").read_bytes())
         self.assertEqual(report["results"]["calls"], 2)
 

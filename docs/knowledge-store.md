@@ -96,8 +96,9 @@ structured parameter and any field named in the diagnostic must agree.
 An endpoint-specific error cannot reject an entire fallback pool. An answer
 from a fallback endpoint cannot establish support on the preferred one.
 Study rule overrides take precedence.
-An earlier explicit rejection warns at any age. Only a rejection in the
-current campaign can hold back subsequent calls. See
+A matching rejection appears under `Unsupported` in the plan. Its age does
+not change the group. A later matching answer takes precedence. Only a
+rejection in the current campaign can hold back subsequent calls. See
 [how Vectorprobe decides](how-vectorprobe-decides.md).
 
 In the `validate` and `estimate` JSON reports, `capability_groups` marks
@@ -106,8 +107,9 @@ answers for every condition as `answered`. Other models are `partly_tested`
 if they have API observations and `not_tested` otherwise.
 
 For a matching condition, `estimate` uses the median reported output from
-past answers and shows the sample size, most recent sample date and
-nearest-rank 90th percentile. It summarizes reported reasoning separately
+past answers. The terminal counts how many calls have these samples.
+The JSON report and `knowledge show` give the sample size, most recent
+sample date and nearest-rank 90th percentile. Vectorprobe summarizes reported reasoning separately
 without billing those tokens twice. A missing sample leaves the existing
 estimate in place. These observations can span different prompts. Small
 samples and changes in workload can make the estimates less representative.

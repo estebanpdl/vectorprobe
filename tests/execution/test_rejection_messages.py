@@ -79,8 +79,10 @@ class RejectionMessageTests(StudyCase):
             with redirect_stdout(StringIO()) as out:
                 self.assertEqual(main([verb, str(self.path)]), 0)
             text = out.getvalue()
-            self.assertIn(f"learned 16 Dec (pilot / {self.pilot.run_id[:8]}, 2 rejections)", text)
-            self.assertIn("Provider previously rejected thinking.type", text)
+            self.assertRegex(text, "✗ Unsupported +1 model +4 cells rejected before")
+            self.assertEqual(text.count("reasoning off"), 1)
+            self.assertNotIn("Warning", text)
+            self.assertNotIn("Vectorprobe expects", text)
             self.assertNotIn("reasoning off may be rejected", text)
             self.assertNotIn("baseline rules", text)
         plan = compile_plan(self.study(STUDY + 'key="next"\n'))

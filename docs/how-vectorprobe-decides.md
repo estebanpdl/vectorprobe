@@ -1,8 +1,9 @@
 # How Vectorprobe decides what to send
 
-Start with `vectorprobe validate study.toml`. The plan counts the requests that
-will be attempted. A warning beginning with `Vectorprobe expects:` is a local
-prediction. Only a received message can appear after `provider said:`.
+Start with `vectorprobe validate study.toml`. The plan shows the size of the
+study and what happened on earlier requests. The [terminal guide](terminal-output.md)
+explains the model groups and the difference between a past rejection and a
+cell held in the current campaign.
 
 ## Where the defaults come from
 
@@ -28,17 +29,17 @@ prediction. Only a received message can appear after `provider said:`.
 
 For each new request, a study rule override wins. Otherwise Vectorprobe checks
 [observations from direct responses](knowledge-store.md) for the same model,
-route, API, adapter and controls. The latest matching answer clears earlier
-warnings. A terminal rejection identifying an unsupported control adds a
-warning with its date and campaign. It never holds a cell in a new campaign.
+route, API, adapter and controls. A matching rejection puts the model under
+`Unsupported` until a later answer clears it for that condition. The report
+records the date and campaign. The next campaign still tries that condition.
 Without decisive evidence, the planner uses the dated rules or endpoint
 listing, then a generic attempt. The original wire request and any existing
 admission stay intact.
 
-`validate` and `estimate` group the sources under `Basis` and record them by
-condition in `predictions`. For output estimates, `Output` identifies the
-assumption or the sample of earlier answers. The median informs the expected
-cost. The 90th percentile describes the sample. Neither changes a reservation.
+The JSON reports keep sources and dates in `predictions`. For output estimates,
+check `pricing.selected.groups[].learned_tokens` or run `vectorprobe knowledge show`.
+The median informs the expected cost. The 90th percentile describes the sample.
+Neither changes a reservation.
 
 ## When capability is uncertain
 

@@ -161,18 +161,6 @@ def prediction_source(request):
     return dict(source_kind="no evidence", source=None, date=None)
 
 
-def prediction_label(source):
-    kind = source["source_kind"]
-    if kind == "no evidence":
-        return "no evidence: will attempt"
-    date = source.get("date")
-    when = datetime.fromisoformat(date).strftime("%d %b").lstrip("0") if date else ""
-    label = "baseline rules" if kind == "rules" else kind
-    if kind == "learned":
-        return f"learned {when} ({source['source']})"
-    return f"{label} {when}".rstrip()
-
-
 def token_label(tokens):
     n = tokens["output"]["count"]
     date = _instant(tokens).strftime("%d %b").lstrip("0")

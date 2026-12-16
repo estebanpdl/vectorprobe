@@ -22,12 +22,13 @@ From the repository root, validate the example, estimate list prices and run the
 ```sh
 vectorprobe validate examples/study.toml
 vectorprobe estimate examples/study.toml
+vectorprobe estimate examples/study.toml --by-model
 vectorprobe validate examples/study.toml --runs 3
 vectorprobe run examples/study.toml
 vectorprobe resume examples/study.toml
 ```
 
-Each command shows a short summary and a `Details` file. For scripts, use `vectorprobe estimate examples/study.toml --json` or add `--json` to any of these four commands. See [terminal examples and JSON reports](docs/terminal-output.md) for the difference between campaign totals and calls made by one command.
+`validate` and `estimate` show evidence from past runs and a `Details` path. Estimates group costs by provider. Add `--by-model` for a breakdown in decreasing cost order within each provider. `run` and `resume` finish with results by provider and a `Files` line. For scripts, use `vectorprobe estimate examples/study.toml --json` or add `--json` to any of these four commands. See [terminal examples and JSON reports](docs/terminal-output.md) for the difference between campaign totals and calls made by one command.
 
 The paired example has 16 cells across two prompts, two models, two search conditions and two repetitions. Three repetitions produce 24 cells. Omit `run.web_search` for search-off only. Set `web_search = [false, true]` for both conditions. Search-on makes the tool available for automatic selection. The result records observed tool use separately.
 
@@ -58,7 +59,7 @@ Each ordinary attempt uses one of the cell's `max_attempts` slots across invocat
 
 Add `reasoning = [false, true]` to `[run]` for disabled and enabled conditions at each search setting. Omitting it gives one provider-default condition. Use the model’s `reasoning_on` table to request a specific effort. [One study, one file](docs/study-reference.md#one-study-one-file)
 
-**Unconfirmed controls are attempted.** Even a listing that marks reasoning as mandatory leaves the off arm scheduled. Validation and estimation show how many such cells will be attempted. An explicit rejection can hold back later matching cells in this campaign. Use `vectorprobe resume study.toml --retry-unsupported` to try those controls again. Study exclusions stay in force. [How Vectorprobe decides what to send](docs/how-vectorprobe-decides.md) explains the dated rules, exact-model overrides and evidence.
+**Unconfirmed controls are attempted.** Even a listing that marks reasoning as mandatory leaves the off arm scheduled. A model under `Unsupported` has a matching rejection in a past run. The next campaign still tries that setting. See `unverified_calls` in the report for the number of eligible new calls with unconfirmed capabilities. An explicit rejection can hold back later matching cells in this campaign. Use `vectorprobe resume study.toml --retry-unsupported` to try those controls again. Study exclusions stay in force. [How Vectorprobe decides what to send](docs/how-vectorprobe-decides.md) explains the dated rules, exact-model overrides and evidence.
 
 New studies leave optional generation limits and effort settings to the provider. Anthropic Messages requires `max_tokens`. Vectorprobe uses the dated model maximum when the study omits `max_output_tokens`. Manual extended thinking uses an explicit `thinking_budget` or the highest qualified legal value below that output ceiling. Preflight names the TOML field to supply when the applicable maximum is unknown.
 
@@ -111,7 +112,7 @@ Add a literal model ID to the selected provider’s `models` list. OpenAI, Anthr
 
 Run `vectorprobe refresh-models study.toml` to update the [shared OpenRouter catalog](docs/knowledge-store.md) for the models in a study. Omit the study to refresh all listed text models. The command fetches public metadata without credentials. Validation and estimation work offline with the shared catalog, an existing study snapshot or the bundled baseline.
 
-Use `vectorprobe knowledge show` to inspect what Vectorprobe has learned from received direct responses and imported GUI observations. A new study can use a matching API response to refine capability warnings and output estimates. Past rejections never prevent a new campaign from trying a control. The private [knowledge store](docs/knowledge-store.md) also supports export, import and selective removal. Review provider error text and location fields before sharing.
+Use `vectorprobe knowledge show` to inspect what Vectorprobe has learned from received direct responses and imported GUI observations. A new study can use a matching API response to refine capability predictions and output estimates. Past rejections never prevent a new campaign from trying a control. The private [knowledge store](docs/knowledge-store.md) also supports export, import and selective removal. Review provider error text and location fields before sharing.
 
 A model-specific `route` matches an exact tag first, then a unique case-sensitive prefix. An ambiguous or missing pin fails validation with alternatives. An unlisted model can run without a pin. Strict `zdr = true` requires a listed ZDR endpoint. The campaign saves the selected facts, retrieval time and snapshot digest. Check the served route on each receipt.
 

@@ -170,10 +170,31 @@ def groups_by_cause(unavailable):
     return sorted(groups.values(), key=lambda g: (g["status"] == "unverified", -g["count"]))
 
 
+def _proposed(plan, view):
+    coordinates = {c.admission.coordinate for c in plan.cells}
+    return [c for c in view.cells if c.admission.coordinate in coordinates]
+
+
+def _past_runs(plan, proposed):
+    if plan.knowledge_warning:
+        return None
+    return capability_groups((c.request for c in proposed if c.dispatchable), plan.history)
+
+
+def run_preview(data, plan, view):
+    """Show the same learned estimates as estimate without changing the saved run report."""
+    preview = data | {"capability_groups": _past_runs(plan, _proposed(plan, view))}
+    if plan.history:
+        items = (("new", c.request, snapshot(view.budget["catalog"], c.request))
+                 for c in view.additions if view.dispatchable(c))
+        selected = _costs(items, view.transport, view.budget, view.balance, plan.history)
+        preview["pricing"] = data["pricing"] | {"selected": selected}
+    return preview
+
+
 def proposal_report(command, plan, view):
     study = plan.study
-    coordinates = {c.admission.coordinate for c in plan.cells}
-    proposed = [c for c in view.cells if c.admission.coordinate in coordinates]
+    proposed = _proposed(plan, view)
     data = _base(command, study.id, plan.run_id, view.transport, (c.request for c in proposed))
     if plan.knowledge_warning:
         data["warnings"].append(plan.knowledge_warning)
@@ -215,8 +236,7 @@ def proposal_report(command, plan, view):
         unverified_calls=sum(c.admission.capability == "unverified" and view.dispatchable(c) for c in view.additions),
     )
     if command in ("validate", "estimate"):
-        requests = (c.request for c in proposed if c.dispatchable)
-        data["capability_groups"] = None if plan.knowledge_warning else capability_groups(requests, plan.history)
+        data["capability_groups"] = _past_runs(plan, proposed)
     if command != "validate":
         def priced(cells):
             for cell in cells:

@@ -40,8 +40,8 @@ class LiveCampaignTests(StudyCase):
         directory = plan.study.output / plan.run_id
         sent = []
         def dispatch(req, credential, *, timeout):
-            self.assertRegex(self.output.getvalue(), r"New work +6 calls")
-            self.assertIn("Unbounded for 3 calls", self.output.getvalue())
+            self.assertIn("6 calls · direct", self.output.getvalue())
+            self.assertIn("3 calls with no fixed ceiling", self.output.getvalue())
             def http(request):
                 raw = json.loads(request.read())
                 with connect(directory, readonly=True) as db:

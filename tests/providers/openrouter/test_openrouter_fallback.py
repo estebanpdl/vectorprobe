@@ -138,10 +138,11 @@ engine="native"
             self.assertIs(req["wire"]["provider"]["zdr"], True)
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(main(["estimate", str(self.path)]), 0)
-        self.assertIn("A fallback may cost more", output.getvalue())
-        self.assertIn("guardrails", output.getvalue())
+        self.assertIn("A fallback can cost more", output.getvalue())
+        self.assertNotIn("guardrails", output.getvalue())
         path, = self.root.rglob("*.estimate.summary.json")
         details = json.loads(path.read_bytes())
+        self.assertIn("guardrails", details["warnings"][0])
         pool = details["gateway_pools"][0]
         candidates = {item["tag"]: item for item in pool["candidates"]}
         self.assertEqual(candidates[ALTERNATE]["precision"], "fp6")

@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 from shutil import copy2
 import subprocess
 import sys
@@ -130,7 +131,17 @@ print(json.dumps({name: sha256((package / name).read_bytes()).hexdigest() for na
         def both(args, code=0):
             cli = self.child([str(console), *args], env, code)
             module = self.child([str(python), "-m", "vectorprobe", *args], env, code)
-            self.assertEqual(cli, module)
+            if args[0] == "resume":
+                # Separate processes can finish on opposite sides of a second boundary.
+                def comparable(output):
+                    stdout, stderr = output
+                    text, matches = re.subn(r"(?m)^( Resume · .+ · finished in )\d{2,}:[0-5]\d$",
+                                            r"\1<elapsed>", stdout)
+                    self.assertEqual(matches, 1, stdout)
+                    return text, stderr
+                self.assertEqual(comparable(cli), comparable(module))
+            else:
+                self.assertEqual(cli, module)
             return cli[0]
 
         example = copy2(EXAMPLE, self.root / "example.toml")
