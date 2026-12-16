@@ -1,11 +1,12 @@
 """Dated advice, per-study overrides and exclusions at the planner boundary."""
 
-from unittest.mock import Mock
+import json
+from unittest.mock import Mock, patch
 
 from vectorprobe.configuration.schema import StudyError
 from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.execution.runner import publish, resume
-from vectorprobe.model_metadata.rules import catalog
+from vectorprobe.model_metadata import rules
 from vectorprobe.planning.planner import compile_plan
 from tests.support import StudyCase
 from tests.support.campaigns import records, silent
@@ -14,11 +15,34 @@ from tests.support.reasoning import study_text
 
 class ModelRulesTests(StudyCase):
     def test_every_provider_and_model_entry_has_a_date_and_source(self):
-        self.assertEqual(len(catalog()["providers"]), 6)
-        for provider in catalog()["providers"].values():
+        self.assertEqual(len(rules.catalog()["providers"]), 6)
+        for provider in rules.catalog()["providers"].values():
             for entry in [provider, *provider["models"]]:
                 self.assertTrue(entry["source"].startswith("https://"))
                 self.assertRegex(entry["date"], r"^\d{4}-\d{2}-\d{2}$")
+
+    def test_provider_receipt_stays_in_the_catalog(self):
+        data = json.loads(rules.RULE_FILE.read_text("utf-8"))
+        provider = data["providers"]["anthropic"]
+        provider["receipt"] = "Provider calibration"
+        path = self.root / "rules.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.enterContext(patch.object(rules, "RULE_FILE", path))
+        for cached in (rules.catalog, rules._matches):
+            cached.cache_clear()
+            self.addCleanup(cached.cache_clear)
+
+        self.assertEqual(rules.catalog()["providers"]["anthropic"]["receipt"], provider["receipt"])
+        for model, override, off_search in (
+            ("claude-sonnet-5-5", None, "between_tools"),
+            ("example-model", None, None),
+            ("claude-sonnet-5-5", {"inherit": False}, None),
+        ):
+            with self.subTest(model=model, override=override):
+                resolved = rules.resolve("anthropic", model, override)
+                self.assertEqual(resolved["controls"], provider["controls"])
+                self.assertEqual(resolved.get("off_search"), off_search)
+                self.assertNotIn("receipt", resolved)
 
     def test_family_expectations_can_be_replaced_for_one_model(self):
         base = study_text("openai", "gpt-4o", [True])

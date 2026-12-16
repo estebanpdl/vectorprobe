@@ -81,10 +81,14 @@ def catalog():
         raise StudyError(f"Invalid model rules in {RULE_FILE.name}: {exc}") from exc
 
 
+def _provider_defaults(record):
+    return {k: v for k, v in record.items() if k not in ("models", "receipt")}
+
+
 @cache
 def _matches(provider, model):
     record = catalog()["providers"][provider]
-    result = {k: v for k, v in record.items() if k != "models"}
+    result = _provider_defaults(record)
     for entry in record["models"]:
         if re.match(entry["pattern"], model):
             for key, value in entry.items():
@@ -100,7 +104,7 @@ def resolve(provider, model, override=None):
     if not override:
         return defaults
     if not override.get("inherit", True):
-        defaults = {k: v for k, v in catalog()["providers"][provider].items() if k != "models"}
+        defaults = _provider_defaults(catalog()["providers"][provider])
     return defaults | override
 
 
