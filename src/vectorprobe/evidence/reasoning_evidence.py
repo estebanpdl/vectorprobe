@@ -42,10 +42,12 @@ def _responses(request, body, upstream):
         yield from _block(path + ".encrypted_content", OPAQUE, item.get("encrypted_content"))
 
 
-def _anthropic(request, body):
+def _anthropic(request, body, controls):
+    kind = "full" if request["model"].startswith("claude-3-7-sonnet") else "summary"
+    if controls.get("thinking.type") == "between_tools":
+        kind = "between_tools"
     for item, path in indexed_objects(body.get("content"), "$.content"):
         if item.get("type") == "thinking":
-            kind = "full" if request["model"].startswith("claude-3-7-sonnet") else "summary"
             yield from _block(path + ".thinking", kind, item.get("thinking"))
             yield from _block(path + ".signature", OPAQUE, item.get("signature"))
         elif item.get("type") == "redacted_thinking":
@@ -103,7 +105,7 @@ def _legacy_policy(request):
             controls[path.removeprefix("generationConfig.")] = value
     enabled = None
     if controls:
-        enabled = not any(v in ("none", "EFFORT_NONE", "disabled", False) for v in controls.values())
+        enabled = not any(v in ("none", "EFFORT_NONE", "disabled", "between_tools", False) for v in controls.values())
     return {"requested": "provider_default", "effective_enabled": enabled, "provider_default": None,
             "controls": controls, "origins": dict.fromkeys(controls, "saved wire"), "capture": {},
             "capture_origin": None, "visibility": None, "source": "saved wire", "date": None}
@@ -126,7 +128,7 @@ def reasoning_record(request, delivery=None, body=None, *, upstream=None):
         if provider in ("openai", "openrouter"):
             items = list(_responses(request, data, upstream))
         elif provider == "anthropic":
-            items = list(_anthropic(request, data))
+            items = list(_anthropic(request, data, policy["controls"]))
         elif provider == "gemini":
             items = list(_gemini(data))
         elif provider == "mistral":
@@ -149,7 +151,7 @@ def reasoning_record(request, delivery=None, body=None, *, upstream=None):
         observed = "unknown"
     kinds = list(dict.fromkeys(b["kind"] for b in items))
     if readable:
-        kind = next((k for k in ("full", "summary") if k in kinds), None)
+        kind = next((k for k in ("full", "summary", "between_tools") if k in kinds), None)
     else:
         kind = OPAQUE if items else "none" if parsable else None
     return {**policy, "controls_sent": policy["controls"] if delivery == "received" else None,

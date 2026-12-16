@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-15.1",
+  "version": "2026-12-16.1",
   "providers": {
     "openai": {
       "date": "2026-12-15",
@@ -109,6 +109,13 @@
           "off": "between_tools",
           "visibility": "anthropic",
           "off_search": "unsupported"
+        },
+        {
+          "pattern": "claude-sonnet-5-5$",
+          "date": "2026-12-16",
+          "source": "https://platform.claude.com/docs/en/build-with-claude/effort",
+          "receipt": "AA03 pilot, Anthropic Messages HTTP 400 with search (4c146790e140, a41e09069baf). To turn thinking off on this model, send \"thinking\": {\"type\": \"between_tools\"} instead of {\"type\": \"disabled\"}. The model does not think before responding. The short updates it writes between tool calls come back as thinking blocks.",
+          "off_search": "between_tools"
         },
         {
           "pattern": "claude-opus-5-5$",

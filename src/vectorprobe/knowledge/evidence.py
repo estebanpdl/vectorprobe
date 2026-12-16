@@ -156,7 +156,10 @@ def prediction_source(request):
         return dict(source_kind="OpenRouter snapshot", source=endpoint["source"], date=endpoint["retrieved_at"][:10])
     rules = catalog()["providers"].get(request["provider"], {})
     if any(re.match(row["pattern"], request["model"]) for row in rules.get("models", [])):
-        advice = for_request(request)
+        # A later rule can apply to just one arm. Prefer the source frozen for this request.
+        advice = request.get("reasoning") or {}
+        if not advice.get("source"):
+            advice = for_request(request)
         return dict(source_kind="rules", source=advice["source"], date=advice["date"])
     return dict(source_kind="no evidence", source=None, date=None)
 

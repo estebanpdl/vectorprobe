@@ -12,8 +12,8 @@ cell held in the current campaign.
    provider and study defaults.
 2. The [dated model rules](../src/vectorprobe/resources/model_metadata/rules-2026-12-15.json)
    list each provider's controls and model families. Entries carry a source
-   link and the date the advice was recorded. The initial file transcribes
-   existing mappings. Its date does not certify a fresh check of every source.
+   link and the date the advice was recorded. The initial entries transcribe
+   existing mappings. Later entries can cite a provider receipt for a correction.
    Within a provider, patterns match from the start of the model ID in file
    order. Later values win and effort exclusions accumulate.
 3. For OpenRouter, the planner looks up each model in the [shared catalog](knowledge-store.md).
@@ -32,6 +32,8 @@ For each new request, a study rule override wins. Otherwise Vectorprobe checks
 route, API, adapter and controls. A matching rejection puts the model under
 `Unsupported` until a later answer clears it for that condition. The report
 records the date and campaign. The next campaign still tries that condition.
+Knowledge is keyed by the exact controls sent, so a corrected mapping starts
+a new record on the next observation and keeps the earlier rejection as history.
 Without decisive evidence, the planner uses the dated rules or endpoint
 listing, then a generic attempt. The original wire request and any existing
 admission stay intact.
@@ -78,9 +80,12 @@ source = "Study pilot"
 date = 2026-12-15
 ```
 
-Copy the fields you want to change from the rules file. `omit` leaves that
-control to the service. `unverified` and `unsupported` both lead to an attempt
-with a generic control. `controls`, `efforts`, `levels` and other lists replace
+Copy the settings you want to change from the rules file. `omit` leaves that
+control to the service. `unverified` and `unsupported` normally lead to a
+generic attempt. If `off_search` is `unsupported` and `off` specifies an explicit
+control, the planner tries that control and keeps the search warning.
+A provider's error message never changes the request mapping.
+`controls`, `efforts`, `levels` and other lists replace
 the corresponding advice. Use `inherit = false` to clear family settings first.
 Use a [condition table](study-reference.md#one-study-one-file) to choose a
 specific wire value. Give a changed study a new run key when it overlaps

@@ -72,7 +72,10 @@ def catalog():
                 date.fromisoformat(item["date"])
                 if item is not record:
                     re.compile(item["pattern"])
-                overrides({k: v for k, v in item.items() if k not in ("models", "pattern")}, provider, RULE_FILE.name)
+                if "receipt" in item:
+                    text(item["receipt"], f"{RULE_FILE.name}.receipt")
+                overrides({k: v for k, v in item.items() if k not in ("models", "pattern", "receipt")},
+                          provider, RULE_FILE.name)
         return data
     except (KeyError, TypeError, ValueError, AttributeError, OSError, re.error) as exc:
         raise StudyError(f"Invalid model rules in {RULE_FILE.name}: {exc}") from exc
@@ -87,7 +90,7 @@ def _matches(provider, model):
             for key, value in entry.items():
                 if key == "exclude_efforts":
                     value = sorted(set(result.get(key, [])) | set(value))
-                if key != "pattern":
+                if key not in ("pattern", "receipt"):
                     result[key] = value
     return result
 

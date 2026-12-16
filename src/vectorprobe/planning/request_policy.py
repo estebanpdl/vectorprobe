@@ -123,13 +123,20 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
     scoped = scoped or {}
     action = modes.action(assignment, scoped)
     enabled = modes.default_enabled if assignment is None else assignment
-    uncertain = action in {"unverified", "unsupported"}
+    generic = action in {"unverified", "unsupported"}
     issue = None
-    off_key = "off_search" if request["web_search"] and "off_search" in rules else "off"
-    issue_source = mode_source("on" if assignment else off_key) if uncertain else None
+    mode_key = "on" if assignment else "off"
+    if assignment is False and request["web_search"] and "off_search" in rules:
+        mode_key = "off_search"
+    issue_source = mode_source(mode_key) if generic else None
     if action == "unsupported":
         issue = f"reasoning {'on' if assignment else 'off'} may be rejected on this endpoint"
-    if uncertain:
+        # A search-specific warning does not invalidate the model's explicit off control.
+        if mode_key == "off_search" and rules.get("off") not in (None, "omit", "unverified", "unsupported"):
+            mode_key = "off"
+            action = rules["off"]
+            generic = False
+    if generic:
         action = _generic_action(provider, assignment, generation)
     if provider == "anthropic":
         _required_output(request, entry, generation, origins)
@@ -143,7 +150,7 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
                 or ("thinking_budget" in generation and (generation["thinking_budget"] != 0) != assignment)
                 or ("thinking_level" in generation and not assignment)):
             raise StudyError(f"{model}: generation settings conflict with the reasoning assignment")
-        if not uncertain and not issue:
+        if not generic and not issue:
             issue = modes.conflict(generation, provider, assignment, action, scoped)
             if issue:
                 issue_source = mode_source("default_effort")
@@ -201,7 +208,7 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
             capture = {"use_encrypted_content": True}
         elif modes.visibility == "gateway" and rules.get("capture_summary") and "reasoning" in facts.get("parameters", []):
             capture = {"reasoning.summary": "auto"}
-    assignment_origin = "generic provider control" if uncertain else "documented assignment"
+    assignment_origin = "generic provider control" if generic else "documented assignment"
     for key in generation:
         origins.setdefault(key, assignment_origin)
     for key in ("max_output_tokens", "reasoning_effort", "thinking_budget"):
@@ -221,14 +228,15 @@ def admission_policy(request, assignment, entry, *, timeout=None, scoped=None):
             origin = "enabled by explicit TOML budget"
         control_origins[key] = origin or ("documented provider default" if assignment is None else assignment_origin)
     capture_origin = "requested" if capture else "automatic" if enabled and modes.visibility in ("gateway", "automatic") else None
+    source = mode_source(mode_key) if assignment is not None and mode_key in rules else default_source
     reasoning = {"requested": requested, "effective_enabled": enabled, "provider_default": default,
                  "controls": controls, "origins": control_origins, "capture": capture, "capture_origin": capture_origin,
                  "visibility": modes.visibility,
-                 "source": default["source"], "date": default["date"]}
+                 "source": source.get("source"), "date": source.get("date")}
     generation_policy = {"effective": generation, "origins": origins,
                          "output_maximum": entry.get("output_limit"), "sources": entry.get("sources", []),
                          "retrieved": entry.get("retrieved"), "manual_budget_source": MANUAL_SOURCE if action == "manual" else None}
-    if not issue and (uncertain or (provider == "mistral" and modes.visibility is None and "reasoning_effort" in generation)):
+    if not issue and (generic or (provider == "mistral" and modes.visibility is None and "reasoning_effort" in generation)):
         issue = f"{model}: reasoning control not confirmed"
         issue_source = issue_source or mode_source("visibility")
     if issue:

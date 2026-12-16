@@ -21,7 +21,7 @@ from vectorprobe.execution.campaign import preview
 from vectorprobe.execution.rejections import rejected_control, same_control
 from vectorprobe.execution.runner import publish, resume
 from vectorprobe.knowledge import ledger
-from vectorprobe.knowledge.evidence import rebuild
+from vectorprobe.knowledge.evidence import lookup, rebuild
 from vectorprobe.knowledge.observations import received
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.providers.openrouter.catalog import sidecar
@@ -282,21 +282,39 @@ class RejectionMessageTests(StudyCase):
             group, = rebuild([old | {"condition": old["condition"] | {"reasoning_controls": controls}}]).values()
             self.assertIsNone(group["latest"])
 
-    def test_sonnet_replacement_applies_only_to_the_sent_disabled_value(self):
+    def test_sonnet_search_correction_leaves_the_disabled_rejection_in_history(self):
         study = study_text("anthropic", "claude-sonnet-5-5", [False], "web_search=[false,true]\n")
-        plan = compile_plan(self.study(study))
-        for i, cell in enumerate(plan.cells):
-            row = observation(cell, i, {"error": ERROR | {"message": CORRECTION}})
-            self.assertEqual(row["control"], "thinking.type" if cell.request["web_search"] else None)
-            ledger.append([row])
-        self.write(study + 'key="next"\n')
+        pilot = study + '[providers.anthropic.model_settings."claude-sonnet-5-5".rules]\noff_search="disabled"'
+        plain, old = compile_plan(self.study(pilot)).cells
+        body = {"error": ERROR | {"message": CORRECTION}}
+        rejected = observation(old, 1, body)
+        self.assertEqual(rejected["control"], "thinking.type")
+        self.assertEqual(rejected["condition"]["reasoning_controls"], {"thinking.type": "disabled"})
+        rows = [rejected, answer(plain, 2, {}, 12)]
+        ledger.append(rows)
+
+        plan = compile_plan(self.study(study + 'key="next"\n'))
+        plain, search = plan.cells
+        self.assertEqual(search.request["wire"]["thinking"], {"type": "between_tools"})
+        self.assertIsNone(observation(search, 3, body)["control"])
+        self.assertIsNone(lookup(plan.history, search.request))
+        self.assertEqual(lookup(plan.history, old.request)["latest"]["error"]["message"], CORRECTION)
+        self.assertEqual(lookup(plan.history, plain.request)["accepted"], 1)
         with redirect_stdout(StringIO()) as out:
             self.assertEqual(main(["validate", str(self.path), "--json"]), 0)
-        unsupported = json.loads(out.getvalue())["capability_groups"]["unsupported"]
-        self.assertEqual(unsupported["rejected_cells"], 1)
-        rejection, = unsupported["models"][0]["rejections"]
-        self.assertTrue(rejection["condition"]["web_search"])
-        self.assertEqual(rejection["condition"]["reasoning"], "off")
+        report = json.loads(out.getvalue())
+        groups = report["capability_groups"]
+        self.assertEqual(groups["unsupported"]["rejected_cells"], 0)
+        model, = groups["partly_tested"]["models"]
+        self.assertEqual((model["answered_cells"], model["cells"]), (1, 2))
+        prediction, = [p for p in report["predictions"] if p["condition"]["web_search"]]
+        self.assertEqual((prediction["source_kind"], prediction["date"]), ("rules", "2026-12-16"))
+        self.assertNotIn("outcome", prediction)
+        self.assertEqual(ledger.read(), rows)
+        ledger.append([answer(search, 4, {}, 25)])
+        history = rebuild(ledger.read())
+        self.assertEqual(lookup(history, search.request)["accepted"], 1)
+        self.assertEqual(lookup(history, old.request)["rejected"], 1)
 
     def test_mistral_value_is_bound_to_completion_args_and_does_not_transfer_to_high(self):
         study = study_text("mistral", "mistral-small-2603", [True],

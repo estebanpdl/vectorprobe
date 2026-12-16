@@ -46,16 +46,21 @@ export default function ({ parentElement, data }) {
 )
 
 
-def provider_default_note(cell: dict) -> str | None:
-    if cell.get("reasoning_condition") != "provider_default":
-        return None
+def _sent_controls(cell: dict) -> dict:
     sent = cell.get("reasoning_controls_sent") or {}
     if isinstance(sent, str):
         try:
             sent = json.loads(sent)
         except ValueError:
-            sent = {}
-    effort = (sent.get("completion_args.reasoning_effort") or sent.get("effort")) if isinstance(sent, dict) else None
+            return {}
+    return sent if isinstance(sent, dict) else {}
+
+
+def provider_default_note(cell: dict) -> str | None:
+    if cell.get("reasoning_condition") != "provider_default":
+        return None
+    sent = _sent_controls(cell)
+    effort = sent.get("completion_args.reasoning_effort") or sent.get("effort")
     return f"† Reasoning: provider default (effort {effort} sent)" if effort else "† Reasoning: provider default"
 
 
@@ -65,7 +70,11 @@ def _reasoning(cell, key):
     if not text:
         secondary_text("Provider reasoning: opaque only" if opaque else "No provider reasoning in the export")
         return
-    label = f"Provider reasoning · {len(text.split()):,} words · not part of the answer"
+    # Older exports stored between-tool updates as summaries.
+    updates = (cell.get("reasoning_kind") == "between_tools"
+               or _sent_controls(cell).get("thinking.type") == "between_tools")
+    title = "Updates between tool calls · reasoning off" if updates else "Provider reasoning"
+    label = f"{title} · {len(text.split()):,} words · not part of the answer"
     if opaque:
         label += " · opaque blocks"
     with st.expander(label), st.container(key=f"answer-reasoning-{key}"):

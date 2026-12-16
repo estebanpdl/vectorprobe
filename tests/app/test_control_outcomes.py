@@ -1,4 +1,4 @@
-"""Follow one offline rejection through dispatch, exports and both reader views."""
+"""Follow offline control outcomes through dispatch, exports and both reader views."""
 
 from contextlib import redirect_stderr, redirect_stdout
 from importlib.util import find_spec
@@ -52,6 +52,64 @@ class ControlOutcomeTests(StudyCase):
         path = self.root / "exports" / f"pilot.{suffix}"
         self.command("export", self.path, path)
         return path
+
+    def thinking_campaign(self):
+        self.write(study_text("anthropic", "example-model", [False, True], """
+web_search = [true]
+[defaults.generation]
+max_output_tokens = 4096
+[providers.anthropic.model_settings."example-model".rules]
+off_search = "between_tools"
+on = "adaptive"
+"""))
+
+        def reply(wire):
+            text = "Checking another result." if wire["thinking"]["type"] == "between_tools" else "Summary."
+            body = fake_transport(wire)
+            body["content"].insert(0, {"type": "thinking", "thinking": text, "signature": "private-signature"})
+            return body
+
+        report = self.command("run", self.path, transport=reply)
+        self.assertEqual(report["results"]["counts"], {"answered": 2})
+        (self.root / "exports").mkdir()
+        return self.export("parquet")
+
+    def test_between_tools_blocks_stay_on_the_off_row_and_out_of_the_answer(self):
+        rows = pq.read_table(self.thinking_campaign()).to_pylist()
+        off, = [row for row in rows if not row["reasoning_requested"]]
+        self.assertEqual(off["reasoning_condition"], "off")
+        self.assertEqual(json.loads(off["reasoning_controls_sent"]), {"thinking.type": "between_tools"})
+        self.assertEqual(off["answer"], "Offline fixture response.")
+        self.assertTrue(off["reasoning_off_condition_evidence"])
+        self.assertEqual(off["reasoning_kind"], "between_tools")
+        self.assertEqual(off["reasoning_text"], "Checking another result.")
+        self.assertEqual(off["reasoning_blocks"], [
+            dict(path="$.content[0].thinking", kind="between_tools", text=off["reasoning_text"]),
+            dict(path="$.content[0].signature", kind="encrypted-redacted", text=None),
+        ])
+        self.assertEqual(off["attempts"][0]["reasoning_blocks"], off["reasoning_blocks"])
+        on, = [row for row in rows if row["reasoning_requested"]]
+        self.assertEqual((on["reasoning_kind"], on["reasoning_text"]), ("summary", "Summary."))
+
+    @skipUnless(find_spec("streamlit"), "requires the app extra")
+    def test_reader_keeps_tool_updates_under_reasoning_off(self):
+        from streamlit.testing.v1 import AppTest
+
+        self.thinking_campaign()
+        app = AppTest.from_file(str(APP / "reader.py"), default_timeout=10)
+        app.query_params.update({"axis": "reasoning", "reasoning": "off"})
+        with sitecustomize.loopback_tcp(), patch.object(sys, "argv", [str(APP / "reader.py"), str(self.root)]):
+            app.run()
+        self.assertFalse(app.exception)
+        text = [item.value for item in app.markdown]
+        split = text.index("### Reasoning on")
+        self.assertIn("### Reasoning off", text[:split])
+        self.assertIn("Checking another result.", text[:split])
+        self.assertNotIn("Checking another result.", text[split:])
+        self.assertIn("Summary.", text[split:])
+        labels = [item.label for item in app.expander]
+        self.assertEqual(sum(label.startswith("Updates between tool calls") for label in labels), 1)
+        self.assertEqual(sum(label.startswith("Provider reasoning") for label in labels), 1)
 
     def test_all_cells_settle_and_only_the_rejected_row_has_the_provider_error(self):
         path = self.campaign()
