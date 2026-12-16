@@ -6,6 +6,7 @@ import re
 
 from .journal import encode
 from ..evidence.evidence import transient_status
+from ..evidence.provider_errors import POLICY_CODES, unsupported_field
 from ..evidence.route_evidence import gateway_attempts, gateway_mismatches
 from ..providers.capabilities import sent_tool
 
@@ -39,7 +40,14 @@ _ALIASES = {
 
 def _serialized_controls(request):
     wire = request.get("wire") or {}
-    names = set()
+    fields = {}
+    paths = {}
+
+    def add(path, value, *aliases):
+        fields[path] = value
+        for name in (path, *aliases):
+            paths.setdefault(name, set()).add(path)
+
     for path in (*_ALIASES, "reasoning_effort", "max_output_tokens", "temperature", "top_p"):
         node = wire
         for part in path.split("."):
@@ -47,34 +55,80 @@ def _serialized_controls(request):
                 break
             node = node[part]
         else:
-            names.add(path)
-            names.update(_ALIASES.get(path, ()))
+            add(path, node, *_ALIASES.get(path, ()))
     for key in (wire.get("completion_args") or {}).keys() & {"reasoning_effort", "max_tokens", "temperature", "top_p"}:
-        names.update((key, f"completion_args.{key}", *_ALIASES.get(key, ())))
+        add(f"completion_args.{key}", wire["completion_args"][key], key, *_ALIASES.get(key, ()))
     tool_name, _ = sent_tool(request)
     if tool_name:
-        names.add(tool_name)
-        if tool_name == "openrouter:web_search":
-            names.add("web_search")
-        if tool_name == "google_search":
-            names.add("googleSearch")
+        aliases = {"openrouter:web_search": ("web_search",), "google_search": ("googleSearch",)}
+        add(tool_name, None, *aliases.get(tool_name, ()))
         for tool in wire["tools"]:
             if any("user_location" in node for node in (tool, tool.get("parameters") or {}, tool.get("web_search") or {})):
-                names.add("user_location")
-    return names
+                add("user_location", None)
+    return fields, paths
 
 
-def _covers_route(request, body, upstream):
+def same_control(request, left, right):
+    """An alias is equivalent only if each name identifies the same single wire field."""
+    _, paths = _serialized_controls(request)
+    return len(paths.get(left, ())) == 1 and paths[left] == paths.get(right)
+
+
+def _covers_route(request, body, upstream, outcome):
     if request["provider"] != "openrouter":
         return True
     if gateway_mismatches(request, body, upstream):
         return False
-    only = request["wire"]["provider"].get("only", [])
+    only = request["wire"].get("provider", {}).get("only", [])
     if len(only) == 1:
         return True
-    # A named upstream (including an SDK header) cannot reject for its peers.
+    # With alternatives, require a structured gateway request validation error.
+    # An anonymous upstream rejection cannot speak for the entire pool.
+    error = body.get("error")
+    if not isinstance(error, dict) or not error.get("param") or error.get("metadata"):
+        return False
+    if outcome.get("error_code") not in ("unsupported_parameter", "unsupported_value"):
+        return False
+    message = outcome.get("error_message")
+    if isinstance(message, str) and re.search(r"\b(endpoints?|upstreams?|providers?)\b", message, re.I):
+        return False
+    metadata = body.get("openrouter_metadata") or {}
+    if isinstance(metadata, dict) and (metadata.get("attempts") or metadata.get("attempt")
+                                      or metadata.get("strategy") == "fallback"):
+        return False
     hops = gateway_attempts(body, upstream, failed=True)
     return not any(hop.get(field) for hop in hops for field in ("endpoint_tag", "tag", "provider", "provider_name"))
+
+
+def _coded_field(code, parameter):
+    if code in ("unsupported_parameter", "unsupported_value"):
+        return parameter
+    if isinstance(code, str):
+        if code.startswith("unsupported_"):
+            return code.removeprefix("unsupported_")
+        if code.endswith("_unsupported"):
+            return code.removesuffix("_unsupported")
+    return None
+
+
+def _message_field(provider, message, fields, paths):
+    if provider == "openrouter" and message == "Reasoning is mandatory for this endpoint and cannot be disabled.":
+        if fields.get("reasoning.enabled") is False:
+            return "reasoning.enabled", False
+        return "reasoning.effort", "none"
+    if diagnostic := unsupported_field(provider, message):
+        name, value = diagnostic
+        if name is None:
+            return diagnostic
+        for alias in paths:
+            if alias.lower() == name.lower():
+                return alias, value
+        # A dotted suffix is a value only when the preceding path was sent.
+        path, _, suffix = name.rpartition(".")
+        if path in paths and value is None:
+            return path, suffix
+        return diagnostic
+    return None
 
 
 def rejected_control(request, outcome, body, *, receipt=None):
@@ -89,24 +143,54 @@ def rejected_control(request, outcome, body, *, receipt=None):
     if transient_status(status, grpc) or status == 429 or grpc == "RESOURCE_EXHAUSTED":
         return None
     upstream = transport.get("returned_upstream") or (transport.get("sdk_receipt") or {}).get("returned_upstream")
-    if not _covers_route(request, body, upstream):
-        return None
     error = body.get("error") if isinstance(body.get("error"), dict) else body
     code = outcome.get("error_code")
-    parameter = error.get("param")
-    names = _serialized_controls(request)
-    if parameter is not None and (not isinstance(parameter, str) or parameter not in names):
+    if any(value in POLICY_CODES for value in (code, error.get("code"), error.get("type"), body.get("error_type"))):
         return None
-    message = outcome.get("error_message") or ""
-    for name in sorted(names):
-        if code in (f"unsupported_{name}", f"{name}_unsupported"):
-            return name
-        if code in ("unsupported_parameter", "unsupported_value") and parameter == name:
-            return name
-        if re.fullmatch(rf"(?:unsupported {re.escape(name)}|{re.escape(name)} (?:is )?(?:unsupported|not supported))"
-                        r"(?: (?:on|by|for) this (?:model|endpoint))?[.!]?", message.strip(), re.I):
-            return name
-    return None
+    parameter = error.get("param")
+    message = outcome.get("error_message")
+    fields, paths = _serialized_controls(request)
+    if parameter is not None and (not isinstance(parameter, str) or parameter not in paths):
+        return None
+    if not _covers_route(request, body, upstream, outcome):
+        return None
+    coded = _coded_field(code, parameter)
+    diagnostic = _message_field(request["provider"], message, fields, paths)
+    if diagnostic == (None, None):
+        # An explicit but unreadable value cannot be verified from the parameter alone.
+        return None
+    name, value = diagnostic or (None, None)
+    # A value-only diagnostic needs a separately identified field.
+    name = name or coded
+    if name not in paths:
+        return None
+    candidates = paths[name]
+    # A field-bearing code can contradict the message even when its field was never sent.
+    for signal in (parameter, coded, _coded_field(error.get("code"), parameter)):
+        if signal is not None:
+            candidates = candidates.intersection(paths.get(signal, ()))
+    if value is not None:
+        candidates = {path for path in candidates if fields[path] == value}
+    if len(candidates) != 1:
+        return None
+    return name if len(paths[name]) == 1 else next(iter(candidates))
+
+
+def rejection_diagnostic(request, control):
+    """Render only the validated local control and a bounded setting from this request."""
+    fields, paths = _serialized_controls(request)
+    matches = paths.get(control, ())
+    if len(matches) != 1:
+        return "Provider rejected a request setting"
+    value = fields[next(iter(matches))]
+    label = f"Provider rejected {control}"
+    if type(value) in (int, float, bool):
+        return label + "=" + json.dumps(value)
+    if isinstance(value, str) and value.removeprefix("EFFORT_").lower() in {
+        "disabled", "enabled", "adaptive", "between_tools", "none", "minimal", "low", "medium", "high", "xhigh", "max"
+    }:
+        return label + "=" + value
+    return label
 
 
 @dataclass

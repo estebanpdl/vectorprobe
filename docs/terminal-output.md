@@ -84,6 +84,12 @@ After dispatch, `run` and `resume` use `(provider said: "…")` only to quote
 text from a response. A rejection can include `(provider said: "Unsupported language")`.
 Quotes and line breaks are JSON-escaped to keep each message on one line.
 The refusal or error keeps its own outcome and condition fields in `results.issues`.
+The saved summary and `--json` use a local description for a provider error.
+For a learned rejection, `predictions[].diagnostic` identifies the control
+and, when available, its requested value. Read the original response in
+the campaign journal or local attempt records. The [knowledge store](knowledge-store.md)
+also retains error details and can recover missing control decisions from
+older journals.
 
 ## Estimate the cost
 

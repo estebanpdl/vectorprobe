@@ -96,13 +96,15 @@ class SkipGroupTests(TestCase):
         return out.getvalue(), issues
 
     def test_local_fallback_is_never_quoted_as_a_response(self):
-        for status in ("received_error", "refused", "filtered"):
+        for status, diagnostic in (("received_error", "Provider returned an error"),
+                                   ("refused", "Provider refused the request"),
+                                   ("filtered", "Provider filtered the response")):
             with self.subTest(status=status):
                 text, issues = self.render_rejections(status, [dict(raw_response={}, raw_issue="Local diagnostic")])
                 self.assertIn("example", text)
                 self.assertNotIn("provider said:", text)
                 self.assertNotIn("Local diagnostic", text)
-                self.assertEqual(issues[0]["reason"], "Local diagnostic")
+                self.assertEqual(issues[0]["reason"], diagnostic)
 
     def test_legacy_responses_with_identical_short_summaries_keep_both_quotes(self):
         messages = ["Unsupported language. " * 6 + tag for tag in ("es", "en")]

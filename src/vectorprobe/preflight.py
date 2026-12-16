@@ -6,7 +6,7 @@ from decimal import Decimal
 from .execution.journal import encode
 from .accounting.pricing import money, quote, snapshot, total_usd, usd
 from .planning.conditions import UNAVAILABLE, describe_condition
-from .knowledge.evidence import lookup, prediction_source
+from .knowledge.evidence import capability_groups, lookup, prediction_source
 from .knowledge.observations import condition
 
 
@@ -134,9 +134,10 @@ def _base(command, study_id, run_id, transport, requests):
                 gateway_pools=pools, warnings=warnings)
 
 
-def group_issue(groups, request, language, status, reason, *, code=None, parameter=None, terminal=False):
+def group_issue(groups, request, language, status, reason, *, code=None, parameter=None, terminal=False,
+                report_reason=None):
     """Use the same grouping for the proposed matrix and the campaign's saved outcomes."""
-    item = dict(provider=request["provider"], model=request["model"], status=status, reason=reason)
+    item = dict(provider=request["provider"], model=request["model"], status=status, reason=report_reason or reason)
     if status in UNAVAILABLE or status in {"refused", "filtered", "received_error"}:
         condition, axes = describe_condition(request, language, status, reason, code=code, parameter=parameter)
         if status != "received_error" or terminal or axes:
@@ -148,6 +149,7 @@ def group_issue(groups, request, language, status, reason, *, code=None, paramet
     key = encode(item)
     group = groups.setdefault(key, item)
     group["count"] = group.get("count", 0) + 1
+    return group
 
 
 def groups_by_cause(unavailable):
@@ -212,6 +214,9 @@ def proposal_report(command, plan, view):
         eligible_calls=sum(view.dispatchable(c) for c in view.additions),
         unverified_calls=sum(c.admission.capability == "unverified" and view.dispatchable(c) for c in view.additions),
     )
+    if command in ("validate", "estimate"):
+        requests = (c.request for c in proposed if c.dispatchable)
+        data["capability_groups"] = None if plan.knowledge_warning else capability_groups(requests, plan.history)
     if command != "validate":
         def priced(cells):
             for cell in cells:

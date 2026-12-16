@@ -92,20 +92,22 @@ def received(study_id, job, attempt, observed, outcome, accounting, cost):
     provider = request["provider"]
     body = observed["body"] if isinstance(observed["body"], dict) else {}
     status = outcome["status"]
-    rejected = status == "received_error"
+    is_error = status == "received_error"
     if provider == "openrouter":
-        route = serving_evidence(request, body, sdk.get("returned_upstream"), failed=rejected)
+        route = serving_evidence(request, body, sdk.get("returned_upstream"), failed=is_error)
         served, upstream = route["served_tag"], route["served_provider"]
     else:
         served, upstream = sdk.get("endpoint") or request["endpoint"], provider
     counts = accounting.get("token_counts") or {}
+    control = rejected_control(request, outcome, body, receipt=observed) if is_error else None
+    # A received error without a verified control carries no capability decision.
+    result = "accepted" if status == "answered" else "rejected" if control else status
     return dict(
         version=1, kind="api", **metadata, study_id=study_id, campaign=job.cell.admission.run_id,
         receipt=attempt["attempt_id"], observed_at=timestamp(attempt["observed_at"]),
         served_route=served, served_provider=upstream, imports=[],
-        outcome="accepted" if status == "answered" else "rejected" if rejected else status,
-        control=rejected_control(request, outcome, body, receipt=observed) if rejected else None,
-        error=_errors(request, body, sdk, outcome) if rejected else None,
+        outcome=result, control=control,
+        error=_errors(request, body, sdk, outcome) if is_error else None,
         usage={key: counts.get(key) for key in ("input", "output", "reasoning")},
         cost_usd=cost, cost_kind=accounting.get("kind"),
     )

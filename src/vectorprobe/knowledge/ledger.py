@@ -90,7 +90,8 @@ def _validate(row):
     _scalars(capture, _CAPTURE)
     _require(isinstance(row["usage"], dict) and row["usage"].keys() == {"input", "output", "reasoning"})
     _require(all(v is None or (type(v) is int and 0 <= v < 2**63) for v in row["usage"].values()))
-    if row["outcome"] == "rejected":
+    if row["outcome"] in ("rejected", "received_error"):
+        _require(row["outcome"] == "rejected" or row["control"] is None)
         _scalars(row["error"], {"code", "type", "message"})
         _require(row["error"].keys() == {"code", "type", "message"})
     else:
@@ -162,6 +163,17 @@ def _encode(rows):
     return "".join(canonical(row) + "\n" for row in rows).encode("utf-8")
 
 
+def _append_locked(path, rows):
+    raw = _encode(rows)
+    fd = protection.open_private(path, writable=True, create=protection.inspect_path(path) is None)
+    with os.fdopen(fd, "r+b") as stream:
+        stream.seek(0, os.SEEK_END)
+        stream.write(raw)
+        stream.flush()
+        os.fsync(fd)
+    protection.sync_directory(path.parent)
+
+
 def append(rows, *, provenance=None, check_existing=True):
     batch = _unique(rows)
     if not batch:
@@ -178,14 +190,7 @@ def append(rows, *, provenance=None, check_existing=True):
         if provenance:
             for row in batch.values():
                 row["imports"].append(provenance)
-        raw = _encode(batch.values())
-        fd = protection.open_private(path, writable=True, create=protection.inspect_path(path) is None)
-        with os.fdopen(fd, "r+b") as stream:
-            stream.seek(0, os.SEEK_END)
-            stream.write(raw)
-            stream.flush()
-            os.fsync(fd)
-        protection.sync_directory(directory)
+        _append_locked(path, batch.values())
         return len(batch)
 
 
@@ -196,11 +201,57 @@ def _warn():
         pass
 
 
-def record_api(*args, recovering=False):
+def merge_recovered(records, *, add_missing=False):
+    """Repair verified (observation, request) pairs. Ordinary imports still require exact matches."""
+    from ..execution.rejections import same_control
+
+    batch = _unique(row for row, _ in records)
+    if not batch:
+        return 0
+    requests = {row["receipt"]: request for row, request in records}
+    directory = knowledge_directory(create=add_missing)
+    if directory is None:
+        return 0
+    path = directory / _NAME
+    changed = 0
+    added = []
+    with protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later."):
+        seen = _read(path, repair=True)
+        for key, row in batch.items():
+            prior = seen.get(key)
+            if prior is None:
+                if add_missing:
+                    added.append(row)
+                continue
+            original = prior | {"imports": []}
+            if original == row:
+                continue
+            if (original == (row | {"control": prior["control"]})
+                    and same_control(requests[row["receipt"]], prior["control"], row["control"])):
+                continue
+            # Before the outcome split all received errors were labelled rejected.
+            # An undecided duplicate already records the receipt. Leave it intact.
+            if (prior["outcome"] != "rejected" or prior["control"] is not None
+                    or row["outcome"] not in ("received_error", "rejected")
+                    or original != (row | {"outcome": "rejected", "control": None})):
+                raise StudyError("Conflicting knowledge records for one receipt")
+            if row["control"]:
+                seen[key] = prior | {"control": row["control"]}
+                changed += 1
+        if changed:
+            replace_private(path, _encode([*seen.values(), *added]))
+        elif added:
+            _append_locked(path, added)
+    return changed + len(added)
+
+
+def record_api(study_id, job, *args, recovering=False):
     try:
-        row = received(*args)
-        if row:
-            append([row], check_existing=recovering)
+        row = received(study_id, job, *args)
+        if row and recovering:
+            merge_recovered([(row, job.cell.request)], add_missing=True)
+        elif row:
+            append([row], check_existing=False)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         _warn()
 

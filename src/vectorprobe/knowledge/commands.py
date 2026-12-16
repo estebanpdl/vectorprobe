@@ -12,10 +12,13 @@ from ..configuration.settings import ENDPOINTS
 def configure(commands):
     group = commands.add_parser("knowledge", help="Manage shared evidence from received answers", allow_abbrev=False)
     actions = group.add_subparsers(dest="action", required=True)
-    for action in ("show", "export", "import", "forget"):
+    for action in ("show", "export", "import", "forget", "recover-controls"):
         sub = actions.add_parser(action, allow_abbrev=False)
         sub.add_argument("--json", action="store_true", help="Print a JSON report")
-        if action in ("import", "export"):
+        if action == "recover-controls":
+            sub.add_argument("campaign", type=Path, metavar="CAMPAIGN",
+                             help="Study TOML or direct campaign directory with the saved journal")
+        elif action in ("import", "export"):
             sub.add_argument("file", type=Path, metavar="FILE")
         else:
             sub.add_argument("--provider", choices=[*sorted(ENDPOINTS), "surface"])
@@ -110,6 +113,11 @@ def run(args):
     if action == "show":
         details, lines = _show(args.provider, args.model)
         report.update(details)
+    elif action == "recover-controls":
+        from .recovery import recover_controls
+
+        report.update(recover_controls(args.campaign))
+        lines = [("Verified", report["verified"]), ("Recovered", report["recovered"])]
     elif action == "forget":
         filtered = args.provider is not None or args.model is not None
         if filtered == args.all or args.model == "":

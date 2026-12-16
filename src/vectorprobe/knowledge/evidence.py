@@ -8,6 +8,7 @@ from statistics import median
 
 from . import ledger
 from .observations import canonical, scope
+from ..execution.rejections import rejection_diagnostic
 from ..model_metadata.rules import catalog, for_request
 
 
@@ -30,7 +31,9 @@ def _group(rows):
     first, last = rows[0], rows[-1]
     result = {key: last[key] for key in _SCOPE}
     accepted = [r for r in rows if r["outcome"] == "accepted"]
-    rejected = [r for r in rows if r["outcome"] == "rejected"]
+    # Legacy errors without a field lack transport and parameter evidence.
+    # Only a matching campaign receipt can supply that decision.
+    rejected = [r for r in rows if r["outcome"] == "rejected" and r["control"]]
     # An overload, a policy refusal or a generic error says nothing about parameter support.
     decisive = next((r for r in reversed(rows) if r["outcome"] == "accepted" or r["control"]), None)
     result.update(first_seen=first["observed_at"], last_seen=last["observed_at"], count=len(rows),
@@ -39,6 +42,10 @@ def _group(rows):
     if decisive:
         result["latest"] = {k: decisive[k] for k in ("observed_at", "study_id", "campaign", "receipt",
                                                     "outcome", "control", "error")}
+        # A citation names one campaign and one control, even when the history spans several.
+        result["latest"]["evidence_count"] = sum(
+            r["campaign"] == decisive["campaign"] and r["control"] == decisive["control"]
+            for r in (rejected if decisive["control"] else accepted))
     sampled = [r for r in accepted if r["usage"]["output"] is not None]
     if sampled:
         result["tokens"] = dict(
@@ -78,6 +85,44 @@ def lookup(history, request):
     return None
 
 
+def capability_groups(requests, history):
+    """Report what past runs established independently of rules and dispatch decisions."""
+    observed = {(g["provider"], g["model"]) for g in history.values()}
+    models = {}
+    for request in requests:
+        key = request["provider"], request["model"]
+        model = models.setdefault(key, dict(provider=key[0], model=key[1], cells=0, answered_cells=0,
+                                            rejected_cells=0, rejections={}))
+        model["cells"] += 1
+        condition_key = canonical(scope(request)) if history else None
+        facts = history.get(condition_key)
+        if not facts or not (event := facts["latest"]):
+            continue
+        if event["outcome"] == "accepted":
+            model["answered_cells"] += 1
+        else:
+            model["rejected_cells"] += 1
+            evidence = model["rejections"].setdefault(condition_key, dict(
+                route=facts["route"], condition=facts["condition"], control=event["control"],
+                receipt=event["receipt"], cells=0))
+            evidence["cells"] += 1
+
+    groups = {name: dict(model_count=0, models=[])
+              for name in ("answered", "unsupported", "partly_tested", "not_tested")}
+    for key, model in models.items():
+        model["rejections"] = list(model["rejections"].values())
+        if model["rejected_cells"]:
+            name = "unsupported"
+        elif model["answered_cells"] == model["cells"]:
+            name = "answered"
+        else:
+            name = "partly_tested" if key in observed else "not_tested"
+        groups[name]["model_count"] += 1
+        groups[name]["models"].append(model)
+    groups["unsupported"]["rejected_cells"] = sum(m["rejected_cells"] for m in groups["unsupported"]["models"])
+    return groups
+
+
 def apply_evidence(request, capability, history):
     if (not history or not request.get("wire") or request.get("model_rules")
             or request.get("capability_source", {}).get("source_kind") == "study TOML"):
@@ -86,12 +131,14 @@ def apply_evidence(request, capability, history):
     if not facts or not (event := facts["latest"]):
         return request, capability
     accepted = event["outcome"] == "accepted"
-    count = facts["accepted"] if accepted else facts["rejected"]
+    count = event["evidence_count"]
     label = "answer" if accepted else "rejection"
     source = dict(source_kind="learned", date=event["observed_at"][:10],
                   source=f"{event['study_id']} / {event['campaign'][:8]}, {count} {label}{'' if count == 1 else 's'}",
                   campaign=event["campaign"], study_id=event["study_id"], receipt=event["receipt"],
                   evidence_count=count, outcome=event["outcome"])
+    if not accepted:
+        source["control"] = event["control"]
     reason = ("Matching request accepted" if accepted else
               f"Provider previously rejected {event['control']}. Will attempt this condition")
     return request | {"capability_source": source, "capability_reason": reason}, "supported" if accepted else "unverified"
@@ -100,6 +147,8 @@ def apply_evidence(request, capability, history):
 def prediction_source(request):
     source = request.get("capability_source")
     if source:
+        if source.get("outcome") == "rejected" and source.get("control"):
+            return source | dict(diagnostic=rejection_diagnostic(request, source["control"]))
         return source
     if override := request.get("model_rules"):
         return dict(source_kind="study TOML", source=override.get("source"), date=override.get("date"))
