@@ -17,7 +17,7 @@ from tests.support.reasoning import study_text
 from vectorprobe.cli import main
 from vectorprobe.evidence.evidence import received_error
 from vectorprobe.execution.adapter import TransportReceipt
-from vectorprobe.execution.rejections import rejected_control
+from vectorprobe.execution.rejections import rejected_control, same_control
 from vectorprobe.execution.runner import publish, resume
 from vectorprobe.knowledge import ledger
 from vectorprobe.knowledge.evidence import rebuild
@@ -38,6 +38,8 @@ EFFORT = ("reasoning_effort='low' is not supported for this model. "
           "Must be one of (<ReasoningEffort.none: 'none'>, <ReasoningEffort.high: 'high'>)")
 GRPC_MESSAGE = "This model does not support `reasoning_effort` value `none`."
 MANDATORY = "Reasoning is mandatory for this endpoint and cannot be disabled."
+OPENAI_VALUE = ("Unsupported value: 'none' is not supported with the 'gpt-6.2-sol' model. "
+                "Supported values are: 'low', 'medium', 'high', 'xhigh', and 'max'.")
 
 
 def observation(cell, index, body=None, status=400, grpc_status=None):
@@ -182,6 +184,51 @@ class RejectionMessageTests(StudyCase):
         mismatch = ERROR | dict(param="thinking.type", code="unsupported_value",
                                 message=MESSAGE.replace("disabled", "enabled"))
         self.assertIsNone(observation(cell, 1, {"error": mismatch})["control"])
+
+    def test_unsent_coded_field_vetoes_a_matching_message_and_does_not_hold_a_repeat(self):
+        for index, code in enumerate(("unsupported_thinking_budget", "thinking_budget_unsupported")):
+            with self.subTest(code=code):
+                study = study_text("anthropic", "claude-opus-5-5", [False], f'key="code-{index}"\nrepetitions=2\n')
+                plan = compile_plan(self.study(study))
+                cell = plan.cells[0]
+                self.assertEqual(cell.request["wire"]["thinking"], {"type": "disabled"})
+                body = {"error": ERROR | {"code": code}}
+                send = Mock(return_value=TransportReceipt(body, 400))
+                self.assertEqual(publish(plan, send, silent, clock=TestClock()), {"received_error": 2})
+                self.assertEqual(send.call_count, 2)
+                self.assertIsNone(observation(cell, 1, body)["control"])
+                self.assertIsNone(observation(cell, 2, {"error": body["error"] | {"param": "thinking"}})["control"])
+                saved = received_error("anthropic", 400, body) | {"error_code": "invalid_request_error"}
+                self.assertIsNone(rejected_control(cell.request, saved, body))
+                agrees = {"error": ERROR | {"code": code.replace("thinking_budget", "thinking")}}
+                self.assertEqual(observation(cell, 3, agrees)["control"], "thinking.type")
+
+    def test_alias_must_resolve_to_one_sent_field_in_both_directions(self):
+        request = self.pilot.cells[0].request
+        both = request | {"wire": {"thinking": {"type": "enabled", "budget_tokens": 1000}}}
+        for left, right in (("thinking", "thinking.type"), ("thinking.type", "thinking")):
+            self.assertTrue(same_control(request, left, right))
+            self.assertFalse(same_control(both, left, right))
+            self.assertFalse(same_control(request | {"wire": {}}, left, right))
+
+    def test_openai_value_must_match_the_sent_effort_before_holding_a_repeat(self):
+        study = study_text("openai", "gpt-6.2-sol", [False], "repetitions=2\n")
+        plan = compile_plan(self.study(study))
+        cell = plan.cells[0]
+        self.assertEqual(cell.request["wire"]["reasoning"]["effort"], "none")
+        error = dict(type="invalid_request_error", code="unsupported_value", param="reasoning.effort")
+        mismatch = {"error": error | {"message": OPENAI_VALUE.replace("'none'", "'high'")}}
+        send = Mock(return_value=TransportReceipt(mismatch, 400))
+        self.assertEqual(publish(plan, send, silent, clock=TestClock()), {"received_error": 2})
+        self.assertEqual(send.call_count, 2)
+        for value, expected in (("none", "reasoning.effort"), ("high", None)):
+            for quote in ("'", '"', ""):
+                message = OPENAI_VALUE.replace("'none'", f"{quote}{value}{quote}")
+                with self.subTest(message=message):
+                    body = {"error": error | {"message": message}}
+                    self.assertEqual(observation(cell, 1, body)["control"], expected)
+        unnamed = {"error": {"code": "unsupported_value", "message": OPENAI_VALUE}}
+        self.assertIsNone(observation(cell, 1, unnamed)["control"])
 
     def test_prior_error_excerpt_never_reaches_a_new_study_summary(self):
         marker = "parcel-703"
@@ -363,9 +410,7 @@ class RejectionMessageTests(StudyCase):
 
     def test_openai_structured_rejection_and_gemini_overload(self):
         cell, = compile_plan(self.study(study_text("openai", "gpt-6.2-sol", [False]))).cells
-        message = ("Unsupported value: 'none' is not supported with the 'gpt-6.2-sol' model. "
-                   "Supported values are: 'low', 'medium', 'high', 'xhigh', and 'max'.")
-        error = dict(type="invalid_request_error", code="unsupported_value", param="reasoning.effort", message=message)
+        error = dict(type="invalid_request_error", code="unsupported_value", param="reasoning.effort", message=OPENAI_VALUE)
         self.assertEqual(observation(cell, 1, {"error": error})["control"], "reasoning.effort")
         cell, = compile_plan(self.study(study_text("gemini", "gemini-4-hydrogen", [False]))).cells
         message = ("This model is currently experiencing high demand. Spikes in demand are usually temporary. "

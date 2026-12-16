@@ -373,7 +373,7 @@ class CampaignReport:
             diagnostic = None
             if control:
                 diagnostic = rejection_diagnostic(request, control)
-            elif status in {"received_error", "refused", "filtered"} and (row.get("error_message") or row.get("reason")):
+            elif status in {"received_error", "refused", "filtered"}:
                 diagnostic = {"received_error": "Provider returned an error", "refused": "Provider refused the request",
                               "filtered": "Provider filtered the response"}[status]
             fields = dict(code=row.get("error_code"), parameter=error.get("param") if isinstance(error, dict) else None,

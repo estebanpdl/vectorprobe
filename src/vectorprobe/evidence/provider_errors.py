@@ -16,10 +16,15 @@ _PREFIX = re.compile("unsupported " + _FIELD + _END, re.I)
 
 
 def unsupported_field(provider, message):
-    """Extract the opening diagnostic's field and optional value, before checking the request."""
+    """Extract a field and/or value from the opening diagnostic, before checking the request."""
     if not isinstance(message, str):
         return None
     message = message.strip()
+    if provider == "openai":
+        # Only the opening value is rejected. Later values are often suggestions.
+        match = re.match(r"""Unsupported value:\s*(?:'([^']*)'|"([^"]*)"|(\S+))""", message, re.I)
+        if match:
+            return None, match[match.lastindex]
     if match := _UNSUPPORTED.match(message) or _PREFIX.match(message):
         # A generic description supplies no second field alongside a structured parameter.
         if match["field"].lower() not in {"input", "effort", "value", "parameter", "request"}:

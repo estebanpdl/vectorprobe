@@ -8,6 +8,7 @@ from ..configuration.schema import StudyError
 from ..evidence.evidence import received_error
 from ..execution.campaign import locate, read_campaign
 from ..execution.journal import check_directory, connect, encode
+from ..execution.rejections import same_control
 from ..planning.planner import digest
 
 
@@ -39,8 +40,8 @@ def _verified_errors(db, campaign):
         row = received(campaign.manifest["study_id"], job, attempt, receipt, outcome,
                        json.loads(attempt["accounting"] or "{}"), attempt["cost_usd"])
         # Require agreement between the saved outcome and a fresh reading of the receipt.
-        if row and row["control"] == control:
-            yield row
+        if row and (row["control"] == control or same_control(job.cell.request, row["control"], control)):
+            yield row, job.cell.request
 
 
 def recover_controls(locator):
@@ -51,9 +52,9 @@ def recover_controls(locator):
             campaign = read_campaign(db, expected)
             if campaign.manifest.get("transport_mode") != "direct":
                 raise StudyError("Control recovery requires an admitted direct campaign")
-            rows = list(_verified_errors(db, campaign))
+            records = list(_verified_errors(db, campaign))
     except StudyError:
         raise
     except (KeyError, TypeError, ValueError, OverflowError, AttributeError) as exc:
         raise StudyError("Invalid campaign receipt for control recovery") from exc
-    return dict(campaign=campaign.manifest["run_id"], verified=len(rows), recovered=ledger.merge_recovered(rows))
+    return dict(campaign=campaign.manifest["run_id"], verified=len(records), recovered=ledger.merge_recovered(records))

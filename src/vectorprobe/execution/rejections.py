@@ -68,6 +68,12 @@ def _serialized_controls(request):
     return fields, paths
 
 
+def same_control(request, left, right):
+    """An alias is equivalent only if each name identifies the same single wire field."""
+    _, paths = _serialized_controls(request)
+    return len(paths.get(left, ())) == 1 and paths[left] == paths.get(right)
+
+
 def _covers_route(request, body, upstream, outcome):
     if request["provider"] != "openrouter":
         return True
@@ -94,6 +100,17 @@ def _covers_route(request, body, upstream, outcome):
     return not any(hop.get(field) for hop in hops for field in ("endpoint_tag", "tag", "provider", "provider_name"))
 
 
+def _coded_field(code, parameter):
+    if code in ("unsupported_parameter", "unsupported_value"):
+        return parameter
+    if isinstance(code, str):
+        if code.startswith("unsupported_"):
+            return code.removeprefix("unsupported_")
+        if code.endswith("_unsupported"):
+            return code.removesuffix("_unsupported")
+    return None
+
+
 def _message_field(provider, message, fields, paths):
     if provider == "openrouter" and message == "Reasoning is mandatory for this endpoint and cannot be disabled.":
         if fields.get("reasoning.enabled") is False:
@@ -101,6 +118,8 @@ def _message_field(provider, message, fields, paths):
         return "reasoning.effort", "none"
     if diagnostic := unsupported_field(provider, message):
         name, value = diagnostic
+        if name is None:
+            return diagnostic
         for alias in paths:
             if alias.lower() == name.lower():
                 return alias, value
@@ -135,17 +154,17 @@ def rejected_control(request, outcome, body, *, receipt=None):
         return None
     if not _covers_route(request, body, upstream, outcome):
         return None
-    coded = next((name for name in paths if code in (f"unsupported_{name}", f"{name}_unsupported")), None)
-    if code in ("unsupported_parameter", "unsupported_value"):
-        coded = parameter
-    diagnostic = _message_field(request["provider"], message, fields, paths)
-    if not coded and not diagnostic:
+    coded = _coded_field(code, parameter)
+    name, value = _message_field(request["provider"], message, fields, paths) or (None, None)
+    # A value-only diagnostic needs a separately identified field.
+    name = name or coded
+    if name not in paths:
         return None
-    name, value = diagnostic or (coded, None)
-    candidates = paths.get(name, set())
-    for signal in (parameter, coded):
-        if signal:
-            candidates = candidates.intersection(paths[signal])
+    candidates = paths[name]
+    # A field-bearing code can contradict the message even when its field was never sent.
+    for signal in (parameter, coded, _coded_field(error.get("code"), parameter)):
+        if signal is not None:
+            candidates = candidates.intersection(paths.get(signal, ()))
     if value is not None:
         candidates = {path for path in candidates if fields[path] == value}
     if len(candidates) != 1:

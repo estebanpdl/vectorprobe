@@ -163,6 +163,17 @@ def _encode(rows):
     return "".join(canonical(row) + "\n" for row in rows).encode("utf-8")
 
 
+def _append_locked(path, rows):
+    raw = _encode(rows)
+    fd = protection.open_private(path, writable=True, create=protection.inspect_path(path) is None)
+    with os.fdopen(fd, "r+b") as stream:
+        stream.seek(0, os.SEEK_END)
+        stream.write(raw)
+        stream.flush()
+        os.fsync(fd)
+    protection.sync_directory(path.parent)
+
+
 def append(rows, *, provenance=None, check_existing=True):
     batch = _unique(rows)
     if not batch:
@@ -179,14 +190,7 @@ def append(rows, *, provenance=None, check_existing=True):
         if provenance:
             for row in batch.values():
                 row["imports"].append(provenance)
-        raw = _encode(batch.values())
-        fd = protection.open_private(path, writable=True, create=protection.inspect_path(path) is None)
-        with os.fdopen(fd, "r+b") as stream:
-            stream.seek(0, os.SEEK_END)
-            stream.write(raw)
-            stream.flush()
-            os.fsync(fd)
-        protection.sync_directory(directory)
+        _append_locked(path, batch.values())
         return len(batch)
 
 
@@ -197,27 +201,33 @@ def _warn():
         pass
 
 
-def merge_recovered(rows, *, add_missing=False):
-    """Repair only verified local receipts. Ordinary imports still reject conflicting rows."""
-    batch = _unique(rows)
+def merge_recovered(records, *, add_missing=False):
+    """Repair verified (observation, request) pairs. Ordinary imports still require exact matches."""
+    from ..execution.rejections import same_control
+
+    batch = _unique(row for row, _ in records)
     if not batch:
         return 0
+    requests = {row["receipt"]: request for row, request in records}
     directory = knowledge_directory(create=add_missing)
     if directory is None:
         return 0
     path = directory / _NAME
     changed = 0
+    added = []
     with protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later."):
         seen = _read(path, repair=True)
         for key, row in batch.items():
             prior = seen.get(key)
             if prior is None:
                 if add_missing:
-                    seen[key] = row
-                    changed += 1
+                    added.append(row)
                 continue
             original = prior | {"imports": []}
             if original == row:
+                continue
+            if (original == (row | {"control": prior["control"]})
+                    and same_control(requests[row["receipt"]], prior["control"], row["control"])):
                 continue
             # Before the outcome split all received errors were labelled rejected.
             # An undecided duplicate already records the receipt. Leave it intact.
@@ -229,15 +239,17 @@ def merge_recovered(rows, *, add_missing=False):
                 seen[key] = prior | {"control": row["control"]}
                 changed += 1
         if changed:
-            replace_private(path, _encode(seen.values()))
-    return changed
+            replace_private(path, _encode([*seen.values(), *added]))
+        elif added:
+            _append_locked(path, added)
+    return changed + len(added)
 
 
-def record_api(*args, recovering=False):
+def record_api(study_id, job, *args, recovering=False):
     try:
-        row = received(*args)
+        row = received(study_id, job, *args)
         if row and recovering:
-            merge_recovered([row], add_missing=True)
+            merge_recovered([(row, job.cell.request)], add_missing=True)
         elif row:
             append([row], check_existing=False)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
