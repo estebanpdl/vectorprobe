@@ -7,12 +7,15 @@ import os
 import re
 from unittest.mock import patch
 
-from tests.support import StudyCase, forbid_provider_key_reads
+from tests.execution.test_rejection_messages import observation
+from tests.support import BASE, ROW, StudyCase, forbid_provider_key_reads
+from tests.support.search import DEFINITIONS, configured
 from vectorprobe.cli import main
 from vectorprobe.knowledge import catalog, ledger
 from vectorprobe.knowledge.evidence import rebuild
 from vectorprobe.knowledge.observations import scope
 from vectorprobe.knowledge.setups import model_setups, rejected_setting, rejection_rows
+from vectorprobe.planning.planner import compile_plan
 
 
 def record(index, mode="off", search=False, *, model="sample", provider="openai", route=None,
@@ -154,6 +157,38 @@ class KnowledgeShowTests(StudyCase):
         self.assertEqual(json.loads(self.show("--model", "sample", "--json")), dict(
             version=1, command="knowledge", action="show", observations=4, snapshots=[], snapshot_bytes=0,
             capabilities=list(rebuild(data).values()), recovered_incomplete_record=False))
+
+    def test_rejected_locations_match_openai_requests_in_overview_detail_and_validation(self):
+        self.enterContext(forbid_provider_key_reads())
+        study = self.study(BASE + ROW + '[run]\ntransport="direct"\nweb_search=[true]\nreasoning=[false]\n'
+                           'search_location=["none","city"]\n' + DEFINITIONS)
+        cells = compile_plan(study).cells
+        error = dict(code="unsupported_parameter", param="user_location", message="Unsupported user_location.")
+        rows = [observation(cell, i, {"error": error}) for i, cell in enumerate(cells, 1)]
+        self.assertEqual({row["condition"]["location"] for row in rows}, {"none", "city"})
+        self.assertEqual(ledger.append(rows), 2)
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            self.assertEqual(main(["validate", str(self.path)]), 0, err.getvalue())
+        views = {"overview": self.show(), "detail": self.show("--model", cells[0].request["model"]),
+                 "validate": out.getvalue()}
+        for cell in cells:
+            sent = cell.request["wire"]["tools"][0]["user_location"]
+            expected = "user_location = " + json.dumps(sent, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            for view, text in views.items():
+                with self.subTest(view=view, sent=sent):
+                    self.assertIn(expected, text)
+
+    def test_named_location_keeps_the_provider_encoding(self):
+        for provider, model, nested in [("anthropic", "claude-haiku-4-5", None),
+                                        ("openrouter", "qwen/qwen3.8-27b", "parameters"),
+                                        ("xai", "grok-4.7", "web_search")]:
+            with self.subTest(provider=provider):
+                spec = configured(provider, model, 'search_location=["city"]\n')
+                _, cell = compile_plan(self.study(spec)).cells
+                tool, = cell.request["wire"]["tools"]
+                sent = (tool[nested] if nested else tool)["user_location"]
+                label = rejected_setting(scope(cell.request) | {"control": "user_location"})
+                self.assertEqual(json.loads(label.removeprefix("user_location = ")), sent)
 
     def test_missing_message_is_not_reconstructed_and_default_arm_is_not_assumed_off(self):
         self.assertIn("0 observations", self.show())

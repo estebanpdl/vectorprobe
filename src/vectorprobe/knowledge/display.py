@@ -8,7 +8,7 @@ from rich.text import Text
 
 from .setups import model_setups, reasoning_label, rejected_setting, rejection_rows
 from ..cli_output import one_line
-from ..terminal_display import console, count, line, provider_quote
+from ..terminal_display import console, count, line, print_rejections, provider_quote
 
 
 def _date(stamp):
@@ -121,7 +121,7 @@ def _overview(out, report, records, groups):
     if rejected.row_count:
         line(out)
         line(out, " Rejected settings", style="bold red")
-        out.print(rejected)
+        print_rejections(out, rejected)
     line(out)
     _catalog(out, report)
     line(out, " Details: vectorprobe knowledge show --model <name>   ·   all fields: --json", style="dim")
@@ -158,7 +158,7 @@ def _details(out, provider, model, groups):
                           _tokens(tokens["reasoning"]) if tokens else "—")
             event = group["latest"]
             if event and event["outcome"] == "rejected":
-                setting = rejected_setting(dict(control=event["control"], condition=group["condition"]))
+                setting = rejected_setting(group)
                 quotes[setting, event["error"]["message"]].append((arm, event))
     out.print(table)
     for (setting, message), sources in quotes.items():

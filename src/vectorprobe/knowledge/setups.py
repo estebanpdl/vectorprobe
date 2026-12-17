@@ -15,7 +15,7 @@ def _text(value):
 def rejected_setting(record):
     """Use the stored field name and prefer the provider's encoded value over a generation alias."""
     condition = record["condition"]
-    name = record.get("control")
+    name = (record.get("latest") or record).get("control")
     if not name:
         return ""
     values = []
@@ -31,7 +31,13 @@ def rejected_setting(record):
     elif name in {"web_search", "openrouter:web_search", "google_search", "googleSearch"}:
         value = condition["web_search"]
     elif name == "user_location":
-        value = condition.get("location_fields") or None
+        # The ledger stores geography only. OpenAI also sends a type for the neutral profile.
+        fields = condition.get("location_fields") or {}
+        provider = record.get("provider")
+        if provider == "openai" or (fields and provider in {"anthropic", "openrouter"}):
+            value = {"type": "approximate", **fields}
+        else:
+            value = fields or None
     else:
         generation = condition.get("generation", {})
         key = name.removeprefix("completion_args.").removeprefix("generationConfig.")
@@ -154,7 +160,7 @@ def rejection_rows(setups):
         for (mode, search), group in setup.cells.items():
             record = group.get("latest", group)
             if record and record.get("outcome", "rejected") == "rejected":
-                setting = rejected_setting(dict(control=record.get("control"), condition=group["condition"]))
+                setting = rejected_setting(group)
                 pairs[mode, setting].add(search)
         for (mode, setting), searches in pairs.items():
             arm = reasoning_label(mode)
