@@ -33,12 +33,18 @@ def configure(commands):
             sub.add_argument("--all", action="store_true", help="Remove all observations")
 
 
-def _show(provider, model):
-    records, recovered = ledger.read_for_display()
+def _show(provider, model, *, include_reliability):
+    records, recovered, attempts = ledger.read_for_display(include_attempts=True)
     rows = [r for r in records if ledger.matches(r, provider, model)]
     files = catalog.inventory() if provider in (None, "openrouter") else []
     details = dict(observations=len(rows), capabilities=list(rebuild(rows).values()), snapshots=files,
                    snapshot_bytes=sum(item["bytes"] for item in files), recovered_incomplete_record=recovered)
+    if include_reliability:
+        from .reliability import report
+
+        measured = report(r for r in attempts if ledger.matches(r, provider, model))
+        if measured["attempts"]:
+            details["reliability"] = measured
     return details, rows
 
 
@@ -46,7 +52,7 @@ def run(args):
     action = args.action
     report = dict(version=1, command="knowledge", action=action)
     if action == "show":
-        details, rows = _show(args.provider, args.model)
+        details, rows = _show(args.provider, args.model, include_reliability=args.json or args.model is not None)
         report.update(details)
         if not args.json:
             from .display import show

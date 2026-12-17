@@ -43,6 +43,37 @@ Each knowledge command accepts `--json`. The show report includes the first
 and last dates, accepted, rejected and imported counts, latest decisive
 reply, token distributions and individual snapshot filenames and sizes.
 
+### Dispatch reliability
+
+With `--model`, the reliability table groups local direct attempts by the
+requested setup, even when a different route answered. The first column pairs
+reasoning with search. Each percentage uses **all marked dispatches** in the
+row, including retries, missing deliveries and proven unsent attempts. For
+example, one verified rejection among five attempts is 20% even if one
+delivery is unknown. Only a verified control rejection counts. A generic
+HTTP 400 remains a separate error.
+
+The transient rate uses normalized errors, including transient unsent failures.
+Refusals require an explicit provider signal. Filters and incomplete responses
+have separate counts. Vectorprobe never infers refusal from answer text.
+A dash means no usable evidence. The latency columns give the median and
+nearest-rank 90th percentile in seconds. Only measured durations with a
+transport start at or after dispatch qualify.
+
+When local measurements exist, `knowledge show --json` adds `reliability`
+with totals for each provider, model and exact requested setup. Each rate has
+a count, denominator, percentage, evidence count and availability. The outcome
+counts are disjoint. `unsent_transient` identifies the overlap between unsent
+attempts and the transient rate. Legacy observations still inform capabilities.
+
+Retry probabilities use complete, linked chains of automatic attempts.
+`repeat` measures the share with a second attempt. Each `by_ordinal` entry
+uses only chains that reached that attempt. A broken chain, missing delivery
+or final transient with no observed resolution counts as censored. Explicit
+resends and retries of unsupported settings count separately. Retry waits
+use measured values in completed chains. Both timing summaries count missing
+measurements separately and preserve measured zeroes.
+
 ### What goes into the store
 
 As `run` and `resume` finalize direct attempts, they record one private row

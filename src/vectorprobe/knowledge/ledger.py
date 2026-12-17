@@ -210,9 +210,13 @@ def read_attempts():
     return [row for row in read_local() if row["version"] == 2]
 
 
-def read_for_display():
+def read_for_display(*, include_attempts=False):
+    """Read both display views under one lock, consuming the recovery notice once."""
     rows, notice = _load(show=True)
-    return [view for row in rows if (view := received_view(row)) is not None], notice
+    received = [view for row in rows if (view := received_view(row)) is not None]
+    if include_attempts:
+        return received, notice, [row for row in rows if row["version"] == 2]
+    return received, notice
 
 
 def _fresh_attempt(path, row):

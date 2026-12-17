@@ -20,6 +20,7 @@ from vectorprobe.execution.runner import publish, resume
 from vectorprobe.knowledge import ledger
 from vectorprobe.knowledge.evidence import lookup, rebuild
 from vectorprobe.knowledge.observations import attempt_observation
+from vectorprobe.knowledge.reliability import summarize
 from vectorprobe.planning.planner import compile_plan
 
 
@@ -193,7 +194,10 @@ class KnowledgeTests(StudyCase):
         self.assertTrue(all(row["outcome"] is None and row["served_route"] is None for row in rows))
         self.assertEqual(ledger.read(), [])
         self.assertEqual(rebuild(rows), {})
-        self.assertEqual(self.invoke("knowledge", "show")["observations"], 0)
+        report = self.invoke("knowledge", "show")
+        self.assertEqual(report["observations"], 0)
+        counts = report["reliability"]["providers"]["openai"]["outcomes"]
+        self.assertEqual((sum(counts.values()), counts["missing"], counts["unsent"]), (3, 2, 1))
         self.assertEqual(self.invoke("knowledge", "export", self.root / "empty.json")["observations"], 0)
         self.assertEqual(ledger.forget("openai", DRAFT_MODEL), 3)
         self.assertEqual(ledger.read_attempts(), [])
@@ -219,14 +223,17 @@ class KnowledgeTests(StudyCase):
         self.assertEqual(self.file.read_bytes(), original)
         send.assert_called_once()
 
-    def test_retry_attempts_keep_their_own_outcome_time_and_identity(self):
-        cfg = DIRECT + "[operations]\nmax_attempts=2\n"
+    def publish_retry(self):
+        cfg = DIRECT + "reasoning=[false]\n[operations]\nmax_attempts=2\n"
         plan = compile_plan(self.study(cfg))
         rejection = reject({"code": "rate_limit_exceeded"}, status=429)
         rejection["billing_evidence"] = {"kind": "measured_unbilled", "scope": "entire attempt"}
         send = Mock(side_effect=[rejection, answer(plan.cells[0].request)])
         publish(plan, fake_transport, silent, clock=TestClock(), dispatch=send)
-        first, second = ledger.read_attempts()
+        return ledger.read_attempts()
+
+    def test_retry_attempts_keep_their_own_outcome_time_and_identity(self):
+        first, second = self.publish_retry()
         before, after = first["attempt"], second["attempt"]
         self.assertEqual((before["ordinal"], after["ordinal"], after["reason"]), (1, 2, "retry"))
         self.assertEqual(before["job_id"], after["job_id"])
@@ -242,6 +249,36 @@ class KnowledgeTests(StudyCase):
         self.assertEqual((after["language"], after["prompt_bytes"], after["system_bytes"]),
                          ("en", len("Where do leaves emerge?"), 0))
         self.assertEqual(before["prompt_digest"], after["prompt_digest"])
+
+    def test_reliability_attempt_denominator_and_outcomes(self):
+        self.publish_retry()
+        cfg = DIRECT + "reasoning=[false]\n"
+        refusal = answer(compile_plan(self.study(cfg)).cells[0].request)
+        refusal["raw_response"]["output"] = [dict(type="message", content=[dict(type="refusal", refusal="No")])]
+        replies = [reject(), refusal, dict(receipt="missing", transport_mode="direct"), reject({"message": "Refused"})]
+        for index, reply in enumerate(replies):
+            plan = compile_plan(self.study(cfg + f'key="case{index}"\n'))
+            publish(plan, fake_transport, silent, dispatch=Mock(return_value=reply))
+        rows = ledger.read_attempts()
+        result = summarize(rows[:5])
+        expected = dict(count=1, denominator=5, pct=20, evidence_n=4, availability="partial")
+        self.assertEqual(result["rates"], dict.fromkeys(("rejected", "transient", "refused"), expected))
+        self.assertEqual(result["outcomes"]["missing"], 1)
+        self.assertEqual(summarize(rows)["outcomes"]["terminal_error"], 1)
+
+    def test_latency_and_retry_summaries_ignore_missing_timing(self):
+        first, second = self.publish_retry()
+        first["attempt"].update(transport_started_at=None, latency_seconds=10)
+        second["attempt"]["latency_seconds"] = None
+        report = summarize([second, first])
+        self.assertEqual(report["latency_seconds"], dict(count=0, missing=2, p50=None, p90=None))
+        self.assertEqual(report["rates"]["transient"]["pct"], 50)
+        self.assertEqual(report["retries"]["repeat"]["pct"], 100)
+        self.assertEqual(report["retries"]["wait_seconds"], dict(count=1, missing=0, p50=1.25, p90=1.25))
+        self.assertEqual(summarize([first])["retries"]["censored_chains"], 1)
+        self.assertIsNone(summarize([second])["retries"]["repeat"]["pct"])
+        second["attempt"]["wait_seconds"] = None
+        self.assertIsNone(summarize([first, second])["retries"]["wait_seconds"]["p50"])
 
     def test_private_measurements_survive_exchange_replay_and_legacy_upgrade(self):
         self.write(DIRECT)
