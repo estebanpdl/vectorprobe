@@ -188,7 +188,64 @@ class HistoryForecastTests(StudyCase):
         donor, = samples(select([exa], req).bundle)
         self.assertEqual((donor.search["exa_invocations"], donor.search["billed_extra_results"]), (1, 2))
         nonuse = receipt(req, 7, route=route, searches=0)
-        self.assertEqual(select([nonuse], req).bundle.coverage.basis, "setup")
+        self.assertIsNone(select([nonuse], req).bundle.coverage.basis)
+
+    def test_mixed_exa_history_never_selects_only_nonuse(self):
+        req = gateway(True, search_options={"engine": "exa", "max_results": 5})
+        rows = [receipt(req, i, campaign=i % 4, prompt=f"Tree {i % 10}?", route=req["route"],
+                        searches=0 if i % 2 else 2, engine=None if i % 2 else "exa",
+                        inputs=40 if i % 2 else 9000, output=12 if i % 2 else 300) for i in range(40)]
+        result = select(rows, req, minimums=None)
+        self.assertIsNone(result.bundle.coverage.basis)
+        self.assertEqual(result.bundle.clusters, ())
+        self.assertIn("unitemized_exa_results", result.bundle.coverage.bundle_issues)
+        units = samples(result.metrics["search_units"])
+        self.assertEqual((len(units), sum(bool(s.search["count"]) for s in units)), (40, 20))
+        self.assertEqual(sum(s.tokens["input"] for s in units) / len(units), 4520)
+        self.assertIsNone(result.metrics["billed_extra_results"].coverage.basis)
+        # When every receipt itemizes the charge, use the whole population.
+        for row in rows:
+            search = row["attempt"]["search"]
+            search.update(engine="exa", exa_invocations=search["count"], billed_extra_results=0)
+            ledger._validate(row)
+        metered = select(rows, req, minimums=None)
+        self.assertEqual(metered.bundle.coverage.basis, "setup")
+        self.assertEqual(len(samples(metered.bundle)), 40)
+        self.assertEqual(sum(bool(s.search["count"]) for s in samples(metered.bundle)), 20)
+
+    def test_partial_actions_withhold_the_entire_compatible_bundle(self):
+        req = make_request(search=True)
+        zeros = population(req, 60, searches=0)
+        partial = receipt(req, 90, campaign=90, inputs=9000, searches=2)
+        partial["attempt"]["search"].update(basis="partial", partial_count=2, count=None)
+        ledger._validate(partial)
+        result = select([partial, *zeros], req, minimums=None)
+        self.assertIsNone(result.bundle.coverage.basis)
+        self.assertEqual(result.bundle.clusters, ())
+        self.assertIn("partial_search_actions", result.bundle.coverage.bundle_issues)
+        self.assertEqual(result.metrics["output"].coverage.raw_count, 61)
+        self.assertEqual(result.metrics["search_use"].coverage.raw_count, 61)
+        self.assertEqual(result.metrics["search_units"].coverage.raw_count, 60)
+        self.assertIsNone(partial["attempt"]["search"]["count"])
+        # Neither newer evidence nor incompatible controls can disable a qualified setup.
+        future = partial | {"observed_at": (CUTOFF + timedelta(seconds=1)).isoformat()}
+        other = partial | {"condition": partial["condition"] | {"generation": {"max_output_tokens": 512}}}
+        selected = select([future, other, *zeros], req, minimums=None)
+        self.assertEqual(selected.bundle.coverage.basis, "setup")
+        self.assertEqual(selected.bundle.coverage.raw_count, 60)
+
+    def test_unknown_execution_cannot_leave_only_the_pinned_nonusers(self):
+        req = gateway(True, search_options={"engine": "native"})
+        rows = population(req, 10, route=req["route"], searches=0)
+        unknown = receipt(req, 20, campaign=2, route=req["route"], searches=2)
+        result = select([*rows, unknown], req, minimums=None)
+        self.assertIsNone(result.bundle.coverage.basis)
+        self.assertEqual(result.bundle.coverage.bundle_issues, ("unverified_search_engine",))
+        self.assertEqual(result.metrics["search_units"].coverage.raw_count, 10)
+        self.assertNotIn(unknown["receipt"], [s.row["receipt"] for s in samples(result.metrics["output"])])
+        known = receipt(req, 21, campaign=2, route=req["route"], searches=2, engine="native")
+        selected = select([known, *rows], req, minimums=None)
+        self.assertEqual(len(samples(selected.bundle)), 11)
 
     def test_metric_coverage_cannot_fill_a_missing_bundle(self):
         req = make_request(search=True)

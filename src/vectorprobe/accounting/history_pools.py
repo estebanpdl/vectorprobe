@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from math import ceil
 
-from .history_compatibility import donor_profile, metrics, target_profile
+from .history_compatibility import bundle_issues, donor_profile, metrics, target_profile
 from .history_weights import MINIMUMS, Baseline, Coverage, Pool, Sample, band, pool
 from .pricing import prompt_input
 
@@ -43,7 +43,7 @@ def _candidates(rows, cutoff, catalog):
         instant = datetime.fromisoformat(row["observed_at"]).astimezone(timezone.utc)
         if instant > cutoff:
             continue
-        profile = donor_profile(row)
+        profile = donor_profile(row, include_unresolved=True)
         if profile is None:
             continue
         attempt = row["attempt"]
@@ -66,6 +66,15 @@ class HistoryPools:
         self._cache = {}
         pairs, searches = {}, []
         for profile, sample in _candidates(rows, self.cutoff, catalog):
+            if profile.search and profile.provider == "openrouter" and profile.engine is None:
+                # Do not let only the calls with identifiable engines define the outcome mix.
+                # A pin limits which populations are affected. No engine gains an observation.
+                pinned = sample.row["condition"]["search_options"].get("engine")
+                gap = replace(sample, bundle_issues=("unverified_search_engine",))
+                for engine in ((pinned,) if pinned else ("exa", "native")):
+                    for key in replace(profile, engine=engine).keys():
+                        self._index[key, "bundle"].append(gap)
+                continue
             if profile.search:
                 searches.append((profile, sample))
                 continue
@@ -91,6 +100,13 @@ class HistoryPools:
 
     def _add(self, profile, sample):
         fields = metrics(sample)
+        # Check metering across the same candidate group used for the draw.
+        # A gap must survive widening from setup to model or provider.
+        issues = bundle_issues(profile, sample, fields)
+        if issues or {"output", "cache"} <= fields:
+            fields.add("bundle")
+        if issues:
+            sample = replace(sample, bundle_issues=issues)
         for key in profile.keys():
             for metric in fields:
                 if key[0] == "compatible_history" and (
@@ -118,7 +134,8 @@ class HistoryPools:
                 groups.append(same_band)
             groups.append(nearby)
         for samples in groups:
-            result = pool(samples, self.cutoff, basis, self.minimums[basis], language, length_band)
+            result = pool(samples, self.cutoff, basis, self.minimums[basis], language, length_band,
+                          bundle=metric == "bundle")
             if result.coverage.basis:
                 break
         self._cache[cache_key] = result

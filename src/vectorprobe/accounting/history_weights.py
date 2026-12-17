@@ -51,6 +51,7 @@ class Coverage:
     language_fallback: bool
     length_fallback: bool
     band_version: int = BAND_VERSION
+    bundle_issues: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,7 @@ class Sample:
     length_band: int
     heuristic: int
     baseline: Baseline | None = None
+    bundle_issues: tuple[str, ...] = ()
 
     @property
     def tokens(self):
@@ -135,7 +137,7 @@ def _clusters(samples, cutoff):
         yield Cluster(campaign, prompt, weight, members, tuple(w * scale for w in relative))
 
 
-def pool(samples, cutoff, basis, minimum, language, length_band):
+def pool(samples, cutoff, basis, minimum, language, length_band, *, bundle=False):
     clusters = tuple(_clusters(samples, cutoff))
     prompts = len({c.prompt_digest for c in clusters})
     campaigns = len({c.campaign for c in clusters})
@@ -144,7 +146,8 @@ def pool(samples, cutoff, basis, minimum, language, length_band):
     weights = [c.weight / peak for c in clusters] if peak else []
     effective = fsum(weights) ** 2 / fsum(w * w for w in weights) if weights else 0.0
     enough = effective >= minimum.effective or isclose(effective, minimum.effective, rel_tol=1e-14)
-    qualifies = enough and prompts >= minimum.prompts and campaigns >= minimum.campaigns
+    issues = tuple(sorted({issue for s in samples for issue in s.bundle_issues})) if bundle else ()
+    qualifies = not issues and enough and prompts >= minimum.prompts and campaigns >= minimum.campaigns
     times = [(s.instant.isoformat(), s.row["receipt"]) for s in samples]
     earliest, first = min(times, default=(None, None))
     latest, last = max(times, default=(None, None))
@@ -153,5 +156,6 @@ def pool(samples, cutoff, basis, minimum, language, length_band):
         earliest, latest, first, last,
         language, length_band, any(s.row["attempt"]["language"] != language for s in samples),
         any(s.length_band != length_band for s in samples),
+        bundle_issues=issues,
     )
     return Pool(coverage, clusters if qualifies else ())

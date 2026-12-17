@@ -106,8 +106,8 @@ def _served_route(row):
     return None
 
 
-def donor_profile(row):
-    """Accept only attributable direct answers from the private attempt projection."""
+def donor_profile(row, *, include_unresolved=False):
+    """Optionally retain an unresolved gateway profile solely to flag incomplete metering."""
     if row.get("version") != 2 or row.get("kind") != "api" or row.get("outcome") != "accepted":
         return None
     attempt = row["attempt"]
@@ -132,7 +132,9 @@ def donor_profile(row):
         pinned = condition["search_options"].get("engine")
         if engine is None and search["observed"] == "not_used" and search["count"] == 0:
             engine = pinned
-        if engine is None or (pinned and engine != pinned):
+        if engine is None and not include_unresolved:
+            return None
+        if engine and pinned and engine != pinned:
             return None
     return _profile(row, served if provider == "openrouter" else None, engine)
 
@@ -174,19 +176,27 @@ def metrics(sample):
             result.add(field)
     if _cache_split(sample.row["provider"], tokens):
         result.add("cache")
-    required = {"output", "cache"}
     if sample.row["condition"]["web_search"]:
-        required.update(("search_input", "search_use", "search_units"))
         if search["basis"] != "conflict" and search["observed"] in ("used", "not_used"):
             result.add("search_use")
         if search["count"] is not None and search["basis"] in ("reported", "actions", "non_use"):
             result.add("search_units")
         if search["basis"] == "proxy" and search["proxy_count"] is not None:
             result.add("proxy_count")
-        if search["engine"] == "exa" and search["count"]:
-            required.add("billed_extra_results")
-            if search["billed_extra_results"] is not None:
-                result.add("billed_extra_results")
-    if required <= result:
-        result.add("bundle")
+        if search["engine"] == "exa" and search["billed_extra_results"] is not None:
+            result.add("billed_extra_results")
     return result
+
+
+def bundle_issues(profile, sample, fields):
+    """Metering gaps veto a whole population, never just the receipts that used a tool."""
+    if not profile.search:
+        return ()
+    issues = []
+    if "search_use" not in fields:
+        issues.append("unknown_search_use")
+    if "search_units" not in fields:
+        issues.append("partial_search_actions" if sample.search["basis"] == "partial" else "unknown_search_units")
+    if profile.engine == "exa" and "billed_extra_results" not in fields:
+        issues.append("unitemized_exa_results")
+    return tuple(issues)

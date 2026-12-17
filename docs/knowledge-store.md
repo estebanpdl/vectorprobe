@@ -250,10 +250,20 @@ and aggregate output. Negative differences are retained.
 
 A receipt with known output and an unknown cache split can support the
 output metric alone. A complete bundle needs attributable input, a consistent
-cache split and aggregate output. Search also requires evidenced use or
-non-use and metered units. Exa use needs billed extra results. A visible
-Gemini query count is a proxy. Missing counts stay unknown. Reasoning tokens
-remain part of aggregate output even when the breakdown is unavailable.
+cache split and aggregate output. Reasoning tokens remain part of aggregate
+output even when the breakdown is unavailable.
+
+Search metering must be complete across the candidate group. If one receipt
+has unknown search use, missing units or a partial OpenAI action count, the
+whole group is unavailable for joint draws. Every Exa receipt needs an
+itemized extra-result count, including an explicit zero. A configured result
+limit does not establish that count. An unresolved gateway engine also
+prevents a draw for the affected engines. These checks keep a group from
+appearing to contain only calls that skipped search.
+
+`bundle.coverage.bundle_issues` lists the gaps. The raw count describes the
+candidates examined. An unavailable group has no draw members. Individual
+metrics retain their own evidence, including Gemini's visible query proxy.
 
 ## Share or remove observations
 
