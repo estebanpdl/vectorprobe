@@ -4,6 +4,10 @@ The examples use a fresh copy of `examples/study.toml`, the offline fixture
 and no previous observations. Paths use forward slashes. The examples
 abbreviate model names and the campaign directory. Timing and prices can vary.
 
+**Before opening an older campaign**, keep a backup if you need to use a
+previous build. `run`, `resume` and `reconcile` upgrade a format 4 journal to
+format 5 in place. Builds that support only formats 1–4 cannot open it afterward.
+
 ## Check the plan
 
 ```text
@@ -145,7 +149,10 @@ campaign journal untouched.
 
 ## Run and resume
 
-The first `run` or `resume` with this version upgrades the campaign journal to format 5, which older builds cannot open.
+The first `run`, `resume` or `reconcile` that upgrades an existing campaign
+writes format 5 directly to `journal.sqlite`. Older builds that read only
+formats 1–4 cannot reopen the journal. Back up the campaign directory first
+if you need to return to one of those builds.
 
 `run` previews the cost of newly admitted work. `resume` previews the work
 selected after recovery, including any replacement requests you authorized.
@@ -341,8 +348,14 @@ performs the operation. Keep the reported data files for full details.
 
 ### Reconcile and reproject
 
-Use `reconcile` to recalculate saved receipts offline. Use `reproject` to
-rebuild the current JSONL views from the saved journal.
+Use `reconcile` to recalculate saved receipts offline. Like `run` and `resume`,
+it upgrades a format 4 journal to format 5 in place, even when the report
+shows zero changed attempts. Older builds that support only formats 1–4
+cannot read the upgraded journal.
+
+Use `reproject` to rebuild the current JSONL views without changing the
+source journal format. It upgrades a temporary copy, as do `export` and
+`knowledge backfill`.
 
 ```text
 $ vectorprobe reconcile study.toml
