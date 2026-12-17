@@ -226,7 +226,7 @@ class KnowledgeShowTests(StudyCase):
                 self.assertIn(model, text)
                 self.assertIn("reasoning.effort = high", text)
 
-    def test_details_quote_the_complete_saved_message_and_keep_json_exact(self):
+    def test_details_keep_receipt_references_without_legacy_provider_messages(self):
         message = 'Unsupported "low". [red]\n' + "More. " * 40 + "\x1b[31m"
         refused = dict(outcome="rejected", control="reasoning_effort", message=message,
                        effort="low", generation={"reasoning_effort": "low"},
@@ -245,11 +245,15 @@ class KnowledgeShowTests(StudyCase):
             self.assertRegex(details, r"✓ 2 answers +2 Feb +648 / 691 +6 / 7")
             self.assertEqual(details.count("✗ 1 rejected"), 2)
             self.assertIn("Rejected: reasoning_effort = low", details)
-            quoted, = [s.strip() for s in details.splitlines() if s.strip().startswith('"')]
-            self.assertEqual(json.loads(quoted), message)
+            self.assertNotIn("More.", details)
+            self.assertIn("See the campaign receipt", details)
             for row in data[2:]:
                 self.assertIn(f"example-study · campaign bbbbbbbb · receipt {row['receipt']}", details)
-        self.assertEqual(json.loads(self.show("--model", "sample", "--json")), dict(
+        report = self.show("--model", "sample", "--json")
+        self.assertNotIn("More.", report)
+        for row in data[2:]:
+            row["error"].pop("message")
+        self.assertEqual(json.loads(report), dict(
             version=1, command="knowledge", action="show", observations=4, snapshots=[], snapshot_bytes=0,
             capabilities=list(rebuild(data).values()), recovered_incomplete_record=False))
 
@@ -309,7 +313,7 @@ class KnowledgeShowTests(StudyCase):
         self.assertIn("reasoning default", text)
         self.assertNotIn("reasoning off", text)
         self.assertIn("temperature = 0", text)
-        self.assertIn("No provider message recorded", self.show("--model", "sample"))
+        self.assertIn("See the campaign receipt", self.show("--model", "sample"))
 
     def test_rejection_names_use_recorded_aliases_and_encoded_values_even_when_false_or_zero(self):
         for name, path, value in [

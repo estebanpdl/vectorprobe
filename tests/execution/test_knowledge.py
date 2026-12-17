@@ -117,7 +117,7 @@ class KnowledgeTests(StudyCase):
         rejected = self.invoke("run", self.path, dispatch=Mock(return_value=reject()), code=1)
         self.assertEqual(rejected["results"]["counts"], {"received_error": 1, "unsupported": 1})
         row, = ledger.read()
-        self.assertEqual(row["error"], {k: ERROR[k] for k in ("code", "type", "message")})
+        self.assertEqual(row["error"], {k: ERROR[k] for k in ("code", "type")})
         self.assertEqual(row["control"], "reasoning.effort")
         self.assertEqual(row["condition"]["effort"], "none")
         self.write(cfg + 'key="new-study"\n')
@@ -326,7 +326,7 @@ class KnowledgeTests(StudyCase):
                      message="Bad prompt: Where do leaves emerge?")
         self.invoke("run", self.path, dispatch=Mock(return_value=reject(error)), code=1)
         row, = ledger.read()
-        self.assertIsNone(row["error"]["message"])
+        self.assertNotIn("message", row["error"])
         group, = rebuild([row]).values()
         self.assertIsNone(group["latest"])
         self.assertIsNone(group["tokens"])
@@ -374,7 +374,7 @@ class KnowledgeTests(StudyCase):
         error = ERROR | {"message": f'Invalid content "{quote}…"'}
         self.invoke("run", self.path, dispatch=Mock(return_value=reject(error)), code=1)
         row, = ledger.read()
-        self.assertEqual(row["error"], dict(code=ERROR["code"], type=ERROR["type"], message=None))
+        self.assertEqual(row["error"], dict(code=ERROR["code"], type=ERROR["type"]))
         path = self.root / "knowledge.json"
         self.invoke("knowledge", "export", path)
         self.assertNotIn("EXPERIMENT", path.read_text("utf-8"))

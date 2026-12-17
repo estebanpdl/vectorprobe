@@ -7,7 +7,7 @@ import re
 from ..configuration.settings import GENERATION_KEYS, SEARCH_KEYS
 from ..configuration.search_locations import FIELDS
 from ..evidence.evidence import response_metadata
-from ..evidence.provider_errors import reported_error_fields
+from ..evidence.provider_errors import POLICY_CODES, reported_error_fields
 from ..evidence.route_evidence import gateway_endpoints, obj, serving_evidence
 from .metering import measurements
 
@@ -72,15 +72,27 @@ def _echoed(value, texts):
     return False
 
 
-def _errors(request, body, sdk, outcome):
-    fields = reported_error_fields(request["provider"], body, sdk)
-    values = {k: fields[f"provider_error_{k}"] for k in ("code", "type", "message")}
-    # Some services echo submitted content in an error. Leave such values in the local journal only.
-    texts = [request.get(key) for key in ("prompt", "system_prompt")] + [outcome.get("answer")]
-    for key, value in values.items():
-        if isinstance(value, str) and _echoed(value, texts):
-            values[key] = None
-    return values
+_ERROR_CODES = {*POLICY_CODES, "unsupported_parameter", "unsupported_value", "invalid_request_error",
+                "rate_limit_exceeded", "insufficient_quota", "context_length_exceeded"}
+_ERROR_TYPES = {*POLICY_CODES, "invalid_request_error", "permission_error", "authentication_error",
+                "rate_limit_error", "api_error", "overloaded_error", "INVALID_ARGUMENT", "PERMISSION_DENIED",
+                "RESOURCE_EXHAUSTED", "UNAVAILABLE"}
+
+
+def _error_fields(code, category):
+    """Even code and type can contain arbitrary provider text. Keep only recognized identifiers."""
+    # gRPC status codes, HTTP errors and the Mistral invalid request code.
+    numeric = type(code) is int and (0 <= code <= 16 or 400 <= code <= 599 or code == 3051)
+    return dict(code=code if numeric or code in _ERROR_CODES else None,
+                type=category if category in _ERROR_TYPES else None)
+
+
+def without_diagnostics(row):
+    """Project legacy errors without mutating the saved receipt."""
+    error = row["error"]
+    if error is None:
+        return row
+    return row | {"error": _error_fields(error["code"], error["type"])}
 
 
 def received(study_id, job, attempt, observed, outcome, accounting, cost):
@@ -103,6 +115,10 @@ def received(study_id, job, attempt, observed, outcome, accounting, cost):
         served, upstream = sdk.get("endpoint") or request["endpoint"], provider
     counts = accounting.get("token_counts") or {}
     control = rejected_control(request, outcome, body, receipt=observed) if is_error else None
+    error = None
+    if is_error:
+        fields = reported_error_fields(provider, body, sdk)
+        error = _error_fields(fields["provider_error_code"], fields["provider_error_type"])
     # A received error without a verified control carries no capability decision.
     result = "accepted" if status == "answered" else "rejected" if control else status
     return dict(
@@ -110,7 +126,7 @@ def received(study_id, job, attempt, observed, outcome, accounting, cost):
         receipt=attempt["attempt_id"], observed_at=timestamp(attempt["observed_at"]),
         served_route=served, served_provider=upstream, imports=[],
         outcome=result, control=control,
-        error=_errors(request, body, sdk, outcome) if is_error else None,
+        error=error,
         usage={key: counts.get(key) for key in ("input", "output", "reasoning")},
         cost_usd=cost, cost_kind=accounting.get("kind"),
     )
@@ -118,6 +134,7 @@ def received(study_id, job, attempt, observed, outcome, accounting, cost):
 
 def received_view(row):
     """Keep private measurements and non-responses out of the v1 API exchange."""
+    row = without_diagnostics(row)
     if row["version"] == 1:
         return row
     if row["outcome"] is None:

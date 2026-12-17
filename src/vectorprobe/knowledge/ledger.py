@@ -17,7 +17,7 @@ from ..configuration.search_locations import FIELDS
 from . import exclusions
 from .accuracy import forget_locked
 from .attempt_schema import validate_attempt
-from .observations import attempt_observation, canonical, received_view, timestamp
+from .observations import attempt_observation, canonical, received_view, timestamp, without_diagnostics
 from .storage import knowledge_directory, read_private, replace_private, write_new
 
 
@@ -53,6 +53,7 @@ def _scalars(values, keys):
 
 
 def _validate(row):
+    """Check the stored shape before discarding legacy diagnostics for use and comparison."""
     _require(isinstance(row, dict) and type(row.get("version")) is int and row["version"] in (1, 2))
     enriched = row["version"] == 2
     _require(row.keys() == (_API | {"attempt"} if enriched else _API) and row["kind"] == "api")
@@ -93,11 +94,12 @@ def _validate(row):
     if row["outcome"] in ("rejected", "received_error"):
         _require(row["outcome"] == "rejected" or row["control"] is None)
         _scalars(row["error"], {"code", "type", "message"})
-        _require(row["error"].keys() == {"code", "type", "message"})
+        _require({"code", "type"} <= row["error"].keys())
     else:
         _require(row["error"] is None and row["control"] is None)
     if enriched:
         validate_attempt(row)
+    return without_diagnostics(row)
 
 
 def _identity(row):
@@ -146,7 +148,7 @@ def _unique(rows, *, keep_private=False):
             if keep_private:
                 result[("surface", len(result))] = row
             continue
-        _validate(row)
+        row = _validate(row)
         key = _identity(row)
         result[key] = _combine(result[key], row) if key in result else row
     return result
@@ -301,8 +303,7 @@ def merge_recovered(records, *, add_missing=False):
 def backfill(records, conflicts, excluded, *, dry_run):
     """Plan against a single ledger image. Publish all changes in one locked replacement."""
     rules = [exclusions.known(receipt) for receipt in excluded]
-    for row, _ in records:
-        _validate(row)
+    records = [(_validate(row), request) for row, request in records]
     write = not dry_run and not conflicts and bool(records or rules)
     directory = knowledge_directory(create=write)
     lock = (protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later.")

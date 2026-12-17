@@ -8,13 +8,14 @@ import os
 import shutil
 from unittest.mock import Mock, patch
 
-from tests.execution.test_knowledge import DIRECT, answer
+from tests.execution.test_knowledge import DIRECT, answer, reject
 from tests.support import StudyCase, forbid_provider_key_reads
 from tests.support.blueprint_models import DRAFT_MODEL, write_draft_prices
 from tests.support.campaigns import Interrupted, TestClock, interrupt, silent
 from vectorprobe.auth import protection
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
+from vectorprobe.evidence.search_evidence import reported_search_queries
 from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.execution.journal import connect, writer_lock
 from vectorprobe.execution.runner import publish
@@ -73,6 +74,72 @@ class BackfillTests(StudyCase):
         self.assertEqual(err.getvalue(), "")
         self.assertNotIn("Offline fixture response", out.getvalue())
         return json.loads(out.getvalue()) if machine else out.getvalue()
+
+    def failed_search(self, key, query, echo):
+        plan = compile_plan(self.study(DIRECT + f'key="{key}"\nweb_search=[true]\n'))
+        response = reject(dict(code="unsupported_parameter", type="invalid_request_error",
+                               message=f'Search failed for "{echo}"'))
+        response["raw_response"]["output"] = [dict(id="search", type="web_search_call", status="failed",
+                                                   action=dict(type="search", query=query))]
+        with patch.object(CredentialStore, "read", return_value={"openai": "test-only-key"}):
+            publish(plan, None, silent, clock=TestClock(), dispatch=Mock(return_value=response))
+        directory = plan.study.output / plan.run_id
+        body = json.loads((directory / "attempts.jsonl").read_bytes())["raw_response"]
+        self.assertEqual(reported_search_queries("openai", body)[0]["query"], query)
+        self.assertEqual(body["error"], response["raw_response"]["error"])
+        return directory
+
+    def test_failed_search_diagnostic_stays_in_receipt_on_write_backfill_and_export(self):
+        query = "silverpine brookstone westgate"
+        for key, echo in (("full", query), ("partial", "brookstone")):
+            with self.subTest(key=key):
+                source = self.root / f"source-{key}"
+                with patch.object(protection, "home_path", return_value=source):
+                    directory = self.failed_search(key, query, echo)
+                    live = (source / "knowledge" / "observations.jsonl").read_bytes()
+                target = self.root / f"target-{key}"
+                with patch.object(protection, "home_path", return_value=target):
+                    self.assertEqual(self.invoke(directory)["added"], 1)
+                    replay = (target / "knowledge" / "observations.jsonl").read_bytes()
+                    exchange = self.root / f"{key}.json"
+                    self.assertEqual(ledger.export_file(exchange), 1)
+                self.assertEqual(json.loads(live), json.loads(replay))
+                self.assertEqual(json.loads(live)["version"], 2)
+                view, = json.loads(exchange.read_bytes())["observations"]
+                self.assertEqual(view["version"], 1)
+                self.assertEqual(view, received_view(json.loads(live)))
+                self.assertEqual(view["error"], dict(code="unsupported_parameter", type="invalid_request_error"))
+                for raw in (live, replay, exchange.read_bytes()):
+                    for word in query.split():
+                        self.assertNotIn(word.encode(), raw)
+
+    def test_saved_diagnostics_are_ignored_in_both_versions_and_on_import(self):
+        marker = "winterfern"
+        directory = self.failed_search("legacy", marker, marker)
+        original, = ledger.read_attempts()
+        for version, row in ((1, received_view(original)), (2, original)):
+            with self.subTest(version=version):
+                legacy = row | {"error": row["error"] | {"message": marker}}
+                raw = (json.dumps(legacy) + "\n").encode()
+                self.file.write_bytes(raw)
+                path = self.root / f"saved-{version}.json"
+                self.assertEqual(ledger.export_file(path), 1)
+                self.assertEqual(self.file.read_bytes(), raw)
+                self.assertNotIn(marker.encode(), path.read_bytes())
+                self.assertEqual(received_view(legacy), received_view(original))
+                self.assertEqual(ledger.import_file(path), 0)
+                report = self.invoke(directory)
+                self.assertEqual((report["conflicts"], report["upgraded"]), (0, int(version == 1)))
+                self.assertEqual(ledger.read_attempts(), [original])
+
+        unsafe = received_view(original) | {"error": dict(message=marker, code=marker, type=marker)}
+        payload = json.loads(path.read_bytes()) | {"observations": [unsafe]}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        destination = self.root / "imported"
+        with patch.object(protection, "home_path", return_value=destination):
+            self.assertEqual(ledger.import_file(path), 1)
+            self.assertNotIn(marker.encode(), (destination / "knowledge" / "observations.jsonl").read_bytes())
+            self.assertEqual(ledger.read()[0]["error"], dict(code=None, type=None))
 
     def test_backfill_dry_run_and_replay(self):
         directory, rows = self.campaign(repetitions=2)

@@ -8,7 +8,7 @@ from rich.text import Text
 
 from .setups import model_setups, reasoning_label, rejected_setting, rejection_rows
 from ..cli_output import one_line
-from ..terminal_display import console, count, line, print_rejections, provider_quote
+from ..terminal_display import console, count, line, print_rejections
 
 
 def _date(stamp):
@@ -145,7 +145,7 @@ def _details(out, provider, model, groups):
     metric = "median/p90" if narrow else "median / p90"
     table.add_row("  setup", "result", "latest", "output" + suffix, "reasoning" + suffix, style="bold")
     table.add_row("", "", "", metric, metric, style="dim")
-    quotes = defaultdict(list)
+    rejections = defaultdict(list)
     for setup in model_setups(groups):
         for (mode, search), group in setup.cells.items():
             arm = f"{reasoning_label(mode)} · search {'on' if search else 'off'}"
@@ -159,12 +159,12 @@ def _details(out, provider, model, groups):
             event = group["latest"]
             if event and event["outcome"] == "rejected":
                 setting = rejected_setting(group)
-                quotes[setting, event["error"]["message"]].append((arm, event))
+                rejections[setting].append((arm, event))
     out.print(table)
-    for (setting, message), sources in quotes.items():
+    for setting, sources in rejections.items():
         line(out)
         line(out, f" Rejected: {setting}" if setting else " Rejected", style="bold red")
-        line(out, "   " + (provider_quote(message) if message else "No provider message recorded"))
+        line(out, "   See the campaign receipt for provider details.")
         for arm, event in sources:
             line(out, f"   {arm} · {event['study_id']} · campaign {event['campaign'][:8]} · "
                  f"receipt {event['receipt']}", style="dim")

@@ -35,9 +35,9 @@ summary gives the snapshot count, combined size and latest UTC timestamp.
 Use `--model` with the exact model ID or `--provider` for one table per
 matching model. Each row gives the latest observation date and the median
 and 90th percentile of output and reasoning tokens, rounded to whole tokens.
-For a current rejection, the command quotes the saved provider message when
-available and gives the study, campaign prefix and receipt. Check the message
-and location fields before sharing this output.
+For a current rejection, the command identifies the rejected setting, study,
+campaign prefix and receipt. Look up the original provider response in that
+campaign. Check study identifiers and location fields before sharing output.
 
 Each knowledge command accepts `--json`. The show report includes the first
 and last dates, accepted, rejected and imported counts, latest decisive
@@ -84,18 +84,14 @@ As `run` and `resume` finalize direct attempts, they record one private row
 per study, campaign and attempt ID. Each retry gets a new ID. Recovering the
 same receipt after an interruption keeps one observation. Rows identify the
 provider, requested model, route, API and adapter version, settings and UTC time.
-Received responses keep their capability outcome. Rejections carry the
-provider's code, type and message. The projection omits prompts, answers,
-search queries, raw requests and credentials. It drops
-error fields containing an entire prompt, system instruction or answer, or
-a shared span of 30 characters after normalizing whitespace and case.
-Shorter fragments and paraphrases can remain. Review error fields, study
-identifiers and location details before sharing a file.
+Received responses keep their capability outcome. For errors, both knowledge
+formats keep only recognized codes and types. Unknown identifiers become
+null. Provider messages can repeat part or all of a search query, so they
+stay with the original response in the campaign's `journal.sqlite` and local
+attempt records. The knowledge projection omits prompts, answers, search
+queries, raw requests and credentials.
 
-The original provider response stays in the campaign's `journal.sqlite` and
-local attempt records. The private ledger retains the error message subject
-to the omissions above. A shared observation can therefore carry provider
-text. The `validate`, `estimate` and `run` JSON summaries use a diagnostic
+The `validate`, `estimate` and `run` JSON summaries use a diagnostic
 such as `Provider rejected thinking.type=disabled` for a learned rejection.
 The field and value come from the request. See [terminal output](terminal-output.md)
 for the distinction between a summary and a current response.
@@ -183,7 +179,7 @@ This option skips replay. Use `knowledge forget` to remove existing rows.
 ### Recover controls from an earlier campaign
 
 Older builds recorded every received error as `rejected`. A row with no
-`control` counts as an observation only. Its text cannot tell a rejected
+`control` counts as an observation only. The row cannot distinguish a rejected
 setting from a retryable response or a conflicting parameter. To check
 those rows against the original direct campaign, run this once offline.
 
@@ -506,7 +502,13 @@ vectorprobe knowledge forget --provider openai --model example-reasoner
 ```
 
 Export writes the version 1 view of received API evidence to a new private file
-outside the application home. Private attempt fields stay local. Importing
+outside the application home. When reading older version 1 or 2 rows, Vectorprobe
+discards `error.message` and unrecognized error identifiers before display,
+comparison or export. Import applies the same checks and accepts rows without
+`message`. Export leaves the source ledger and earlier exchange files unchanged.
+Review or regenerate earlier files before sharing them.
+
+Private attempt fields stay local. Importing
 that view again preserves any local measurements. Keep the exchange file
 and its parent outside that directory. Use a regular file with no links
 or junctions in its path. Catalog files and
