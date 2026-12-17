@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from math import ceil
 
-from .history_compatibility import bundle_issues, donor_profile, metrics, target_profile
+from .history_compatibility import bundle_candidate, donor_profile, metrics, target_profile
 from .history_weights import MINIMUMS, Baseline, Coverage, Pool, Sample, band, pool
 from .pricing import prompt_input
 
@@ -100,21 +100,19 @@ class HistoryPools:
 
     def _add(self, profile, sample):
         fields = metrics(sample)
+        evidence = dict.fromkeys(fields, sample)
         # Check metering across the same candidate group used for the draw.
         # A gap must survive widening from setup to model or provider.
-        issues = bundle_issues(profile, sample, fields)
-        if issues or {"output", "cache"} <= fields:
-            fields.add("bundle")
-        if issues:
-            sample = replace(sample, bundle_issues=issues)
+        if candidate := bundle_candidate(profile, sample, fields):
+            evidence["bundle"] = candidate
         for key in profile.keys():
-            for metric in fields:
+            for metric, member in evidence.items():
                 if key[0] == "compatible_history" and (
                         metric in ("cache_write", "write_short", "write_long")
                         or (metric in ("bundle", "cache") and sample.tokens["cache_write"])):
                     # Cache write lifetime classes are not portable between providers.
                     continue
-                self._index[key, metric].append(sample)
+                self._index[key, metric].append(member)
 
     def _lookup(self, key, metric, language, length_band, local_only=False):
         cache_key = key, metric, language, length_band, local_only

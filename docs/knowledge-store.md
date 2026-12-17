@@ -209,10 +209,19 @@ coverage by metric and a pool of complete usage records. The selector has
 no effect on CLI estimates, capability decisions or spending limits.
 
 Only direct answers with attributable usage observed by the cutoff contribute.
-The selector checks the serving endpoint and model. For OpenRouter it requires
-an evidenced endpoint tag. A fallback can contribute only to the upstream
-that served it. Older exchange records lack private measurements and prompt
-digests, so they remain available for exact evidence lookup only.
+The selector checks the serving endpoint and model. Older exchange records
+lack private measurements and prompt digests, so they remain available for
+exact evidence lookup only.
+
+For OpenRouter, an explicit serving tag must be allowed by the request.
+Pools and fallback requests require that tag, even for a one-endpoint pool.
+When a tag is absent, the selector can identify a pinned endpoint if the
+only allowed route matches the requested route, fallbacks are disabled and
+the reported upstream agrees. It compares the provider part of the tag or
+the unique provider name listed for that tag in the bundled catalog, ignoring
+case. For example, `google-vertex/global` can report `Google`. Model names
+that expand a short release date must match a registered model, revision
+and endpoint. This inference leaves the stored serving tag unchanged.
 
 | Basis | Comparable records | Minimum effective observations | Prompts | Campaigns |
 | --- | --- | ---: | ---: | ---: |
@@ -252,6 +261,15 @@ A receipt with known output and an unknown cache split can support the
 output metric alone. A complete bundle needs attributable input, a consistent
 cache split and aggregate output. Reasoning tokens remain part of aggregate
 output even when the breakdown is unavailable.
+
+For Gemini, the pricing calculation treats an omitted
+`cachedContentTokenCount` as zero. A joint draw uses that assumption only
+when the saved billable input equals the known total input and there is no
+cache-write class. This preserves the recorded allocation of all input to
+the ordinary rate. The draw sees zero cached tokens and the bundle records
+`gemini_omitted_cache_read_assumed_zero` in `coverage.bundle_assumptions`.
+The stored counter stays unknown and contributes no standalone cache
+measurement. This rule does not fill missing Mistral cache splits.
 
 Search metering must be complete across the candidate group. If one receipt
 has unknown search use, missing units or a partial OpenAI action count, the

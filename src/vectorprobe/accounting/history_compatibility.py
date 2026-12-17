@@ -1,12 +1,15 @@
 """Compatibility of attempt measurements for usage forecasting, independent of capabilities."""
 
 from dataclasses import dataclass, replace
+from datetime import date
+from functools import cache
 import re
 
 from .gateway_search_prices import search_price
 from ..configuration.settings import ENDPOINTS
 from ..knowledge.metering import SEARCH_UNITS
 from ..knowledge.observations import canonical, scope
+from ..providers.openrouter.catalog import BUNDLED, read_snapshot
 
 
 # Only direct, tool-free normalized input and aggregate output have a common unit.
@@ -89,21 +92,65 @@ def target_profile(request):
     return _profile(record, route, engine)
 
 
+@cache
+def _endpoint_names():
+    """Resolve display names from the bundled listing without consulting a mutable catalog."""
+    names = {}
+    for model in read_snapshot(BUNDLED)["models"].values():
+        for endpoint in model["endpoints"]:
+            names.setdefault(endpoint["tag"].casefold(), set()).add(endpoint["provider"].casefold())
+    return {tag: next(iter(values)) for tag, values in names.items() if len(values) == 1}
+
+
+def _gateway_route(row):
+    condition = row["condition"]
+    allowed = condition["allowed_routes"]
+    served = row["served_route"]
+    if served:
+        tags = allowed or [row["route"]]
+        return served.casefold() if any(tag and tag.casefold() == served.casefold() for tag in tags) else None
+
+    # Even a single-member fallback pool sends allow_fallbacks. A provider
+    # name alone cannot identify which endpoint served a pooled request.
+    route, provider = row["route"], row["served_provider"]
+    if not route or not provider or condition["allow_fallbacks"] or len(allowed) != 1:
+        return None
+    tag = route.casefold()
+    if allowed[0].casefold() != tag:
+        return None
+    name = provider.casefold()
+    return tag if name == tag.partition("/")[0] or name == _endpoint_names().get(tag) else None
+
+
 def _served_route(row):
     """A fallback can donate to its evidenced route only."""
     provider = row["provider"]
-    served = row["served_route"]
-    if not served:
-        return None
     if provider == "openrouter":
-        allowed = row["condition"]["allowed_routes"] or [row["route"]]
-        return served.casefold() if any(tag and tag.casefold() == served.casefold() for tag in allowed) else None
+        return _gateway_route(row)
+    served = row["served_route"]
     endpoints = {row["endpoint"]}
     if provider == "gemini":
         endpoints.add(f'{row["endpoint"]}/{row["model"]}:generateContent')
     if served in endpoints and row["served_provider"] == provider:
         return "direct"
     return None
+
+
+def _matches_model(row):
+    model, served = row["model"], row["attempt"]["served_model"]
+    if not served or served == model or re.fullmatch(re.escape(model) + r"-\d{4}-?\d{2}-?\d{2}", served):
+        return True
+    # A verified gateway endpoint can expand the requested MMDD release to YYYYMMDD.
+    stem, _, suffix = model.rpartition("-")
+    if row["provider"] != "openrouter" or not stem or not re.fullmatch(r"[0-9]{4}", suffix):
+        return False
+    if not re.fullmatch(re.escape(stem) + r"-[0-9]{4}" + suffix, served):
+        return False
+    try:
+        date.fromisoformat(served[-8:])
+    except ValueError:
+        return False
+    return True
 
 
 def donor_profile(row, *, include_unresolved=False):
@@ -115,9 +162,7 @@ def donor_profile(row, *, include_unresolved=False):
             or row["cost_kind"] == "fixture" or not _standard(row)):
         return None
     served = _served_route(row)
-    model = attempt["served_model"]
-    if not served or (model and model != row["model"]
-                      and not re.fullmatch(re.escape(row["model"]) + r"-\d{4}-?\d{2}-?\d{2}", model)):
+    if not served or not _matches_model(row):
         return None
     provider = row["provider"]
     condition, search = row["condition"], attempt["search"]
@@ -200,3 +245,19 @@ def bundle_issues(profile, sample, fields):
     if profile.engine == "exa" and "billed_extra_results" not in fields:
         issues.append("unitemized_exa_results")
     return tuple(issues)
+
+
+def bundle_candidate(profile, sample, fields):
+    """Keep billing assumptions local to draws and preserve all search metering gaps."""
+    issues = bundle_issues(profile, sample, fields)
+    tokens = sample.tokens
+    assumption = None
+    if (profile.provider == "gemini" and tokens["input"] is not None
+            and tokens["billable_input"] == tokens["input"]
+            and all(tokens[k] is None for k in ("cached_input", "cache_write", "write_short", "write_long"))):
+        assumption = "gemini_omitted_cache_read_assumed_zero"
+    if not issues and ("output" not in fields or ("cache" not in fields and not assumption)):
+        return None
+    if issues or assumption:
+        return replace(sample, bundle_issues=issues, cache_read_assumption=assumption)
+    return sample

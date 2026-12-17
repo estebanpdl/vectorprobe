@@ -161,6 +161,130 @@ class HistoryForecastTests(StudyCase):
         row["attempt"]["search"]["unit"] = "web_search_request"
         self.assertIsNone(select([row], req).bundle.coverage.basis)
 
+    def test_pinned_route_requires_a_matching_reported_provider(self):
+        req = gateway()
+        row = receipt(req) | {"served_provider": "WILLOW"}
+        selected = select([row], req)
+        self.assertEqual(selected.bundle.coverage.basis, "setup")
+        self.assertEqual(selected.calibration.coverage.raw_count, 1)
+        self.assertIsNone(samples(selected.bundle)[0].row["served_route"])
+        for upstream in (None, "Other", "Willow-East", "Willow/second"):
+            with self.subTest(upstream=upstream):
+                invalid = row | {"served_provider": upstream}
+                result = select([invalid], req)
+                self.assertIsNone(result.bundle.coverage.basis)
+                self.assertEqual(result.metrics["output"].coverage.raw_count, 0)
+                self.assertIsNone(result.calibration.coverage.basis)
+        for allowed in ([], ["willow/second"], [req["route"], "willow/second"]):
+            with self.subTest(allowed=allowed):
+                invalid = row | {"condition": row["condition"] | {"allowed_routes": allowed}}
+                self.assertEqual(select([invalid], req).metrics["output"].coverage.raw_count, 0)
+        # An explicit unlisted tag cannot fall back to the matching provider name.
+        wrong = row | {"served_route": "willow/second"}
+        self.assertEqual(select([wrong], req).metrics["output"].coverage.raw_count, 0)
+
+    def test_fallback_pools_need_an_evidenced_tag_even_with_one_endpoint(self):
+        req = gateway()
+        alternate = gateway(route="willow/second")
+        for tags in ([req["route"]], [req["route"], alternate["route"]]):
+            pool = gateway(gateway_pool=[{"tag": tag} for tag in tags])
+            row = receipt(pool) | {"served_provider": "Willow"}
+            self.assertTrue(row["condition"]["allow_fallbacks"])
+            self.assertEqual(select([row], req).metrics["output"].coverage.raw_count, 0)
+            tagged = row | {"served_route": tags[-1]}
+            self.assertEqual(select([tagged], req).bundle.coverage.raw_count, int(len(tags) == 1))
+            self.assertEqual(select([tagged], alternate).bundle.coverage.raw_count, int(len(tags) == 2))
+
+    def test_pinned_endpoint_names_and_model_aliases_are_exact(self):
+        from vectorprobe.accounting import history_compatibility as compatibility
+
+        endpoint = dict(tag="grove-labs/cloud", provider="Grove")
+        listing = {"models": {"orchard/alder": {"endpoints": [endpoint]}}}
+        self.enterContext(patch.object(compatibility, "read_snapshot", return_value=listing))
+        compatibility._endpoint_names.cache_clear()
+        self.addCleanup(compatibility._endpoint_names.cache_clear)
+        req = gateway()
+        for route, vendor, requested, served in (
+                ("grove-labs/cloud", "Grove", "orchard/alder", "orchard/alder-20250304"),
+                ("birch/fast", "Birch", "orchard/oak-0609", "orchard/oak-20250609")):
+            with self.subTest(route=route):
+                wire = req["wire"] | {"model": requested, "provider": {"only": [route], "allow_fallbacks": False}}
+                pinned = req | {"model": requested, "route": route, "wire": wire}
+                row = receipt(pinned) | {"served_provider": vendor}
+                row["attempt"]["served_model"] = served
+                ledger._validate(row)
+                self.assertEqual(select([row], pinned).bundle.coverage.basis, "setup")
+                tagged = row | {"served_route": route}
+                self.assertEqual(select([tagged], pinned).bundle.coverage.basis, "setup")
+                self.assertIsNone(select([row | {"served_provider": vendor + "2"}], pinned).bundle.coverage.basis)
+                row["attempt"]["served_model"] = "other/model"
+                self.assertIsNone(select([row], pinned).bundle.coverage.basis)
+
+    def test_unlisted_gateway_release_requires_same_stem_and_month_day(self):
+        model = "orchard/cedar-small-0317"
+        base = gateway()
+        req = base | {"model": model, "wire": base["wire"] | {"model": model}}
+        row = receipt(req) | {"served_provider": "Willow"}
+        row["attempt"]["served_model"] = "orchard/cedar-small-20260317"
+        for tag in (None, req["route"]):
+            self.assertEqual(select([row | {"served_route": tag}], req).bundle.coverage.basis, "setup")
+        self.assertIsNone(select([row | {"served_provider": "Another"}], req).bundle.coverage.basis)
+        for wrong in ("orchard/cedar-small-20260318", "orchard/cedar-20260317", "orchard/cedar-small-260317",
+                      "orchard/cedar-small-20260317-pro"):
+            row["attempt"]["served_model"] = wrong
+            self.assertIsNone(select([row], req).bundle.coverage.basis)
+        direct = make_request(model=model)
+        other = receipt(direct)
+        other["attempt"]["served_model"] = "orchard/cedar-small-20260317"
+        self.assertIsNone(select([other], direct).bundle.coverage.basis)
+
+    def test_pinned_search_history_pairs_without_inventing_a_tag(self):
+        req = gateway()
+        search = gateway(True, search_options={"engine": "native"})
+        off = receipt(req, inputs=47) | {"served_provider": "Willow"}
+        on = receipt(search, inputs=80, searches=1, engine="native") | {"served_provider": "willow"}
+        result = select([on, off], search)
+        donor, = samples(result.bundle)
+        self.assertEqual((donor.baseline.kind, donor.residual), ("paired", 33))
+        self.assertIsNone(donor.row["served_route"])
+        self.assertEqual(result.metrics["search_units"].coverage.basis, "setup")
+        self.assertIsNone(select([on | {"served_provider": "other"}, off], search).bundle.coverage.basis)
+
+    def test_gemini_omitted_cache_read_is_a_labelled_bundle_only_assumption(self):
+        req = make_request("gemini")
+        row = receipt(req, cached=None)
+        tokens = row["attempt"]["tokens"]
+        tokens["billable_input"] = tokens["input"]
+        ledger._validate(row)
+        known = receipt(req, 1, cached=4)
+        result = select([row, known], req)
+        donors = samples(result.bundle)
+        self.assertEqual(sorted(s.tokens["cached_input"] for s in donors), [0, 4])
+        self.assertEqual(result.bundle.coverage.bundle_assumptions, ("gemini_omitted_cache_read_assumed_zero",))
+        self.assertIsNone(tokens["cached_input"])
+        self.assertEqual(result.metrics["cached_input"].coverage.raw_count, 1)
+        self.assertEqual(result.metrics["cache"].coverage.raw_count, 1)
+        self.assertEqual(select([known], req).bundle.coverage.bundle_assumptions, ())
+        self.assertEqual(result.metrics["output"].coverage.bundle_assumptions, ())
+        self.assertIsNone(samples(select([row], req).metrics["output"])[0].tokens["cached_input"])
+        borrowed = select([row], make_request("xai")).bundle
+        self.assertEqual(borrowed.coverage.basis, "compatible_history")
+        self.assertEqual(borrowed.coverage.bundle_assumptions, result.bundle.coverage.bundle_assumptions)
+        for changes in ({"billable_input": None}, {"billable_input": 37}, {"input": None},
+                        {"cache_write": 2}, {"write_short": 0}, {"write_long": 1}):
+            invalid = row | {"attempt": row["attempt"] | {"tokens": tokens | changes}}
+            self.assertIsNone(select([invalid], req).bundle.coverage.basis)
+        other = make_request("mistral")
+        missing = receipt(other, cached=None)
+        missing["attempt"]["tokens"]["billable_input"] = 38
+        self.assertIsNone(select([missing], other).bundle.coverage.basis)
+        search = req | {"web_search": True}
+        unknown = receipt(search, cached=None)
+        unknown["attempt"]["tokens"]["billable_input"] = 38
+        blocked = select([unknown], search).bundle
+        self.assertIsNone(blocked.coverage.basis)
+        self.assertIn("unknown_search_units", blocked.coverage.bundle_issues)
+
     def test_search_engine_and_served_gateway_route_are_required(self):
         req = gateway(True, search_options={"engine": "exa", "max_results": 5})
         route = req["route"]

@@ -52,6 +52,7 @@ class Coverage:
     length_fallback: bool
     band_version: int = BAND_VERSION
     bundle_issues: tuple[str, ...] = ()
+    bundle_assumptions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -70,10 +71,12 @@ class Sample:
     heuristic: int
     baseline: Baseline | None = None
     bundle_issues: tuple[str, ...] = ()
+    cache_read_assumption: str | None = None
 
     @property
     def tokens(self):
-        return self.row["attempt"]["tokens"]
+        tokens = self.row["attempt"]["tokens"]
+        return tokens | {"cached_input": 0} if self.cache_read_assumption else tokens
 
     @property
     def search(self):
@@ -147,6 +150,7 @@ def pool(samples, cutoff, basis, minimum, language, length_band, *, bundle=False
     effective = fsum(weights) ** 2 / fsum(w * w for w in weights) if weights else 0.0
     enough = effective >= minimum.effective or isclose(effective, minimum.effective, rel_tol=1e-14)
     issues = tuple(sorted({issue for s in samples for issue in s.bundle_issues})) if bundle else ()
+    assumptions = {s.cache_read_assumption for s in samples if s.cache_read_assumption} if bundle else set()
     qualifies = not issues and enough and prompts >= minimum.prompts and campaigns >= minimum.campaigns
     times = [(s.instant.isoformat(), s.row["receipt"]) for s in samples]
     earliest, first = min(times, default=(None, None))
@@ -156,6 +160,6 @@ def pool(samples, cutoff, basis, minimum, language, length_band, *, bundle=False
         earliest, latest, first, last,
         language, length_band, any(s.row["attempt"]["language"] != language for s in samples),
         any(s.length_band != length_band for s in samples),
-        bundle_issues=issues,
+        bundle_issues=issues, bundle_assumptions=tuple(sorted(assumptions)),
     )
     return Pool(coverage, clusters if qualifies else ())
