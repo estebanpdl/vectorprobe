@@ -104,7 +104,10 @@ class DirectModelTests(StudyCase):
         capped = DIRECT + '\n[budget]\nmax_usd="2"\n'
         self.write(capped)
         never = Mock(side_effect=AssertionError)
-        self.assertIn("with missing prices", self.cli("estimate", never))
+        estimate = self.cli("estimate", never)
+        self.assertIn("Unpriced", estimate)
+        self.assertIn(f"{MODEL} input price (1 call)", estimate)
+        self.assertIn(f"{MODEL} output price (1 call)", estimate)
         with patch.object(CredentialStore, "read", return_value={"openai": "fixture-key"}):
             self.assertIn("Cap stop", self.cli("run", never, 1))
             self.write(capped.replace('max_usd="2"', 'max_usd="unlimited"'))
