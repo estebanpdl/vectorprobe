@@ -13,6 +13,7 @@ from tests.support.forecast_history import CUTOFF, forecast_catalog, gateway, ma
 from vectorprobe.accounting.estimates import price_selection
 from vectorprobe.accounting.history_forecast import ForecastCell, forecast
 from vectorprobe.accounting.history_pools import HistoryPools
+from vectorprobe.accounting.history_usage import DrawTarget
 from vectorprobe.accounting.history_weights import MINIMUMS, Minimum
 from vectorprobe.accounting.pricing import quote, snapshot
 from vectorprobe.accounting.spend import Balance, CapStop, balance, check_cap
@@ -46,6 +47,13 @@ def pools(rows, *, minimums=ONE):
 
 def single(req, rows, prices=None, **options):
     return forecast([cell(req, prices)], pools(rows), **options).cells[0]
+
+
+def project(source, row, target_request, prices=None):
+    """Exercise projection without relaxing the pool's matching controls."""
+    selected = pools([row]).select(source, "en", prices or tariff())
+    member, = selected.bundle.clusters[0].members
+    return DrawTarget(target_request, prices or tariff()).project(member, selected.calibration)
 
 
 def split(row, reasoning):
@@ -217,24 +225,84 @@ class HistoryDrawTests(StudyCase):
         self.assertIn("missing catalog entry", missing.missing)
         self.assertEqual(missing.known_subtotal_usd, 0)
 
-    def test_context_is_per_turn_and_visible_limits_exclude_thoughts(self):
-        req = make_request("anthropic", search=True, search_options={"max_uses": 2},
-                           wire={"tools": [{"name": "web_search", "max_uses": 2}]})
-        row = receipt(req, inputs=250)
-        row["attempt"]["search"].update(observed="used", reported_count=4, count=4, basis="reported",
-                                        paths=["$.usage.server_tool_use.web_search_requests"])
-        ledger._validate(row)
-        result = single(req, [row], tariff(input_limit=100))
-        self.assertEqual((result.draws[0].usage.search_units, result.draws[0].usage.input), (2, 250))
-        self.assertEqual(result.draws[0].price.components_usd["search"], Decimal("0.02"))
-        for provider in ("xai", "gemini", "openai"):
-            req = make_request(provider, generation={"max_output_tokens": 10})
+    def test_zero_thinking_budget_preserves_billed_gemini_thoughts(self):
+        req = make_request("gemini", generation={"max_output_tokens": 128, "thinking_budget": 0})
+        row = split(receipt(req, output=624), 560)
+        item = single(req, [row])
+        self.assertEqual(item.basis, "setup")
+        draw = item.draws[0]
+        self.assertEqual((draw.usage.output, draw.usage.reasoning, draw.usage.non_reasoning), (624, 560, 64))
+        self.assertEqual(draw.price.components_usd["output"], Decimal("0.003120"))
+        self.assertEqual(item.quote, quote(req, tariff()))
+
+    def test_output_limit_requires_consistent_evidence_across_the_whole_bundle(self):
+        req = make_request(generation={"max_output_tokens": 16})
+        rows = [receipt(req, output=14), receipt(req, 1, output=19, age=900)]
+        prices = tariff(output_limit=5)
+        self.assertEqual(single(req, rows[:1], prices).draws[0].usage.output, 5)
+        draw = single(req, rows, prices, draws=1).draws[0]
+        self.assertEqual(draw.receipt, rows[0]["receipt"])
+        self.assertEqual(draw.usage.output, 14)
+        unknown = make_request(generation={})
+        self.assertEqual(single(unknown, [receipt(unknown, output=14)], prices).draws[0].usage.output, 14)
+
+    def test_only_tighter_supported_limits_clip_in_their_native_units(self):
+        for provider in ("gemini", "xai", "openai"):
+            req = make_request(provider, generation={"max_output_tokens": 40})
             row = split(receipt(req, output=35), 20)
-            usage = single(req, [row]).draws[0].usage
+            tighter = req | {"generation": {"max_output_tokens": 10}}
+            usage = project(req, row, tighter)
             expected = (10, 10) if provider == "openai" else (30, 20)
             self.assertEqual((usage.output, usage.reasoning), expected)
-        req = make_request("gemini", generation={"max_output_tokens": 10, "thinking_budget": 6})
-        self.assertEqual(single(req, [split(receipt(req, output=35), 20)]).draws[0].usage.output, 16)
+            exceeded = split(receipt(tighter, output=35), 20)
+            self.assertEqual(single(tighter, [exceeded]).draws[0].usage.output, 35)
+        req = make_request("gemini", generation={"max_output_tokens": 18, "thinking_budget": 24})
+        row = split(receipt(req, output=35), 20)
+        tighter = req | {"generation": {"max_output_tokens": 10, "thinking_budget": 6}}
+        self.assertEqual(project(req, row, tighter).output, 16)
+        # A contradicted or dynamic thought budget leaves the visible limit independent.
+        for budget in (0, 12, -1):
+            source = req | {"generation": {"max_output_tokens": 18, "thinking_budget": budget}}
+            observed = split(receipt(source, output=35), 20)
+            self.assertEqual(project(source, observed, tighter).output, 30)
+        unknown = receipt(req, output=35)
+        self.assertEqual(project(req, unknown, tighter).output, 35)
+        self.assertIsNone(project(req, unknown, tighter).reasoning)
+
+    def test_weaker_or_incomparable_limits_preserve_receipt_counts(self):
+        source = make_request("gemini", generation={"max_output_tokens": 12, "thinking_budget": 0})
+        row = split(receipt(source, output=35), 20)
+        looser = make_request("gemini", generation={"max_output_tokens": 13, "thinking_budget": 10})
+        usage = project(source, row, looser)
+        self.assertEqual((usage.output, usage.reasoning), (35, 20))
+        # Equal numeric settings do not make an aggregate limit evidence of a visible limit.
+        source = make_request("openai")
+        row = split(receipt(source, output=35), 20)
+        usage = project(source, row, make_request("gemini"), tariff(output_limit=10))
+        self.assertEqual((usage.output, usage.reasoning), (35, 20))
+
+    def test_context_is_per_turn_and_search_limits_require_donor_evidence(self):
+        def request(limit):
+            return make_request("anthropic", search=True, search_options={"max_uses": limit},
+                                wire={"tools": [{"name": "web_search", "max_uses": limit}]})
+
+        def observed(req):
+            row = receipt(req, inputs=450)
+            row["attempt"]["search"].update(observed="used", reported_count=4, count=4, basis="reported",
+                                            paths=["$.usage.server_tool_use.web_search_requests"])
+            ledger._validate(row)
+            return row
+
+        req = request(2)
+        prices = tariff(input_limit=100)
+        row = observed(req)
+        draw = single(req, [row], prices).draws[0]
+        self.assertEqual((draw.usage.search_units, draw.usage.input), (4, 450))
+        self.assertEqual(draw.price.components_usd["search"], Decimal("0.04"))
+        self.assertEqual(project(req, row, request(1), prices).search_units, 4)
+        source = request(5)
+        clipped = project(source, observed(source), req, prices)
+        self.assertEqual((clipped.search_units, clipped.input), (2, 300))
 
     def test_gateway_engine_limits_and_returned_extra_results(self):
         exa = gateway(True, search_options={"engine": "exa", "max_uses": 3,
@@ -245,12 +313,22 @@ class HistoryDrawTests(StudyCase):
         ledger._validate(row)
         draw = single(exa, [row], prices).draws[0]
         self.assertEqual((draw.usage.engine, draw.usage.search_units, draw.usage.billed_extra_results),
-                         ("exa", 2, 3))
-        self.assertEqual(draw.price.components_usd["search"], Decimal("0.014"))
+                         ("exa", 5, 3))
+        self.assertEqual(draw.price.components_usd["search"], Decimal("0.035"))
         self.assertEqual(draw.price.components_usd["extra_results"], Decimal("0.003"))
         self.assertEqual(draw.price.components_usd["request"], Decimal("0.001"))
         row["attempt"]["search"]["billed_extra_results"] = 14
-        self.assertEqual(single(exa, [row], prices).draws[0].usage.billed_extra_results, 6)
+        self.assertEqual(single(exa, [row], prices).draws[0].usage.billed_extra_results, 14)
+        row["attempt"]["search"]["billed_extra_results"] = 16
+        ledger._validate(row)
+        self.assertEqual(single(exa, [row], prices).draws[0].usage.billed_extra_results, 16)
+        source = gateway(True, search_options={"engine": "exa", "max_uses": 6,
+                                                            "max_tool_calls": 5, "max_results": 13})
+        donor = receipt(source, route=source["route"], engine="exa", searches=5)
+        donor["attempt"]["search"]["billed_extra_results"] = 14
+        ledger._validate(donor)
+        limited = project(source, donor, exa, prices)
+        self.assertEqual((limited.search_units, limited.billed_extra_results), (2, 6))
         native = gateway(True, search_options={"engine": "native", "max_uses": 1})
         native["gateway_endpoint"] = {"tag": native["route"], "provider": "Willow", "native_web_search": True,
                                       "published_prices": {"web_search": "0.045"}}

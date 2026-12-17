@@ -303,10 +303,18 @@ alone leave these choices unchanged.
 Input is the calibrated prompt estimate plus the receipt's signed search
 overhead, floored at zero. The ordinary input, cache reads and write classes
 scale together. Largest-remainder rounding keeps their sum exact. An input
-window applies to one turn. When a verified tool limit permits further
-turns, each can contribute another window. The output limit applies to
-visible tokens for Gemini and xAI. A known thinking budget limits the
-reasoning portion separately. Aggregate output is charged once.
+window applies to one turn. Each further tool turn can contribute another
+window. Aggregate output is charged once.
+
+Historical draws keep measured usage at the same settings, including
+reasoning billed despite a zero thinking budget. A target limit can reduce
+output, reasoning or search invocations only when it is stricter than the
+recorded limits and every eligible receipt has a count within its own
+limit. Each control is checked separately across the full selected pool,
+including receipts the seed misses. A missing, dynamic or exceeded limit
+cannot justify a reduction. Gemini and xAI limit visible output. Other
+providers limit aggregate output. Those two units are not interchangeable.
+An unverified invocation limit cannot cap cumulative input across turns.
 
 Draws use the selected tier, request fee, actual input classes and native
 search unit. Exa invocations and itemized extra results are distinct. Native

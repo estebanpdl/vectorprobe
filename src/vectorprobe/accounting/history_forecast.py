@@ -118,10 +118,12 @@ class _Members:
 def _outcomes(target, selection):
     """Price each possible whole observation once, before drawing from the distribution."""
     groups = []
-    for cluster in selection.bundle.clusters:
+    clusters = selection.bundle.clusters
+    limits = target.limits_for(member for cluster in clusters for member in cluster.members)
+    for cluster in clusters:
         outcomes = []
         for member in cluster.members:
-            usage = target.project(member, selection.calibration)
+            usage = target.project(member, selection.calibration, limits=limits)
             outcomes.append(Draw(usage, reprice(target, usage), cluster.campaign, cluster.prompt_digest,
                                  member.row["receipt"], member.baseline, member.residual, member.cache_read_assumption))
         groups.append(_Members(tuple(outcomes), tuple(accumulate(cluster.weights))))

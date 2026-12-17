@@ -11,6 +11,16 @@ from ..planning.request_policy import effective_generation
 from ..providers.openrouter.search import saved_options
 
 
+_VISIBLE_LIMIT = {"gemini", "xai"}
+
+
+@dataclass(frozen=True)
+class _Limits:
+    output: int | None = None
+    thinking: int | None = None
+    uses: int | None = None
+
+
 @dataclass(frozen=True)
 class Usage:
     input: int
@@ -52,17 +62,24 @@ def _allocate(total, tokens):
     return tuple(counts[1:])
 
 
-def _invocation_limit(request, gateway, options):
-    wire = request.get("wire") or {}
+def _invocation_limit(request, engine, options):
     if request["provider"] == "anthropic":
-        return next((t.get("max_uses") for t in wire.get("tools", ()) if t.get("name") == "web_search"), None)
-    if gateway is None:
+        return options.get("max_uses")
+    if request["provider"] != "openrouter":
         return None
     limits = [options.get("max_tool_calls")]
-    if gateway.engine == "exa" or (gateway.engine == "native" and resolve(
+    if engine == "exa" or (engine == "native" and resolve(
             "openrouter", request["model"], request.get("model_rules")).get("native_max_uses")):
-        limits.append(gateway.uses)
+        limits.append(options.get("max_uses"))
     return min((n for n in limits if type(n) is int and n > 0), default=None)
+
+
+def _tighter(target, donor, observed):
+    """A missing, dynamic or contradicted donor limit cannot justify cutting a receipt."""
+    if (type(target) is int and type(donor) is int and 0 <= target < donor
+            and observed is not None and observed <= donor):
+        return target
+    return None
 
 
 def _bounded(value, maximum):
@@ -72,7 +89,7 @@ def _bounded(value, maximum):
 def _output(provider, output, reasoning, maximum, thinking):
     if thinking is not None and thinking < 0:
         thinking = None
-    if provider in ("gemini", "xai"):
+    if provider in _VISIBLE_LIMIT:
         # These limits apply to candidates or visible tokens. Unknown thoughts
         # cannot be subtracted from aggregate output to invent a visible count.
         if reasoning is None:
@@ -104,35 +121,63 @@ class DrawTarget:
         options = {}
         if self.gateway:
             options = (saved_options(request["wire"]) if "wire" in request else request.get("search_options")) or {}
+        elif self.search and self.provider == "anthropic":
+            tools = (request.get("wire") or {}).get("tools", ())
+            options = next((t for t in tools if t.get("name") == "web_search"), {})
         self.gateway_policy = self.gateway is not None and not options.get("engine")
-        self.uses = _invocation_limit(request, self.gateway, options) if self.search else None
-        self.thinking = effective_generation(request).get("thinking_budget")
         self.quote = quote(request, prices)
+        self.limits = _Limits(self.quote.max_output, effective_generation(request).get("thinking_budget"),
+                              _invocation_limit(request, self.engine, options))
 
-    def _usage(self, inputs, output, reasoning, units, observed, extras, tokens=None):
-        units = _bounded(units, self.uses)
+    def limits_for(self, samples):
+        """Keep only stricter limits supported by the entire eligible population."""
+        maximum, thinking, uses = self.limits.output, self.limits.thinking, self.limits.uses
+        visible = self.provider in _VISIBLE_LIMIT
+        has_evidence = False
+        for sample in samples:
+            has_evidence = True
+            row, tokens = sample.row, sample.tokens
+            condition = row["condition"]
+            generation = condition["generation"]
+            if visible != (row["provider"] in _VISIBLE_LIMIT):
+                maximum = None
+            count = tokens["non_reasoning_output" if visible else "output"]
+            maximum = _tighter(maximum, generation.get("max_output_tokens"), count)
+            thinking = _tighter(thinking, generation.get("thinking_budget"), tokens["reasoning"])
+            if uses is not None:
+                requested = _invocation_limit(row, self.engine, condition["search_options"])
+                uses = _tighter(uses, requested, sample.search["count"])
+            if maximum is None and thinking is None and uses is None:
+                return _Limits()
+        return _Limits(maximum, thinking, uses) if has_evidence else _Limits()
+
+    def _usage(self, inputs, output, reasoning, units, observed, extras, tokens=None, *, limits=_Limits()):
+        recorded_units = units
+        units = _bounded(units, limits.uses)
         # A request with tools can consume a full input window on each turn.
         # A billable action count need not count every intermediate turn.
         context = self.entry.get("input_limit")
         if context is not None:
             if not self.search or observed == "not_used":
                 inputs = min(inputs, context)
-            elif self.uses is not None:
-                inputs = min(inputs, context * (1 + self.uses))
+            elif limits.uses is not None:
+                inputs = min(inputs, context * (1 + limits.uses))
         cached, short, long = _allocate(inputs, tokens) if tokens else (0, 0, 0)
-        output, reasoning = _output(self.provider, output, reasoning, self.quote.max_output, self.thinking)
-        if self.engine == "exa" and extras is not None and units is not None:
-            if self.entry.get("openrouter_search"):
-                extras = min(extras, self.gateway.extra_results * units)
+        output, reasoning = _output(self.provider, output, reasoning, limits.output, limits.thinking)
+        if (self.engine == "exa" and self.entry.get("openrouter_search")
+                and extras is not None and units != recorded_units):
+            extras = min(extras, self.gateway.extra_results * units)
         return Usage(inputs, cached, short, long, output, reasoning, observed, units,
                      SEARCH_UNITS[self.provider] if self.search and self.provider != "gemini" else None,
                      self.engine, extras, tokens.get("connector") if tokens else None)
 
-    def project(self, sample, calibration):
+    def project(self, sample, calibration, *, limits=None):
         t, s = sample.tokens, sample.search
         inputs = max(0, calibration.tokens + sample.residual)
+        if limits is None:
+            limits = self.limits_for((sample,))
         return self._usage(inputs, t["output"], t["reasoning"], s["count"] if self.search else 0,
-                           s["observed"] if self.search else None, s["billed_extra_results"], t)
+                           s["observed"] if self.search else None, s["billed_extra_results"], t, limits=limits)
 
     def _compatible_sample(self, cutoff):
         sample = self.prices.get("search_estimate")
@@ -158,9 +203,10 @@ class DrawTarget:
         inputs = estimate.expected_input
         if not self.search and calibration.ratio is not None:
             inputs = calibration.tokens
-        units = _bounded(sample["searches"] if sample else estimate.expected_searches, self.uses)
+        units = _bounded(sample["searches"] if sample else estimate.expected_searches, self.limits.uses)
         if self.search and (self.provider == "gemini" or (self.gateway and not self.engine)):
             units = None
         extras = self.gateway.extra_results * units if self.engine == "exa" else None
-        usage = self._usage(inputs, estimate.expected_output, estimate.expected_reasoning, units, None, extras)
+        usage = self._usage(inputs, estimate.expected_output, estimate.expected_reasoning, units, None, extras,
+                            limits=self.limits)
         return usage, sample
