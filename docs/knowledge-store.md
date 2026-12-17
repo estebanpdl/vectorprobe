@@ -116,10 +116,13 @@ vectorprobe knowledge backfill pilot/study.toml archive/campaign --dry-run --jso
 vectorprobe knowledge backfill pilot/study.toml archive/campaign
 ```
 
-Backfill works offline. It copies the database and transaction logs into
-private temporary storage, checks for changes during copying and lets SQLite
-read committed transactions there. A busy or changing source may need a
-retry. Older journals and interrupted receipts are normalized on that copy.
+Backfill works offline. Both preview and apply take the campaign writer
+lock while copying and verifying the database and transaction logs. The
+campaign directory must be private and allow access to the lock file.
+If absent, the command creates `.run.lock`. If a run holds the lock,
+backfill stops immediately without updating knowledge. Retry after the
+run finishes. SQLite reads committed transactions in private temporary
+storage. Older journals and interrupted receipts are normalized on that copy.
 The command leaves the original database, shared-memory index, logs and
 exports alone. It reads the saved requests and charges independently of
 any JSONL projections. A legacy settlement without enough evidence to

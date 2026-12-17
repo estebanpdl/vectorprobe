@@ -16,7 +16,7 @@ from vectorprobe.auth import protection
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.execution.adapter import fake_transport
-from vectorprobe.execution.journal import connect
+from vectorprobe.execution.journal import connect, writer_lock
 from vectorprobe.execution.runner import publish
 from vectorprobe.knowledge import ledger
 from vectorprobe.knowledge.observations import received_view, timestamp
@@ -26,6 +26,12 @@ from vectorprobe.planning.planner import compile_plan
 def hashes(directory):
     return {p.relative_to(directory): sha256(p.read_bytes()).hexdigest()
             for p in directory.rglob("*") if p.is_file()}
+
+
+def copy_campaign(source, target, *, ignore=None):
+    # copytree alone does not preserve the campaign's private Windows ACL.
+    protection.create_private_directory(target)
+    return shutil.copytree(source, target, dirs_exist_ok=True, ignore=ignore)
 
 
 class BackfillTests(StudyCase):
@@ -70,7 +76,7 @@ class BackfillTests(StudyCase):
 
     def test_backfill_dry_run_and_replay(self):
         directory, rows = self.campaign(repetitions=2)
-        copy = shutil.copytree(directory, self.root / "copy")
+        copy = copy_campaign(directory, self.root / "copy")
         (copy / "attempts.jsonl").write_text("stale projection", encoding="utf-8")
         paths = [self.path, directory, copy, copy]
         before = [hashes(directory), hashes(copy)]
@@ -102,9 +108,23 @@ class BackfillTests(StudyCase):
         self.assertEqual(saved, hashes(self.store))
         self.assertEqual([hashes(directory), hashes(copy)], before)
 
+    def test_backfill_refuses_busy_campaign_without_writing_sources_or_store(self):
+        self.campaign("prior", live=True)
+        ready, _ = self.campaign("ready")
+        busy, _ = self.campaign("busy", stop="after_dispatch_marker")
+        paths = (ready, busy, self.store)
+        before = list(map(hashes, paths))
+        with writer_lock(busy, existing=True):
+            for flags in ([], ["--dry-run"]):
+                error = self.invoke(ready, busy, *flags, code=2)
+                self.assertIn("Campaign is busy", error)
+        self.assertEqual(list(map(hashes, paths)), before)
+        preview = self.invoke(ready, busy, "--dry-run")
+        self.assertEqual(preview["dispositions"], {"answered": 1, "outcome_unknown": 1})
+
     def test_backfill_conflict_leaves_store_intact(self):
         directory, rows = self.campaign(repetitions=2)
-        copy = shutil.copytree(directory, self.root / "copy")
+        copy = copy_campaign(directory, self.root / "copy")
         with connect(copy) as db, db:
             db.execute("UPDATE attempts SET observed_at=123 WHERE ordinal=1 AND attempt_id=?", (rows[1]["receipt"],))
         before = hashes(copy)
@@ -143,7 +163,7 @@ class BackfillTests(StudyCase):
             self.assertGreater((directory / "journal.sqlite-wal").stat().st_size, 0)
             # Windows locks parts of a live shared-memory index. Freeze a
             # WAL-only receipt with a stale index and hash every input byte.
-            frozen = shutil.copytree(directory, self.root / "legacy", ignore=shutil.ignore_patterns("*-shm"))
+            frozen = copy_campaign(directory, self.root / "legacy", ignore=shutil.ignore_patterns("*-shm"))
             (frozen / "journal.sqlite-shm").write_bytes(bytes(32768))
             dry = self.invoke(directory, "--dry-run")
             self.assertEqual(dry["would_add"], 1)

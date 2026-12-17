@@ -44,13 +44,16 @@ def _snapshot(directory):
     with TemporaryDirectory() as temp:
         copy = Path(temp) / "campaign"
         protection.create_private_directory(copy)
-        parts = _files(directory)
-        for source in parts:
-            shutil.copyfile(source, copy / source.name)
-        if (parts != _files(directory)
-                or any(_digest(source) != _digest(copy / source.name) for source in parts)
-                or parts != _files(directory)):
-            raise StudyError("Campaign changed while copying. Retry after the writer finishes.")
+        # A live provider call can leave a stable dispatch marker while the
+        # runner waits. Only recover that marker after ruling out a live writer.
+        with journal.writer_lock(directory, existing=True):
+            parts = _files(directory)
+            for source in parts:
+                shutil.copyfile(source, copy / source.name)
+            if (parts != _files(directory)
+                    or any(_digest(source) != _digest(copy / source.name) for source in parts)
+                    or parts != _files(directory)):
+                raise StudyError("Campaign changed while copying. Retry after the writer finishes.")
         with journal.connect(copy) as db:
             if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise StudyError("Invalid campaign snapshot")
