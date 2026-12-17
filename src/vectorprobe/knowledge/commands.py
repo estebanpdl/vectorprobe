@@ -10,12 +10,18 @@ from ..configuration.settings import ENDPOINTS
 
 
 def configure(commands):
-    group = commands.add_parser("knowledge", help="Manage shared evidence from received answers", allow_abbrev=False)
+    group = commands.add_parser("knowledge", help="Manage saved evidence from direct campaigns", allow_abbrev=False)
     actions = group.add_subparsers(dest="action", required=True)
-    for action in ("show", "export", "import", "forget", "recover-controls"):
+    for action in ("show", "export", "import", "forget", "recover-controls", "backfill"):
         sub = actions.add_parser(action, allow_abbrev=False)
         sub.add_argument("--json", action="store_true", help="Print a JSON report")
-        if action == "recover-controls":
+        if action == "backfill":
+            sub.add_argument("campaigns", type=Path, metavar="CAMPAIGN", nargs="+",
+                             help="Study TOML or campaign directory with the saved journal")
+            sub.add_argument("--dry-run", action="store_true", help="Preview changes without writing knowledge")
+            sub.add_argument("--exclude-attempt", metavar="ID", action="append", default=[],
+                             help="Keep a previously deleted attempt out of this and future backfills. Repeat as needed.")
+        elif action == "recover-controls":
             sub.add_argument("campaign", type=Path, metavar="CAMPAIGN",
                              help="Study TOML or direct campaign directory with the saved journal")
         elif action in ("import", "export"):
@@ -47,6 +53,11 @@ def run(args):
 
             show(report, rows, detailed=args.model is not None or args.provider is not None)
             return 0
+    elif action == "backfill":
+        from .backfill import backfill, lines as backfill_lines
+
+        report.update(backfill(args.campaigns, dry_run=args.dry_run, excluded=args.exclude_attempt))
+        lines = backfill_lines(report)
     elif action == "recover-controls":
         from .recovery import recover_controls
 
@@ -67,4 +78,4 @@ def run(args):
         print(json_text(report))
     else:
         summary(f"Knowledge {action}", lines)
-    return 0
+    return 2 if report.get("conflicts") else 0

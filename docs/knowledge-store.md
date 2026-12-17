@@ -106,6 +106,42 @@ and learned token estimates.
 A write failure leaves the campaign receipt intact. Vectorprobe warns about
 the missing observation and continues without resending the request.
 
+### Backfill direct attempts from saved campaigns
+
+List the campaigns you want to include. Each input can be a study TOML or a
+directory containing `journal.sqlite`. Start with a preview.
+
+```sh
+vectorprobe knowledge backfill pilot/study.toml archive/campaign --dry-run --json
+vectorprobe knowledge backfill pilot/study.toml archive/campaign
+```
+
+Backfill works offline. It copies the database and transaction logs into
+private temporary storage, checks for changes during copying and lets SQLite
+read committed transactions there. A busy or changing source may need a
+retry. Older journals and interrupted receipts are normalized on that copy.
+The command leaves the original database, shared-memory index, logs and
+exports alone. It reads the saved requests and charges independently of
+any JSONL projections. A legacy settlement without enough evidence to
+verify its charge kind stops the batch.
+
+The report maps each input to a campaign and counts each direct attempt
+once across aliases and copies. It groups dispatches by provider, outcome
+and charge kind, with a separate charge breakdown for answers. Prepared
+attempts and fixtures appear under `skipped`. The `accepted` count includes
+matching existing rows. `would_add` counts missing observations and
+`would_upgrade` counts matching rows that gain detail. A preview never
+creates or repairs the store. Applying rechecks the selected private ledger
+under its lock and preserves receipt dates and import history. If copies
+or the ledger disagree about a receipt, the command reports conflicts,
+exits with code 2 and writes no observations or exclusions.
+
+Earlier versions kept no record of deletions. A deleted observation can
+therefore look like one that was never saved. For each known deletion,
+add `--exclude-attempt ID` to both commands, using the full lowercase
+hexadecimal attempt ID. Applying saves these IDs for subsequent backfills.
+This option skips replay. Use `knowledge forget` to remove existing rows.
+
 ### Recover controls from an earlier campaign
 
 Older builds recorded every received error as `rejected`. A row with no
@@ -185,6 +221,13 @@ Use `--model` alone to match an exact model across providers, or `--all` alone
 to clear every observation, including any legacy GUI rows. Campaign journals,
 catalog snapshots, credentials and previous exports stay intact. Reimporting
 a saved file can restore the API observations.
+
+Forgetting records a UTC cutoff for the selected scope, even when no rows
+match yet. Backfill skips observations dated at or before that cutoff.
+Later direct responses can establish new history. The private ledger
+retains the scope and cutoff alongside any individual replay exclusions.
+These records stay out of `knowledge show` and exchange files. Update
+every installation sharing the ledger before using backfill or forget.
 
 ## Refresh the catalog
 

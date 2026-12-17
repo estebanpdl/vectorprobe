@@ -62,6 +62,13 @@ class KnowledgeTests(StudyCase):
             return json.loads(out.getvalue())
         return out.getvalue()
 
+    def assert_cleared(self):
+        self.assertEqual(ledger.read(), [])
+        self.assertEqual(ledger.read_attempts(), [])
+        cutoff, = [json.loads(line) for line in self.file.read_bytes().splitlines()]
+        self.assertEqual(cutoff, dict(version=1, kind="exclusion", provider=None, model=None,
+                                      through=cutoff["through"]))
+
     def test_received_answers_and_median_cost_leave_bounds_and_admissions_intact(self):
         cfg = DIRECT.replace("[study]", '[study]\nsystem_prompt="private system text"')
         self.write(cfg)
@@ -258,7 +265,9 @@ class KnowledgeTests(StudyCase):
         self.assertEqual(ledger.read_attempts(), [row | {"imports": imported["imports"]}])
         other = legacy | {"receipt": "d" * 64, "model": "earlier"}
         self.assertEqual(ledger.append([other]), 1)
-        self.assertEqual([json.loads(line)["version"] for line in self.file.read_bytes().splitlines()], [2, 1])
+        saved = [json.loads(line) for line in self.file.read_bytes().splitlines()]
+        self.assertEqual([row["version"] for row in saved if row["kind"] == "api"], [2, 1])
+        self.assertEqual(sum(row["kind"] == "exclusion" for row in saved), 1)
         self.assertEqual(self.invoke("knowledge", "show")["observations"], 2)
         self.assertEqual(ledger.forget("openai", "earlier"), 1)
         self.assertEqual(ledger.read_attempts(), [row | {"imports": imported["imports"]}])
@@ -307,7 +316,7 @@ class KnowledgeTests(StudyCase):
         self.assertIn("incomplete final record", self.invoke("knowledge", "show", machine=False))
         self.assertNotIn("Recovery", self.invoke("knowledge", "show", machine=False))
         self.assertEqual(self.invoke("knowledge", "forget", "--all")["removed"], 2)
-        self.assertEqual(self.file.read_bytes(), b"")
+        self.assert_cleared()
 
     def test_corrupt_complete_line_stops_recovery_without_altering_the_file(self):
         self.write(DIRECT)
@@ -451,4 +460,4 @@ class KnowledgeTests(StudyCase):
         self.assertEqual(ledger.forget(None, DRAFT_MODEL), 1)
         self.assertEqual(ledger.read(), [])
         self.assertEqual(self.invoke("knowledge", "forget", "--all")["removed"], 1)
-        self.assertEqual(self.file.read_bytes(), b"")
+        self.assert_cleared()

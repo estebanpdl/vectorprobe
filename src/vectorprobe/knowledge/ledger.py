@@ -1,5 +1,6 @@
 """Private JSONL evidence, deduplicated imports and explicit removal."""
 
+from contextlib import nullcontext
 from datetime import datetime
 import hashlib
 import json
@@ -13,6 +14,7 @@ from ..auth import protection
 from ..configuration.schema import StudyError, unique_json_object
 from ..configuration.settings import ENDPOINTS, GENERATION_KEYS, SEARCH_KEYS
 from ..configuration.search_locations import FIELDS
+from . import exclusions
 from .attempt_schema import validate_attempt
 from .observations import attempt_observation, canonical, received_view, timestamp
 from .storage import knowledge_directory, read_private, replace_private, write_new
@@ -29,6 +31,10 @@ _CAPTURE = {"reasoning.summary", "thinking.display", "thinkingConfig.includeThou
 _NAME = "observations.jsonl"
 _NOTICE = ".observations-recovered"
 _HEX = re.compile("[0-9a-f]{64}")
+
+
+class _Conflict(StudyError):
+    """Two valid observations disagree on the same receipt."""
 
 
 def _require(check):
@@ -106,7 +112,7 @@ def _combine(prior, row, request=None):
     else:
         left, right = received_view(prior), received_view(row)
         if left is None or right is None:
-            raise StudyError("Conflicting knowledge records for one receipt")
+            raise _Conflict("Conflicting knowledge records for one receipt")
     original = left | {"imports": []}
     incoming = right | {"imports": []}
     same = original == incoming
@@ -119,18 +125,24 @@ def _combine(prior, row, request=None):
         elif original == (incoming | {"control": prior["control"]}):
             same = same_control(request, prior["control"], row["control"])
     if not same:
-        raise StudyError("Conflicting knowledge records for one receipt")
+        raise _Conflict("Conflicting knowledge records for one receipt")
     if prior["version"] == 1 and row["version"] == 2:
         prior = prior | {"version": 2, "attempt": row["attempt"]}
     return prior
 
 
-def _unique(rows, *, keep_legacy=False):
+def _unique(rows, *, keep_private=False):
     result = {}
     for row in rows:
+        if isinstance(row, dict) and row.get("kind") == "exclusion":
+            key = exclusions.key(row)
+            if keep_private:
+                _require(key not in result)
+                result[key] = row
+            continue
         if isinstance(row, dict) and row.get("kind") == "surface":
             # Keep retired rows intact on unrelated rewrites. Never import or report them.
-            if keep_legacy:
+            if keep_private:
                 result[("surface", len(result))] = row
             continue
         _validate(row)
@@ -139,18 +151,23 @@ def _unique(rows, *, keep_legacy=False):
     return result
 
 
-def _read(path, *, repair=False, keep_legacy=False):
-    if protection.inspect_path(path) is None:
-        return {}
-    raw = read_private(path)
+def _decode(raw, *, keep_private):
     # The newline commits the record. Split before decoding in case a UTF-8 character tore.
     end = raw.rfind(b"\n") + 1
     try:
         lines = raw[:end].decode("utf-8").split("\n")[:-1]
         decoded = (json.loads(line, object_pairs_hook=unique_json_object) for line in lines)
-        rows = _unique(decoded, keep_legacy=keep_legacy)
+        rows = _unique(decoded, keep_private=keep_private)
     except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as exc:
         raise StudyError("Invalid knowledge observations file") from exc
+    return rows, end
+
+
+def _read(path, *, repair=False, keep_private=False):
+    if protection.inspect_path(path) is None:
+        return {}
+    raw = read_private(path)
+    rows, end = _decode(raw, keep_private=keep_private)
     if repair and end < len(raw):
         replace_private(path.with_name(_NOTICE), b"pending\n")
         replace_private(path, raw[:end])
@@ -219,13 +236,13 @@ def _write(batch, *, add_missing, requests=None, fresh=False):
         if fresh and len(batch) == 1 and _fresh_attempt(path, next(iter(batch.values()))):
             _append_locked(path, batch.values())
             return 1
-        seen = _read(path, repair=True, keep_legacy=True)
+        seen = _read(path, repair=True, keep_private=True)
         changed = 0
         added = []
         for key, row in batch.items():
             prior = seen.get(key)
             if prior is None:
-                if add_missing:
+                if add_missing and not (requests and exclusions.reason(seen, row)):
                     added.append(row)
                 continue
             merged = _combine(prior, row, requests.get(key) if requests else None)
@@ -261,6 +278,55 @@ def merge_recovered(records, *, add_missing=False):
     batch = _unique(row for row, _ in records)
     requests = {_identity(row): request for row, request in records}
     return _write(batch, add_missing=add_missing, requests=requests)
+
+
+def backfill(records, conflicts, excluded, *, dry_run):
+    """Plan against a single ledger image. Publish all changes in one locked replacement."""
+    rules = [exclusions.known(receipt) for receipt in excluded]
+    for row, _ in records:
+        _validate(row)
+    write = not dry_run and not conflicts and bool(records or rules)
+    directory = knowledge_directory(create=write)
+    lock = (protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later.")
+            if write else nullcontext())
+    with lock:
+        path = directory / _NAME if directory else None
+        raw = read_private(path) if path and protection.inspect_path(path) is not None else b""
+        seen, end = _decode(raw, keep_private=True)
+        before = len(seen)
+        for rule in rules:
+            seen[exclusions.key(rule)] = rule
+        new_rules = len(seen) - before
+        decisions = dict.fromkeys(conflicts, "conflict")
+        for row, request in records:
+            receipt = row["receipt"]
+            if receipt in conflicts:
+                continue
+            reason = exclusions.reason(seen, row)
+            if reason:
+                decisions[receipt] = reason
+                continue
+            key = _identity(row)
+            prior = seen.get(key)
+            if prior is None:
+                seen[key] = row
+                decisions[receipt] = "add"
+                continue
+            try:
+                merged = _combine(prior, row, request)
+            except _Conflict:
+                decisions[receipt] = "conflict"
+                continue
+            _validate(merged)
+            decisions[receipt] = "existing" if merged == prior else "upgrade"
+            seen[key] = merged
+        changes = new_rules or any(value in ("add", "upgrade") for value in decisions.values())
+        if write and changes and "conflict" not in decisions.values():
+            data = _encode(seen.values())
+            if end < len(raw):
+                replace_private(directory / _NOTICE, b"pending\n")
+            replace_private(path, data)
+        return decisions, new_rules
 
 
 def record_api(study_id, job, *args, recovering=False, **kwargs):
@@ -333,14 +399,26 @@ def matches(row, provider, model):
 
 
 def forget(provider, model):
-    directory = knowledge_directory()
-    if directory is None:
-        return 0
+    directory = knowledge_directory(create=True)
     path = directory / _NAME
     with protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later."):
-        rows = _read(path, repair=True, keep_legacy=True).values()
-        keep = [] if provider is None and model is None else [row for row in rows if not matches(row, provider, model)]
-        removed = len(rows) - len(keep)
-        if removed:
-            replace_private(path, _encode(keep))
+        rows = _read(path, repair=True, keep_private=True)
+        rule = exclusions.cutoff(provider, model)
+        removed = 0
+        for key, row in list(rows.items()):
+            if row["kind"] == "exclusion":
+                if ("through" in row and (provider is None or row["provider"] == provider)
+                        and (model is None or row["model"] == model)
+                        and datetime.fromisoformat(row["through"]) <= datetime.fromisoformat(rule["through"])):
+                    del rows[key]
+            elif (provider is None and model is None) or matches(row, provider, model):
+                del rows[key]
+                removed += 1
+                # Even a receipt dated ahead of this clock must stay forgotten.
+                if (row["kind"] == "api" and
+                        datetime.fromisoformat(row["observed_at"]) > datetime.fromisoformat(rule["through"])):
+                    entry = exclusions.known(row["receipt"])
+                    rows[exclusions.key(entry)] = entry
+        rows.setdefault(exclusions.key(rule), rule)
+        replace_private(path, _encode(rows.values()))
         return removed
