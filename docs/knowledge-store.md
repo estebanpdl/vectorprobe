@@ -171,7 +171,7 @@ or a knowledge-write warning.
 
 ### How a new study uses the evidence
 
-Vectorprobe uses learned evidence only when the provider, model, endpoint,
+Vectorprobe uses capability evidence only when the provider, model, endpoint,
 API version, adapter, route, routing constraints and all reasoning, search,
 location and generation settings match exactly. A rejection counts only
 when Vectorprobe can name the sent field the provider rejected. The
@@ -199,6 +199,61 @@ without billing those tokens twice. A missing sample leaves the existing
 estimate in place. These observations can span different prompts. Small
 samples and changes in workload can make the estimates less representative.
 The study's limits and the upper bound for dispatch stay in force.
+
+### Selecting comparable usage history
+
+For offline analysis, `accounting.history_pools.HistoryPools` takes private
+attempt observations, a timezone-aware cutoff and a price catalog. Its
+`select(request, language, prices)` method returns a base input estimate,
+coverage by metric and a pool of complete usage records. The selector has
+no effect on CLI estimates, capability decisions or spending limits.
+
+Only direct answers with attributable usage observed by the cutoff contribute.
+The selector checks the serving endpoint and model. For OpenRouter it requires
+an evidenced endpoint tag. A fallback can contribute only to the upstream
+that served it. Older exchange records lack private measurements and prompt
+digests, so they remain available for exact evidence lookup only.
+
+| Basis | Comparable records | Minimum effective observations | Prompts | Campaigns |
+| --- | --- | ---: | ---: | ---: |
+| `setup` | Exact controls and route | 8 | 3 | 2 |
+| `model` | Same provider and model, allowing different sampling and location settings | 20 | 5 | 2 |
+| `provider` | Comparable models on the same provider and serving route | 50 | 5 | 2 |
+| `compatible_history` | Registered direct providers with matching token semantics and search off | 100 | 5 | 2 |
+
+Each metric and the complete bundle must qualify independently. The selector
+keeps search settings, engine, unit, effective reasoning controls and output
+limits aligned. Cross-provider comparisons cover normalized tokens from
+OpenAI, Anthropic, Gemini, xAI and Mistral. Tool charges and cache write
+classes stay provider-specific. Native and Exa searches stay separate.
+
+Length bands use combined prompt and system UTF-8 bytes. Version 1 uses
+inclusive upper limits of 128, 512, 2,048 and 8,192 bytes plus a final open
+band. Within a basis the selector tries the same language and band first,
+then includes adjacent bands, then tries other languages in the same band
+before including adjacent bands. For input calibration it first checks both
+setup and model within the target language. Coverage records each fallback.
+
+Each campaign and prompt/system digest forms one cluster. The newest eligible
+receipt sets its weight, which halves every 30 days. Receipts divide that
+weight according to their own recency. A copy counts in the raw total but
+adds no weight. Effective observations equal the square of the sum of cluster
+weights divided by the sum of their squares.
+
+Base input starts with the byte count divided by four, rounded up, plus the
+model's search-off allowance or 16 tokens. A qualifying pool scales this
+estimate by the lower weighted median of observed to estimated input ratios.
+For each search-on answer the selector subtracts the matched search-off input,
+or uses that donor prompt's calibrated or heuristic baseline if unpaired.
+The signed difference stays with the receipt's search use, count, cache split
+and aggregate output. Negative differences are retained.
+
+A receipt with known output and an unknown cache split can support the
+output metric alone. A complete bundle needs attributable input, a consistent
+cache split and aggregate output. Search also requires evidenced use or
+non-use and metered units. Exa use needs billed extra results. A visible
+Gemini query count is a proxy. Missing counts stay unknown. Reasoning tokens
+remain part of aggregate output even when the breakdown is unavailable.
 
 ## Share or remove observations
 

@@ -265,6 +265,12 @@ class Quote:
     learned_tokens: dict | None = None
 
 
+def prompt_input(byte_count, allowance=None, *, search=False):
+    """Estimate UTF-8 prompt and system tokens including the applicable framing allowance."""
+    overhead = allowance["on" if search else "off"] if allowance is not None else 16
+    return (byte_count + 3) // 4 + overhead
+
+
 def quote(request, prices, *, gateway_credits_confirmed=False, learned_tokens=None):
     entry = prices["entry"] or {}
     provider = request["provider"]
@@ -272,15 +278,11 @@ def quote(request, prices, *, gateway_credits_confirmed=False, learned_tokens=No
     prompt_bytes = sum(len((request.get(k) or "").encode("utf-8")) for k in ("prompt", "system_prompt"))
     # An estimation heuristic only. Admission uses the published model windows.
     allowance = prices.get("input_allowance")
-    if allowance is not None:
-        overhead = allowance["on" if search else "off"]
-    else:
-        overhead = 16
-        if search:
-            overhead += entry.get("search_input_adjustment", {}).get("tokens", 0)
-            if provider == "anthropic" and request["model"].startswith("claude-haiku-4-5"):
-                overhead += 496  # Published auto-tool prompt overhead for Haiku 4.5.
-    expected_in = (prompt_bytes + 3) // 4 + overhead
+    expected_in = prompt_input(prompt_bytes, allowance, search=search)
+    if search and allowance is None:
+        expected_in += entry.get("search_input_adjustment", {}).get("tokens", 0)
+        if provider == "anthropic" and request["model"].startswith("claude-haiku-4-5"):
+            expected_in += 496  # Published auto-tool prompt overhead for Haiku 4.5.
     maximum_in = entry.get("input_limit")
     generation = effective_generation(request)
     maximum_out = generation.get("max_output_tokens", entry.get("output_limit"))

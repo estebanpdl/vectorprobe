@@ -118,6 +118,8 @@ campaign journal untouched.
 
 ## Run and resume
 
+The first `run` or `resume` with this version upgrades the campaign journal to format 5, which older builds cannot open.
+
 `run` previews the cost of newly admitted work. `resume` previews the work
 selected after recovery, including any replacement requests you authorized.
 Direct campaigns show their spend cap and prior balance. The terminal preview

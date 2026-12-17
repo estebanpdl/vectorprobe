@@ -1,0 +1,192 @@
+"""Compatibility of attempt measurements for usage forecasting, independent of capabilities."""
+
+from dataclasses import dataclass, replace
+import re
+
+from .gateway_search_prices import search_price
+from ..configuration.settings import ENDPOINTS
+from ..knowledge.metering import SEARCH_UNITS
+from ..knowledge.observations import canonical, scope
+
+
+# Only direct, tool-free normalized input and aggregate output have a common unit.
+# Provider-specific writes, native searches, proxies and gateway routes stay separate.
+TOKEN_FAMILIES = {
+    "openai": "direct_tokens",
+    "anthropic": "direct_tokens",
+    "gemini": "direct_tokens",
+    "mistral": "direct_tokens",
+    "xai": "direct_tokens",
+}
+
+
+@dataclass(frozen=True)
+class Profile:
+    provider: str
+    model: str
+    route: str | None
+    setup: str
+    controls: str
+    search: bool
+    search_setup: str | None
+    options: str | None
+    engine: str | None
+    unit: str | None
+
+    def off(self):
+        return replace(self, search=False, search_setup=None, options=None, engine=None, unit=None)
+
+    def keys(self):
+        """Only the exact key keeps sampling controls, geography and requested route policy."""
+        common = self.route, self.search, self.engine, self.unit
+        yield ("setup", self.setup, self.search_setup, *common)
+        compatible = self.controls, self.options, *common
+        yield ("model", self.provider, self.model, *compatible)
+        yield ("provider", self.provider, *compatible)
+        if not self.search and self.provider in TOKEN_FAMILIES:
+            yield ("compatible_history", TOKEN_FAMILIES[self.provider], *compatible)
+
+
+def _profile(record, route, engine):
+    condition = record["condition"]
+    search = condition["web_search"]
+    generation = condition["generation"]
+    # Preserve reasoning budgets and response limits even when relaxing sampling settings.
+    material = {k: v for k, v in generation.items() if k not in ("temperature", "top_p")}
+    enabled = condition["enabled"]
+    controls = canonical([enabled if enabled is not None else condition["reasoning"],
+                          condition["effort"], condition["reasoning_controls"], material])
+    search_keys = ("location", "location_fields", "search_options")
+    base = {k: v for k, v in condition.items() if k not in (*search_keys, "web_search")}
+    identity = ("provider", "model", "route", "endpoint", "api_version", "adapter")
+    setup = canonical([*(record[k] for k in identity), base])
+    options = {k: v for k, v in condition["search_options"].items() if k != "engine"}
+    return Profile(record["provider"], record["model"], route, setup, controls, search,
+                   canonical([condition[k] for k in search_keys]) if search else None,
+                   canonical(options) if search else None, engine if search else None,
+                   SEARCH_UNITS[record["provider"]] if search else None)
+
+
+def _standard(record):
+    provider = record["provider"]
+    return ((record["endpoint"], record["api_version"]) == ENDPOINTS[provider]
+            and record["adapter"] == f"{provider}-direct/1"
+            and (provider == "openrouter" or record.get("route") is None))
+
+
+def target_profile(request):
+    record = scope(request)
+    if not _standard(record) or request.get("region"):
+        return None
+    engine = None
+    route = record["route"]
+    if record["provider"] == "openrouter":
+        if not route:
+            return None
+        route = route.casefold()
+        if record["condition"]["web_search"]:
+            engine = search_price(request, {}).engine
+    return _profile(record, route, engine)
+
+
+def _served_route(row):
+    """A fallback can donate to its evidenced route only."""
+    provider = row["provider"]
+    served = row["served_route"]
+    if not served:
+        return None
+    if provider == "openrouter":
+        allowed = row["condition"]["allowed_routes"] or [row["route"]]
+        return served.casefold() if any(tag and tag.casefold() == served.casefold() for tag in allowed) else None
+    endpoints = {row["endpoint"]}
+    if provider == "gemini":
+        endpoints.add(f'{row["endpoint"]}/{row["model"]}:generateContent')
+    if served in endpoints and row["served_provider"] == provider:
+        return "direct"
+    return None
+
+
+def donor_profile(row):
+    """Accept only attributable direct answers from the private attempt projection."""
+    if row.get("version") != 2 or row.get("kind") != "api" or row.get("outcome") != "accepted":
+        return None
+    attempt = row["attempt"]
+    if (attempt["delivery"] != "received" or attempt["outcome"] != "answered"
+            or row["cost_kind"] == "fixture" or not _standard(row)):
+        return None
+    served = _served_route(row)
+    model = attempt["served_model"]
+    if not served or (model and model != row["model"]
+                      and not re.fullmatch(re.escape(row["model"]) + r"-\d{4}-?\d{2}-?\d{2}", model)):
+        return None
+    provider = row["provider"]
+    condition, search = row["condition"], attempt["search"]
+    if search["unit"] != SEARCH_UNITS[provider]:
+        return None
+    engine = search["engine"]
+    if not condition["web_search"]:
+        if (search["observed"] in ("used", "failed") or search["count"] or search["proxy_count"]
+                or search["basis"] in ("conflict", "partial") or engine):
+            return None
+    elif provider == "openrouter":
+        pinned = condition["search_options"].get("engine")
+        if engine is None and search["observed"] == "not_used" and search["count"] == 0:
+            engine = pinned
+        if engine is None or (pinned and engine != pinned):
+            return None
+    return _profile(row, served if provider == "openrouter" else None, engine)
+
+
+def _cache_split(provider, tokens):
+    total, cached = tokens["input"], tokens["cached_input"]
+    written = tokens["cache_write"]
+    if total is None or cached is None or cached > total:
+        return False
+    if written:
+        short, long = tokens["write_short"], tokens["write_long"]
+        if provider == "openrouter":
+            if short != written or long is not None:
+                return False
+        elif short is None or long is None or short + long != written:
+            return False
+    ordinary = tokens["billable_input"]
+    if written is None and ordinary is None:
+        return False
+    remainder = total - cached - (written or 0)
+    return remainder >= 0 and (ordinary is None or ordinary == remainder)
+
+
+def metrics(sample):
+    """Fields usable from this one receipt. Missing components never borrow another row's values."""
+    tokens, search = sample.tokens, sample.search
+    result = set()
+    if tokens["input"] is not None:
+        if sample.baseline:
+            result.add("search_input")
+        elif sample.heuristic:
+            result.add("input_ratio")
+    if tokens["output"] is not None:
+        result.add("output")
+        if tokens["reasoning"] is not None:
+            result.add("reasoning")
+    for field in ("cached_input", "cache_write", "write_short", "write_long"):
+        if tokens[field] is not None:
+            result.add(field)
+    if _cache_split(sample.row["provider"], tokens):
+        result.add("cache")
+    required = {"output", "cache"}
+    if sample.row["condition"]["web_search"]:
+        required.update(("search_input", "search_use", "search_units"))
+        if search["basis"] != "conflict" and search["observed"] in ("used", "not_used"):
+            result.add("search_use")
+        if search["count"] is not None and search["basis"] in ("reported", "actions", "non_use"):
+            result.add("search_units")
+        if search["basis"] == "proxy" and search["proxy_count"] is not None:
+            result.add("proxy_count")
+        if search["engine"] == "exa" and search["count"]:
+            required.add("billed_extra_results")
+            if search["billed_extra_results"] is not None:
+                result.add("billed_extra_results")
+    if required <= result:
+        result.add("bundle")
+    return result
