@@ -254,6 +254,13 @@ The nested `attempts` records retain each ordinal, admission reason, replacement
 
 ## Reading reasoning evidence
 
+When Anthropic receives `thinking.type = between_tools`, its short updates
+between tool calls arrive in `thinking` blocks. The export labels readable
+updates `between_tools` in `reasoning_kind` and `reasoning_blocks`. They stay
+in `reasoning_text` on the off arm, separate from the answer. The reader
+labels them **Updates between tool calls**. For older exports, check
+`reasoning_controls_sent` because these blocks could be labeled `summary`.
+
 The aggregate kind `none` means a parseable response contained no qualifying block. A null kind can also accompany readable text of undetermined completeness. An opaque-only receipt can have a block, a null token count and no readable text. A historical receipt without a reasoning projection has null reasoning measurements. Use only `answer` for final-answer narrative analysis. Trace text and URLs belong to the reasoning evidence.
 
 **Examples of receipt shapes**

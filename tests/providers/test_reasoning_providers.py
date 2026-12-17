@@ -10,6 +10,7 @@ from vectorprobe.providers.openrouter.catalog import BUNDLED, read_snapshot, sid
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.providers.direct import dispatch_once
 from vectorprobe.evidence.reasoning_evidence import reasoning_record
+from vectorprobe.knowledge.evidence import prediction_source
 from vectorprobe.providers.sdk import collect
 from vectorprobe.evidence.search_evidence import search_evidence
 from vectorprobe.model_metadata.reasoning_modes import gateway_modes, model_modes
@@ -165,7 +166,7 @@ class ReasoningProviderTests(StudyCase):
         both = (False, True)
         cases = [
             ("anthropic", "claude-haiku-5-5", "medium", both),
-            ("anthropic", "claude-sonnet-5-5", "high", (False,)),
+            ("anthropic", "claude-sonnet-5-5", "high", both),
             ("anthropic", "claude-opus-5-5", "medium", ()),
             ("openai", "gpt-6-luna", "medium", both),
             ("openai", "gpt-6.1-terra", "medium", both),
@@ -191,9 +192,39 @@ class ReasoningProviderTests(StudyCase):
                     eligible = default["enabled"] if requested else search in off_search
                     self.assertEqual(cell.admission.capability, "supported" if eligible else "unverified")
                     self.assertIsNotNone(cell.request["wire"])
+                    if model == "claude-sonnet-5-5":
+                        date = "2026-12-16" if search and not requested else "2026-12-15"
+                        self.assertEqual(default["date"], "2026-12-15")
+                        self.assertEqual(cell.request["reasoning"]["date"], date)
+                        self.assertEqual(prediction_source(cell.request)["date"], date)
                     if requested and eligible:
                         effective = cell.request["generation_policy"]["effective"]
                         self.assertFalse({"reasoning_effort", "thinking_level", "thinking_budget"} & effective.keys())
+
+    def test_messages_off_with_search_uses_the_model_control_at_the_sdk_boundary(self):
+        for model, control, status in (("claude-sonnet-5-5", "between_tools", "supported"),
+                                       ("claude-opus-5-5", "disabled", "unverified")):
+            with self.subTest(model=model):
+                study = study_text("anthropic", model, [False], "web_search=[true]")
+                cell, = compile_plan(self.study(study)).cells
+                self.assertTrue(cell.dispatchable)
+                self.assertEqual(cell.admission.capability, status)
+                req = cell.request
+                self.assertEqual(req["wire"]["thinking"], {"type": control})
+                self.assertEqual(req["wire"]["tools"][0]["name"], "web_search")
+                result = self.exchange(req, body_for("anthropic", model))["reasoning"]
+                self.assertEqual(result["controls_sent"], {"thinking.type": control})
+                self.assertEqual(result["requested"], "off")
+                self.assertFalse(result["effective_enabled"])
+                self.assertEqual(result["kind"], "between_tools" if control == "between_tools" else "summary")
+
+    def test_saved_between_tools_wire_distinguishes_updates_from_an_on_assignment(self):
+        request = dict(provider="anthropic", model="example-model", wire={"thinking": {"type": "between_tools"}})
+        record = reasoning_record(request, "received", body_for("anthropic", request["model"]))
+        self.assertEqual(record["requested"], "provider_default")
+        self.assertFalse(record["effective_enabled"])
+        self.assertEqual(record["kind"], "between_tools")
+        self.assertEqual(record["text"], TRACE)
 
     def test_disabled_messages_and_explicit_conversations_effort_reach_sdk(self):
         for model, control in (("claude-haiku-5-5", "disabled"), ("claude-sonnet-5-5", "between_tools")):
