@@ -3,10 +3,12 @@
 from dataclasses import asdict, dataclass, field, replace
 import json
 from pathlib import Path
+import time
 
 from ..planning import planner
 from ..planning.conditions import capability_error
 from .adapter import wire_request
+from .duration import Traffic, traffic
 from ..reporting.export_schema import EXPORT_SCHEMA_VERSION
 from .journal import check_directory, connect, encode, require_dispatch
 from .rejections import RejectedControls
@@ -151,6 +153,7 @@ class Preview:
     budget: dict
     balance: Balance
     rejections: RejectedControls
+    traffic: Traffic | None = None
 
     def dispatchable(self, cell):
         return cell.dispatchable and not self.rejections.reason(cell)
@@ -292,7 +295,11 @@ def preview(plan: Plan) -> Preview:
     if not (directory / "journal.sqlite").exists():
         return compare(plan, Campaign({}, 0, {}))
     with connect(directory, readonly=True) as db:
-        return compare(plan, read_campaign(db, plan.run_id), db)
+        campaign = read_campaign(db, plan.run_id)
+        view = compare(plan, campaign, db)
+        if view.additions:
+            view.traffic = traffic(db, campaign, time.time())
+        return view
 
 
 def _manifest(plan, campaign, view):

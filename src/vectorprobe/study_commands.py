@@ -52,14 +52,14 @@ class CampaignReport:
         if self.display:
             self.display.setup(message)
 
-    def _start(self, data, plan=None, view=None):
+    def _start(self, data, plan=None, view=None, *, duration):
         self.data = data
         if self.display is None:
             return
         self.display.preflight(lambda: self._preview(data, plan, view))
         if data["eligible_calls"]:
             self.setup("Preparing calls…")
-            self.progress = self.display.begin()
+            self.progress = self.display.begin(duration)
 
     @staticmethod
     def _preview(data, plan, view):
@@ -82,7 +82,7 @@ class CampaignReport:
         else:
             data = resume_report(*self.selection, forecast)
         data["forecast"] = forecast.reference
-        self._start(data, *self.proposal)
+        self._start(data, *self.proposal, duration=forecast.duration)
 
     def finished(self, job, status):
         self.calls += 1

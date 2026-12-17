@@ -9,7 +9,7 @@ from .execution.journal import encode
 from .knowledge.setups import model_setups, rejection_rows
 from .planning.conditions import UNAVAILABLE
 from .preflight import groups_by_cause
-from .terminal_display import amount, console, count, line, print_rejections, rows
+from .terminal_display import amount, console, count, duration_label, line, print_rejections, rows
 from .terminal_costs import cap_label, cost_notes, show_costs, show_history_preview
 
 
@@ -221,6 +221,19 @@ def _plan_summary(data, path=None, *, by_model=False):
         show_costs(out, data, by_model)
         notes.extend(cost_notes(data))
     show_history_preview(out, data)
+    duration = data.get("duration_estimate")
+    if duration and duration["calls"]:
+        if duration["seconds"] is not None:
+            line(out, f" Expected duration  {duration_label(duration['seconds'])}")
+        elif duration["scheduled_seconds"] is not None:
+            known = duration_label(duration["scheduled_seconds"])
+            attempts = duration["scheduled_attempts"]
+            unit = "attempt" if attempts == 1 else "attempts"
+            line(out, f" Partial duration  {known} for {attempts:g} timed {unit} · ETA unavailable")
+        elif duration["deferred"]:
+            line(out, " Expected duration  —  work deferred")
+        else:
+            line(out, " Expected duration  —  insufficient timing history", style="dim")
     if recent := data.get("last_runs"):
         line(out, f" Last runs  within ±{recent['within_pct']}% ({recent['runs']} runs)")
     if "capability_groups" in data:

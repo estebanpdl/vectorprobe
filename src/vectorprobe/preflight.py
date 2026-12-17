@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
+from .execution.duration import predict
 from .execution.forecasts import estimates
 from .execution.journal import encode
 from .accounting.estimates import balance_record, price_selection
@@ -136,12 +137,17 @@ def _proposal_prices(data, plan, view, forecast):
     if forecast:
         items, selected, preview = forecast.items, forecast.selected, forecast.history_preview
         cutoff = forecast.cutoff
+        duration = forecast.duration
     else:
         cells = [cell for cell in view.additions if view.dispatchable(cell)]
         items = [("new", c.request, snapshot(view.budget["catalog"], c.request)) for c in cells]
         identities = [(c.admission.job_id, c.admission.language) for c in cells]
         cutoff = datetime.now(timezone.utc)
-        selected, _, _, preview = estimates(items, identities, data["transport"], view.budget, view.balance, cutoff)
+        selected, quotes, _, preview, rows = estimates(items, identities, data["transport"],
+                                                       view.budget, view.balance, cutoff)
+        duration = predict(items, identities, quotes, rows, cutoff.timestamp(), view.balance,
+                           proposal=(plan.study, view))
+    data["duration_estimate"] = duration.report
 
     upgrades = [("upgrade", *pair) for pair in priced(view.upgrades)]
     data["pricing"] = _pricing(data, view.budget, view.balance, items, priced(view.cells), selected,
@@ -221,5 +227,6 @@ def resume_report(campaign, counts, resend, outstanding, forecast):
         data["warnings"].append("A replacement can duplicate an earlier dispatch. Both attempts remain in attempts.jsonl.")
     data["pricing"] = _pricing(data, manifest["policy"]["budget"], forecast.balance, items,
                                ((req, prices) for _, req, prices in items), forecast.selected)
+    data["duration_estimate"] = forecast.duration.report
     _preview(data, forecast.history_preview, forecast.cutoff)
     return data

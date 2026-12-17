@@ -86,11 +86,12 @@ def load_history():
 
 
 def forecast_history(requests, cutoff):
-    """Give the median and joint usage models the same immutable evidence cutoff."""
+    """Use one immutable evidence cutoff for cost, usage and duration."""
     try:
         keys = {canonical(scope(request)) for request in requests}
-        answers = [row for row in (ledger.read_local() if keys else ())
-                   if row["kind"] == "api" and row["outcome"] == "accepted" and _instant(row) <= cutoff]
+        local = [row for row in (ledger.read_local() if keys else ())
+                 if row["kind"] == "api" and _instant(row) <= cutoff]
+        answers = [row for row in local if row["outcome"] == "accepted"]
         rows = [row for row in answers if row["usage"]["output"] is not None
                 and canonical(_observed_scope(row)) in keys]
         history = rebuild(rows)
@@ -99,7 +100,7 @@ def forecast_history(requests, cutoff):
         digest = sha256(canonical(samples).encode("utf-8")).hexdigest()
     except (ValueError, OSError, KeyError, TypeError, OverflowError):
         return {}, dict(count=0, digest=None, available=False), []
-    return history, dict(count=len(rows), digest=digest, available=True), [r for r in answers if r["version"] == 2]
+    return history, dict(count=len(rows), digest=digest, available=True), [r for r in local if r["version"] == 2]
 
 
 def lookup(history, request):

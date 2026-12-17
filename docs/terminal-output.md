@@ -167,6 +167,46 @@ historical attempts and for requests still waiting to be dispatched. If the
 forecast cannot be saved, the command sends no new requests. After resolving
 the write error, use `resume` to recover pending work.
 
+### Expected duration
+
+The preflight uses measured transport times for the exact requested setup.
+It schedules the selected jobs with the global and provider concurrency
+limits, the provider's rolling minute of request starts, known cooldowns,
+route waits and the remaining attempt allowance. A retry releases its
+transport slot while it waits. The estimate covers dispatch through the
+last scheduled response. Setup and output publication take additional time.
+
+The estimator averages measured latency at each attempt number. Linked,
+completed automatic chains supply repeat frequencies and observed waits.
+If no repeat was observed, only the selected attempt is projected. For
+uncertain retries it averages 32 reproducible schedules. A small history can
+miss rare retries. Queue pressure, provider latency and future budget use
+can change during a run.
+
+The JSON field `duration_estimate` reports seconds. Runs and resumes also
+save this estimate in the frozen forecast.
+
+| Field | Meaning |
+| --- | --- |
+| `seconds` | Expected elapsed time for the full selection, null for partial or unavailable estimates. |
+| `scheduled_seconds` | Elapsed time for the portion the scheduler can estimate. |
+| `request_seconds` | Sum of transport times. Concurrent work overlaps in elapsed time. |
+| `scheduler_wait_seconds` | Time with no active transport while waiting for a start or retry. |
+| `scheduled_attempts`, `expected_retries` | Average scheduled attempts and their automatic retry count. |
+| `missing_timing`, `deferred` | Missing measurements and deferred work by reason, averaged across scenarios. |
+
+A pause, excessive wait, expired retry window or attempt that cannot fit
+the current spending cap leaves the full ETA blank. The estimate checks
+each proposed reservation against the launch balance. Later charges can
+still stop dispatch. An unknown setup contributes no invented time.
+
+The interactive bar starts with the same estimate. The display worker uses
+actual starts, completions, retry deadlines, holds and stops to estimate
+the remaining time. A cold setup can acquire timing from completed attempts
+in the current run. A dash means the remaining time is unavailable.
+
+### Progress and results
+
 Setup uses a spinner. Once dispatch starts, a single bar counts completed
 attempts, including retries. ✓ counts answers, ✗ counts rejections and other
 errors, and ⚠ combines refusals and filtered replies. USD tracks settled
