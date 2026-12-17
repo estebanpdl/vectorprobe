@@ -173,7 +173,7 @@ def _details(out, provider, model, groups):
 def _percent(rate):
     if not rate["evidence_n"]:
         return "—"
-    value = rate["pct"]
+    value = rate["dispatch_pct"]
     return "<1%" if 0 < value < 1 else f"{value:.0f}%"
 
 

@@ -261,7 +261,7 @@ class KnowledgeTests(StudyCase):
             publish(plan, fake_transport, silent, dispatch=Mock(return_value=reply))
         rows = ledger.read_attempts()
         result = summarize(rows[:5])
-        expected = dict(count=1, denominator=5, pct=20, evidence_n=4, availability="partial")
+        expected = dict(count=1, denominator=5, pct=25, dispatch_pct=20, evidence_n=4, availability="partial")
         self.assertEqual(result["rates"], dict.fromkeys(("rejected", "transient", "refused"), expected))
         self.assertEqual(result["outcomes"]["missing"], 1)
         self.assertEqual(summarize(rows)["outcomes"]["terminal_error"], 1)

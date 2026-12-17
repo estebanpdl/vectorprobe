@@ -62,7 +62,11 @@ transport start at or after dispatch qualify.
 
 When local measurements exist, `knowledge show --json` adds `reliability`
 with totals for each provider, model and exact requested setup. Each rate has
-a count, denominator, percentage, evidence count and availability. The outcome
+a count and two percentages. `dispatch_pct` is the displayed rate over all
+marked dispatches (`denominator`). `pct` uses only attempts with the relevant
+evidence (`evidence_n`). Both are null when no evidence exists. For example,
+one explicit refusal in four measurable responses across five attempts is
+25% among measurable responses and 20% across dispatches. The outcome
 counts are disjoint. `unsent_transient` identifies the overlap between unsent
 attempts and the transient rate. Legacy observations still inform capabilities.
 

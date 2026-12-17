@@ -29,8 +29,15 @@ def _outcome(row):
 
 def _rate(count, denominator, evidence):
     availability = "none" if not evidence else "complete" if evidence == denominator else "partial"
-    return dict(count=count, denominator=denominator, pct=round(100 * count / denominator, 4) if evidence else None,
-                evidence_n=evidence, availability=availability)
+    return dict(count=count, denominator=denominator, evidence_n=evidence, availability=availability,
+                pct=round(100 * count / evidence, 4) if evidence else None)
+
+
+def _dispatch_rate(count, attempts, evidence):
+    # Keep the all-dispatch headline separate from the rate among measurable attempts.
+    return _rate(count, attempts, evidence) | {
+        "dispatch_pct": round(100 * count / attempts, 4) if evidence else None,
+    }
 
 
 def _seconds(value):
@@ -44,7 +51,7 @@ def _distribution(values, total):
                 p90=values[ceil(n * 0.9) - 1] if n else None)
 
 
-def _latency(attempt):
+def latency(attempt):
     # The elapsed value comes from a monotonic clock. Dispatch and receipt
     # timestamps alone cannot separate transport time from local scheduling.
     start = attempt["transport_started_at"]
@@ -72,7 +79,8 @@ def _complete(chain):
     return chain[-1]["attempt"]["error_class"] != "transient"
 
 
-def _retries(rows):
+def completed_chains(rows):
+    """Return automatic chains, censored job count and explicit replacement count."""
     jobs = defaultdict(list)
     replacements = 0
     for row in rows:
@@ -82,12 +90,18 @@ def _retries(rows):
             continue
         jobs[row["study_id"], row["campaign"], attempt["job_id"]].append(row)
 
-    lengths, waits = Counter(), []
+    chains = []
     for chain in jobs.values():
         chain.sort(key=lambda row: row["attempt"]["ordinal"])
-        if not _complete(chain):
-            continue
-        lengths[len(chain)] += 1
+        if _complete(chain):
+            chains.append(chain)
+    return chains, len(jobs) - len(chains), replacements
+
+
+def _retries(rows):
+    chains, censored, replacements = completed_chains(rows)
+    lengths, waits = Counter(map(len, chains)), []
+    for chain in chains:
         for row in chain[1:]:
             wait = row["attempt"]["wait_seconds"]
             if _seconds(wait):
@@ -101,7 +115,7 @@ def _retries(rows):
         repeated = remaining - lengths[ordinal]
         by_ordinal.append(dict(ordinal=ordinal, **_rate(repeated, remaining, remaining)))
         remaining = repeated
-    return dict(completed_chains=complete, censored_chains=len(jobs) - complete,
+    return dict(completed_chains=complete, censored_chains=censored,
                 explicit_replacements=replacements, retry_attempts=retries,
                 repeat=_rate(complete - lengths[1], complete, complete), by_ordinal=by_ordinal,
                 wait_seconds=_distribution(waits, retries))
@@ -118,13 +132,13 @@ def _summary(rows):
     refusal_evidence = sum(row["attempt"]["delivery"] == "received" and
                            (row["provider"] in _REFUSAL_PROVIDERS or row["attempt"]["outcome"] == "refused")
                            for row in rows)
-    timings = [_latency(row["attempt"]) for row in rows]
+    timings = [latency(row["attempt"]) for row in rows]
     return dict(
         attempts=n, received=received, outcomes={name: counts[name] for name in _OUTCOMES},
         unsent_transient=unsent["transient"],
-        rates=dict(rejected=_rate(counts["rejected"], n, received),
-                   transient=_rate(counts["transient"] + unsent["transient"], n, classified),
-                   refused=_rate(counts["refused"], n, refusal_evidence)),
+        rates=dict(rejected=_dispatch_rate(counts["rejected"], n, received),
+                   transient=_dispatch_rate(counts["transient"] + unsent["transient"], n, classified),
+                   refused=_dispatch_rate(counts["refused"], n, refusal_evidence)),
         latency_seconds=_distribution([t for t in timings if t is not None], n),
         retries=_retries(rows),
     )
@@ -139,13 +153,16 @@ def summarize(rows):
     return _summary(eligible(rows))
 
 
+def setup_key(row):
+    return canonical({k: row[k] for k in _SETUP})
+
+
 def _setups(rows):
     groups = defaultdict(list)
     for row in rows:
         # Reliability follows the requested setup, including unsuccessful
         # attempts with no serving route. Capability attribution is separate.
-        key = canonical({k: row[k] for k in _SETUP})
-        groups[key].append(row)
+        groups[setup_key(row)].append(row)
     return [{k: group[0][k] for k in _SETUP} | _summary(group) for _, group in sorted(groups.items())]
 
 

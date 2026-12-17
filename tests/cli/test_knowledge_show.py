@@ -17,6 +17,7 @@ from vectorprobe.cli import main
 from vectorprobe.knowledge import catalog, ledger
 from vectorprobe.knowledge.evidence import rebuild
 from vectorprobe.knowledge.observations import scope
+from vectorprobe.knowledge.reliability import summarize
 from vectorprobe.knowledge.setups import model_setups, rejected_setting, rejection_rows
 from vectorprobe.planning.planner import compile_plan
 
@@ -88,6 +89,14 @@ class KnowledgeShowTests(StudyCase):
         self.assertIsNone(data["rates"]["rejected"]["pct"])
         self.assertEqual(data["retries"]["censored_chains"], 1)
 
+    def test_mixed_providers_separate_refusal_evidence_from_dispatch_share(self):
+        refusal = receipt(make_request())
+        refusal["outcome"] = refusal["attempt"]["outcome"] = "refused"
+        other = receipt(make_request("gemini"), 1)
+        rate = summarize([refusal, other])["rates"]["refused"]
+        self.assertEqual(rate, dict(count=1, denominator=2, evidence_n=1, availability="partial",
+                                    pct=100, dispatch_pct=50))
+
     def test_provider_filters_and_incomplete_responses_are_not_refusals(self):
         rows = [receipt(make_request("gemini"), i) for i in range(3)]
         for row, outcome in zip(rows, ("filtered", "incomplete", "truncated"), strict=True):
@@ -100,7 +109,7 @@ class KnowledgeShowTests(StudyCase):
         for name in ("filtered", "incomplete", "truncated"):
             self.assertEqual(data["outcomes"][name], 1)
         self.assertEqual(data["rates"]["refused"],
-                         dict(count=0, denominator=3, pct=None, evidence_n=0, availability="none"))
+                         dict(count=0, denominator=3, pct=None, dispatch_pct=None, evidence_n=0, availability="none"))
         self.assertEqual(data["latency_seconds"], dict(count=2, missing=1, p50=0, p90=0))
 
     def test_reliability_preserves_requested_route_and_excludes_replacements_from_retries(self):
