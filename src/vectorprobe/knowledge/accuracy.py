@@ -64,10 +64,12 @@ def remember(report, db, campaign):
     from . import ledger
 
     directory = knowledge_directory()
-    active = [item for item in report["invocations"] if item["run"]]
+    active = report["invocations"]
     if directory is None or not active:
         return
     key = report["run_id"]
+    frozen = db.execute("SELECT frozen_at FROM forecasts WHERE forecast_id=?",
+                        (active[0]["forecast_id"],)).fetchone()[0]
     models = defaultdict(set)
     required = set()
     for receipt, job_id in db.execute("SELECT attempt_id, job_id FROM attempts WHERE dispatched_at IS NOT NULL"):
@@ -83,7 +85,7 @@ def remember(report, db, campaign):
             if times:
                 times.extend(datetime.fromisoformat(change["reconciled_at"]) for item in active
                              for entry in item["corrections"] for change in entry["history"])
-                records[key] = dict(origin="pre_dispatch", frozen_at=active[0]["frozen_at"], known_at=max(times).isoformat(),
+                records[key] = dict(origin="pre_dispatch", frozen_at=frozen, known_at=max(times).isoformat(),
                                     providers=providers)
         if old != records.get(key):
             _write(directory, records)

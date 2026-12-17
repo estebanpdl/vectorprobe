@@ -351,11 +351,11 @@ limit diagnostics and spending ceiling remain independent of these draws.
 
 Each `run` or `resume` records both estimates before dispatch. The JSON
 report includes `forecast_accuracy`. The campaign's `forecast.accuracy.json`
-contains the same scores for every invocation. Reconciliation and projection
+contains the same scores for every selection. Reconciliation and projection
 refresh this file from the journal. The original reports, frozen quotes and
 launch prices keep their original values. A campaign without a pre-dispatch
-forecast shows accuracy as unavailable. An invocation selecting no work
-has a null `run` score.
+forecast shows accuracy as unavailable. An idle resume keeps its own
+`forecast` reference and adds no score.
 
 Match each invocation by its `forecast_id`. The `run` and `providers`
 records give the two estimates, `headline` and `history_preview`. For each,

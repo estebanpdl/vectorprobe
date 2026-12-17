@@ -171,9 +171,9 @@ max_attempts=1
         publish(plan, fake_transport, silent, dispatch=lost)
         resume(self.directory, fake_transport, silent, dispatch=refused)
         resume(self.directory, fake_transport, silent, resend=True, dispatch=reported)
-        original, idle, replacement = self.scores()["invocations"]
+        original, replacement = self.scores()["invocations"]
         self.assertEqual(original["run"]["missing_amounts"], 1)
-        self.assertIsNone(idle["run"])
+        self.assertEqual((original["forecast_id"], replacement["forecast_id"]), (1, 3))
         self.assertEqual(replacement["run"]["attempts"], 1)
         self.assertEqual(replacement["run"]["headline"]["matched_jobs"], 1)
 

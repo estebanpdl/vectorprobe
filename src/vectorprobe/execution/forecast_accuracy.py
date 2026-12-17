@@ -80,11 +80,11 @@ def _invocation(saved, record, attempts, stopped):
     interval = preview.get("range_usd")
     by_provider = {p: summarize(group, ranges.get(p, interval if len(providers) == 1 else None))
                    for p, group in sorted(providers.items())}
-    return dict(forecast_id=saved["forecast_id"], frozen_at=saved["frozen_at"], revision=saved["revision"],
+    return dict(forecast_id=saved["forecast_id"], revision=saved["revision"],
                 command=saved["command"], origin=record["origin"], method=record["method"],
                 method_version=record["method_version"], preview_version=preview.get("method_version"),
                 planned_usd=record["estimated_usd"], preview_planned_usd=preview.get("estimated_usd"),
-                run=summarize(cells, interval) if cells else None, providers=by_provider, corrections=corrections)
+                run=summarize(cells, interval), providers=by_provider, corrections=corrections)
 
 
 def accuracy(db, manifest):
@@ -109,14 +109,15 @@ def accuracy(db, manifest):
         result["unlinked_attempts"] += 1
     for saved in db.execute("SELECT * FROM forecasts ORDER BY forecast_id"):
         record = json.loads(saved["payload"])
+        # Empty invocations retain their journal reference without adding a duplicate score.
         if (record.get("origin") != "pre_dispatch" or record.get("run_id") != manifest["run_id"]
-                or record.get("revision") != saved["revision"] or record.get("command") != saved["command"]):
+                or record.get("revision") != saved["revision"] or record.get("command") != saved["command"]
+                or not record.get("targets")):
             continue
         invocation = _invocation(saved, record, attempts, stops[saved["forecast_id"]])
         result["invocations"].append(invocation)
-        if summary := invocation["run"]:
-            result["unlinked_attempts"] -= summary["attempts"]
-            result["status"] = "available"
+        result["unlinked_attempts"] -= invocation["run"]["attempts"]
+        result["status"] = "available"
     return result
 
 
