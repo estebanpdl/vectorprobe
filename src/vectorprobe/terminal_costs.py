@@ -111,6 +111,9 @@ def show_history_preview(out, data):
         return
 
     coverage = preview["coverage"]
+    if not coverage["history_calls"]:
+        line(out, " Preview  not enough history yet", style="dim")
+        return
     percent = coverage["history_pct"]
     share = f"{percent:.0f}"
     if 0 < percent < 1:
