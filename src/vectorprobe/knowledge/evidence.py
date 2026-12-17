@@ -86,20 +86,20 @@ def load_history():
 
 
 def forecast_history(requests, cutoff):
-    """Hash the exact eligible output samples used by the median estimator."""
+    """Give the median and joint usage models the same immutable evidence cutoff."""
     try:
         keys = {canonical(scope(request)) for request in requests}
-        rows = [row for row in (ledger.read() if keys else ())
-                if row["kind"] == "api" and row["outcome"] == "accepted"
-                and row["usage"]["output"] is not None and _instant(row) <= cutoff
+        answers = [row for row in (ledger.read_local() if keys else ())
+                   if row["kind"] == "api" and row["outcome"] == "accepted" and _instant(row) <= cutoff]
+        rows = [row for row in answers if row["usage"]["output"] is not None
                 and canonical(_observed_scope(row)) in keys]
         history = rebuild(rows)
         samples = sorted(canonical([_observed_scope(row), row["campaign"], row["receipt"],
                                     row["observed_at"], row["usage"]]) for row in rows)
         digest = sha256(canonical(samples).encode("utf-8")).hexdigest()
     except (ValueError, OSError, KeyError, TypeError, OverflowError):
-        return {}, dict(count=0, digest=None, available=False)
-    return history, dict(count=len(rows), digest=digest, available=True)
+        return {}, dict(count=0, digest=None, available=False), []
+    return history, dict(count=len(rows), digest=digest, available=True), [r for r in answers if r["version"] == 2]
 
 
 def lookup(history, request):

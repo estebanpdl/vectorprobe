@@ -67,6 +67,9 @@ class ForecastFreezeTests(StudyCase):
         ref = report["forecast"]
         row = json.loads(read_forecasts(self.directory)[ref["forecast_id"]])
         self.assertEqual(row["selected"], report["pricing"]["selected"])
+        self.assertEqual(row["history_preview"], report["history_preview"])
+        self.assertEqual([job["job_id"] for job in row["targets"]],
+                         [job["job_id"] for job in report["history_preview"]["targets"]])
         self.assertEqual(row["balance"], report["pricing"]["balance"])
         self.assertEqual(row["calls"], report["eligible_calls"])
         self.assertEqual(row["run_id"], report["run_id"])
@@ -256,6 +259,7 @@ class ForecastFreezeTests(StudyCase):
         self.assertEqual(target["prepared_attempt_id"], exposure["attempt_id"])
         self.assertEqual(target["price_snapshot"], json.loads(exposure["price_snapshot"]))
         self.assertEqual(target["pricing_revision"], exposure["pricing_revision"])
+        self.assertEqual(row["history_preview"]["groups"][0]["price_version"], target["price_snapshot"]["version"])
         self.assertEqual(attempt_links(self.directory), {exposure["attempt_id"]: max(read_forecasts(self.directory))})
 
     def test_cutoff_excludes_future_history_and_unavailable_is_distinct(self):
@@ -269,7 +273,7 @@ class ForecastFreezeTests(StudyCase):
         self.assertTrue(row["history_available"])
         self.assertIsNone(row["targets"][0]["basis"]["learned_tokens"])
         self.plan(DIRECT + SECOND)
-        with patch.object(ledger, "read", side_effect=OSError):
+        with patch.object(ledger, "read_local", side_effect=OSError):
             report = self.invoke("run")
         missing = self.check_report(report)
         self.assertFalse(missing["history_available"])

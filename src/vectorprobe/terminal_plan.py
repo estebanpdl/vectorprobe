@@ -10,7 +10,7 @@ from .knowledge.setups import model_setups, rejection_rows
 from .planning.conditions import UNAVAILABLE
 from .preflight import groups_by_cause
 from .terminal_display import amount, console, count, line, print_rejections, rows
-from .terminal_costs import cap_label, cost_notes, show_costs
+from .terminal_costs import cap_label, cost_notes, show_costs, show_history_preview
 
 
 GROUP_LIMIT = 5
@@ -217,9 +217,10 @@ def _plan_summary(data, path=None, *, by_model=False):
                       f"{replacements['outcome_unknown']} unknown, {replacements['transient_received_error']} transient"))
     if data.get("retry_unsupported"):
         notes.append(("Retry", f"{count(data['retry_unsupported'], 'call')} after earlier capability rejections"))
-    if "pricing" in data:
+    if "pricing" in data and data["command"] != "validate":
         show_costs(out, data, by_model)
         notes.extend(cost_notes(data))
+    show_history_preview(out, data)
     if "capability_groups" in data:
         _capabilities(out, data["capability_groups"])
     notes.extend(_condition_rows(data.get("groups_by_cause", [])))

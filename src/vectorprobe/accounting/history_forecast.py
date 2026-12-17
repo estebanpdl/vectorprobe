@@ -16,7 +16,7 @@ from .pricing import Quote, total_usd
 from ..knowledge.observations import canonical
 
 
-METHOD_VERSION = 1
+METHOD_VERSION = 2
 DEFAULT_DRAWS = 1000
 
 
@@ -28,6 +28,7 @@ class ForecastCell:
     request: dict
     language: str
     prices: dict
+    planning_quote: Quote | None = None
 
 
 @dataclass(frozen=True)
@@ -172,7 +173,7 @@ class _Simulation:
         return tuple(groups[index].choose(self.rng) for index in self.clusters[group]), missing
 
     def cell(self, cell):
-        target = DrawTarget(cell.request, cell.prices)
+        target = DrawTarget(cell.request, cell.prices, planning_quote=cell.planning_quote)
         selection = self.pools.select(cell.request, cell.language, cell.prices)
         basis = selection.bundle.coverage.basis
         sample = None

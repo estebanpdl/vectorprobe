@@ -187,13 +187,18 @@ def _load(*, show):
         return rows, False
 
 
+def read_local():
+    """Read one locked snapshot of legacy evidence and private attempt observations."""
+    return _load(show=False)[0]
+
+
 def read():
-    return [view for row in _load(show=False)[0] if (view := received_view(row)) is not None]
+    return [view for row in read_local() if (view := received_view(row)) is not None]
 
 
 def read_attempts():
     """Dispatch-level analytics are local. Legacy exchanges have no attempt measurements."""
-    return [row for row in _load(show=False)[0] if row["version"] == 2]
+    return [row for row in read_local() if row["version"] == 2]
 
 
 def read_for_display():

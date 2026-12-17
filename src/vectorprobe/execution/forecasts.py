@@ -7,6 +7,8 @@ import json
 
 from .journal import encode, timestamp
 from ..accounting.estimates import balance_record, price_selection
+from ..accounting.history_forecast import ForecastCell
+from ..accounting.history_preview import history_preview
 from ..accounting.pricing import snapshot, usd
 from ..accounting.spend import Balance, balance
 from ..configuration.schema import StudyError
@@ -21,10 +23,21 @@ class Forecast:
     selected: dict
     items: list
     balance: Balance
+    history_preview: dict
 
     @property
     def reference(self):
         return self.summary | {"forecast_id": self.forecast_id}
+
+
+def estimates(items, identities, mode, budget, current, cutoff):
+    """Calculate both estimates once for the same ordered jobs and launch prices."""
+    history, evidence, attempts = forecast_history((req for _, req, _ in items), cutoff)
+    selected, quotes = price_selection(items, mode, budget, current, history)
+    cells = [ForecastCell(key, req, language, prices, quote)
+             for (key, language), (_, req, prices), quote in zip(identities, items, quotes, strict=True)]
+    preview = history_preview(cells, attempts, budget["catalog"], cutoff, evidence["available"])
+    return selected, quotes, evidence, preview
 
 
 def _prices(db, campaign, work, request):
@@ -63,9 +76,10 @@ def freeze(db, campaign, command, work, clock, fault, *, resend=False, retry_uns
         targets.append(_target(job, intent, prices, revision))
 
     cutoff = timestamp(clock.now())
-    history, evidence = forecast_history((request for _, request, _ in items), datetime.fromisoformat(cutoff))
     current = balance(db)
-    selected, quotes = price_selection(items, manifest["transport_mode"], budget, current, history)
+    identities = [(t["job_id"], campaign.jobs[t["job_id"]].cell.admission.language) for t in targets]
+    selected, quotes, evidence, preview = estimates(items, identities, manifest["transport_mode"], budget,
+                                                    current, datetime.fromisoformat(cutoff))
     for target, quote in zip(targets, quotes, strict=True):
         target["estimated_usd"] = None if quote.missing else usd(quote.subtotal)
         target["basis"] = {key: usd(value) if isinstance(value, Decimal) else value
@@ -77,7 +91,7 @@ def freeze(db, campaign, command, work, clock, fault, *, resend=False, retry_uns
                    estimated_usd=selected["estimated_usd"], known_subtotal_usd=selected["known_subtotal_usd"],
                    incomplete_calls=selected["incomplete_calls"], range_usd=None, history_available=evidence["available"])
     record = dict(summary, origin="pre_dispatch", run_id=manifest["run_id"], revision=campaign.revision,
-                  command=command, transport=manifest["transport_mode"], seed=None,
+                  command=command, transport=manifest["transport_mode"], seed=preview["seed"], history_preview=preview,
                   history_cutoff=cutoff, history_digest=evidence["digest"], history_count=evidence["count"],
                   catalog=catalog["version"], catalog_digest=digest("catalog", catalog), cap_usd=budget.get("max_usd"),
                   resend_unknown=resend, retry_unsupported=retry_unsupported, balance=balance_record(current),
@@ -88,4 +102,4 @@ def freeze(db, campaign, command, work, clock, fault, *, resend=False, retry_uns
                                VALUES (?, ?, ?, ?, ?)""",
                             (campaign.revision, command, timestamp(clock.now()), record["version"], payload))
         fault("before_forecast_commit")
-    return Forecast(cursor.lastrowid, summary, selected, items, current)
+    return Forecast(cursor.lastrowid, summary, selected, items, current, preview)

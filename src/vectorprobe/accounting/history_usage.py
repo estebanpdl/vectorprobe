@@ -109,7 +109,7 @@ def _output(provider, output, reasoning, maximum, thinking):
 class DrawTarget:
     """Read a single selected price snapshot, including an already reserved tariff."""
 
-    def __init__(self, request, prices):
+    def __init__(self, request, prices, *, planning_quote=None):
         self.request = request
         self.prices = prices
         self.provider = request["provider"]
@@ -125,7 +125,7 @@ class DrawTarget:
             tools = (request.get("wire") or {}).get("tools", ())
             options = next((t for t in tools if t.get("name") == "web_search"), {})
         self.gateway_policy = self.gateway is not None and not options.get("engine")
-        self.quote = quote(request, prices)
+        self.quote = planning_quote or quote(request, prices)
         self.limits = _Limits(self.quote.max_output, effective_generation(request).get("thinking_budget"),
                               _invocation_limit(request, self.engine, options))
 
@@ -199,7 +199,8 @@ class DrawTarget:
         sample = self.prices["search_estimate"] if allow_november and self._compatible_sample(cutoff) else None
         estimate = self.quote
         if self.search and not sample and self.prices.get("search_estimate"):
-            estimate = quote(self.request, self.prices | {"search_estimate": None})
+            estimate = quote(self.request, self.prices | {"search_estimate": None},
+                             learned_tokens=self.quote.learned_tokens)
         inputs = estimate.expected_input
         if not self.search and calibration.ratio is not None:
             inputs = calibration.tokens
@@ -207,6 +208,9 @@ class DrawTarget:
         if self.search and (self.provider == "gemini" or (self.gateway and not self.engine)):
             units = None
         extras = self.gateway.extra_results * units if self.engine == "exa" else None
+        # The planning quote already applies the provider's output ceiling to a median.
+        # Reapplying a requested thinking budget here can erase billed reasoning.
+        limits = _Limits(uses=self.limits.uses) if estimate.learned_tokens else self.limits
         usage = self._usage(inputs, estimate.expected_output, estimate.expected_reasoning, units, None, extras,
-                            limits=self.limits)
+                            limits=limits)
         return usage, sample

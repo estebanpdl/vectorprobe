@@ -11,6 +11,8 @@ $ vectorprobe validate examples/study.toml
  Validate · retrieval-control
  16 cells = 2 queries × 2 models × 2 conditions × 2 repetitions
  All new · offline fixture
+ Estimate  USD 1.57
+ Preview (uncalibrated)  USD 1.06 subtotal (partial) · 0% from history · Nov 2026 sample ×8
 
  Capabilities, from past runs
   · Not tested         2 models  <first model>, <second model>
@@ -90,8 +92,9 @@ gemini          1       8           0.55                     0 of 8          0
 total           2      16           1.57                    0 of 16          0
 
  Can cost more   12 calls with no fixed ceiling — uncapped search, Gemini dynamic thinking
- Rule of thumb   Output length uses a heuristic for 16 calls without past token data.
+ Rule of thumb   Sample or heuristic output for 16 calls without a matching median.
  Fixture spend   USD 0.00
+ Preview (uncalibrated)  USD 1.06 subtotal (partial) · 0% from history · Nov 2026 sample ×8
 
  Capabilities, from past runs
   · Not tested         2 models  <first model>, <second model>
@@ -111,6 +114,30 @@ sample. The report includes medians, sample sizes and 90th percentiles in
 `pricing.selected.groups[].learned_tokens`. See the [knowledge store](knowledge-store.md)
 for how to inspect the original evidence. Estimated output never changes the
 amount reserved under a spending cap.
+
+### Read the history preview
+
+The main estimate keeps its matching output medians and the selected tariff.
+The separate preview uses comparable records of input, output, cache and
+search usage. As new answers accumulate, the next invocation can use them.
+A preview with sufficient history and complete prices might read
+
+```text
+ Preview (uncalibrated)  USD 57.00 (44.00–71.00) · 82% from history
+```
+
+The parentheses give the 10th and 90th percentiles of simulated totals.
+The observed coverage of this range can fall below 80%. A mixed estimate
+holds fallback points fixed. A point-only preview has no range. Any pricing
+gap leaves a known subtotal and suppresses the full range. For example,
+Gemini can return search queries without a billable search count.
+
+The share counts fully priced calls using a qualifying setup, model,
+provider or compatible history bundle, divided by all eligible calls
+selected for this invocation. A matching output median alone does not
+qualify. The November 2026 sample and heuristic points also stay outside
+the numerator. The sample count appears on the line when used.
+See [how the pools are selected](knowledge-store.md#selecting-comparable-usage-history).
 
 Both planning commands can create the configured output directory. They write
 `<first 16 characters of run_id>.<command>.summary.json` there and leave the
@@ -232,11 +259,22 @@ an offline preview.
 | `groups_by_cause` | The same cells combined by status, provider, model and cause, largest first within each status |
 | `pricing.selected.groups`, `pricing.later_resume` | Prices, assumptions and limits by request group, with upgrades priced separately for a later resume |
 | `forecast` | Journal reference, method, scope, selected calls, estimated USD and known subtotal for this run or resume |
+| `history_preview` | Separate uncalibrated estimate for the same selected work, including method, price version, seed, thresholds, known subtotal and range status |
+| `history_preview.coverage` | Eligible call count, complete history and exact setup counts and percentages, all basis counts including partial calls, and complete counts by history basis |
+| `history_preview.targets` | Job ID, point estimate, known subtotal, any per-job range and zero-based index into `groups` |
+| `history_preview.groups` | Usage basis, output source, dated sample, input calibration, metric support, recency, pricing gaps, qualifications and limits |
 | `replacements`, `retry_unsupported`, `outstanding` | Resume candidates, selected replacement calls including any explicit capability retries, and open attempts before dispatch |
 | `results` | Final campaign counts, calls made, balance, stops, issues and record paths after run or resume |
 
-Validation skips pricing. USD amounts use decimal strings. A null estimate means
-some prices are missing. A null upper bound means at least one call lacks a
+Validation includes an offline estimate for eligible new work when possible.
+A missing price does not invalidate the study. Each run or resume saves
+the same `history_preview` in the pre-dispatch payload. If the preview
+calculation fails, its status is `unavailable` and the main estimate remains
+in force. A missing or unreadable history store leaves the labelled point
+fallbacks available. The ledger read status is in `history_available`.
+
+USD amounts use decimal strings. A null estimate can indicate missing
+prices or unknown units. A null upper bound means at least one call lacks a
 finite maximum. Check `pricing.selected.known_subtotal_usd` and
 `pricing.selected.bounded_usd` for the portions that can be priced or bounded.
 

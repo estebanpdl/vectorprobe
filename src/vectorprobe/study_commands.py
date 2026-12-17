@@ -82,9 +82,6 @@ class CampaignReport:
         else:
             data = resume_report(*self.selection, forecast)
         data["forecast"] = forecast.reference
-        if not forecast.summary["history_available"] and not any(
-                warning.startswith("Shared observations") for warning in data["warnings"]):
-            data["warnings"].append("Shared observations could not be read. Forecasting without learned evidence.")
         self._start(data, *self.proposal)
 
     def finished(self, job, status):

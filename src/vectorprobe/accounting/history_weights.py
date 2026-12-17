@@ -34,6 +34,15 @@ MINIMUMS = {
 }
 
 
+PREVIEW_THRESHOLDS = (4, 10, 25, 50)
+
+
+def minimums(counts):
+    """Vary effective support without weakening the prompt or campaign requirements."""
+    return {key: Minimum(n, m.prompts, m.campaigns)
+            for (key, m), n in zip(MINIMUMS.items(), counts, strict=True)}
+
+
 @dataclass(frozen=True)
 class Coverage:
     basis: str | None

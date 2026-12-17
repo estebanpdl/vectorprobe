@@ -1,7 +1,9 @@
 """Build the offline comparison, pricing assumptions and exposure for a CLI invocation."""
 
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 
+from .execution.forecasts import estimates
 from .execution.journal import encode
 from .accounting.estimates import balance_record, price_selection
 from .accounting.pricing import money, snapshot
@@ -37,7 +39,7 @@ def _gateway_pools(requests):
     return list(pools.values())
 
 
-def _pricing(data, budget, balance, items, rates, *, upgrades=(), history=None, forecast=None):
+def _pricing(data, budget, balance, items, rates, selected, *, upgrades=(), history=None):
     assumptions = [
         "Input uses UTF-8 bytes divided by four, rounded up, plus the model, route and search allowance. "
         "Without a measured allowance it adds 16 framing tokens and applicable tool overhead.",
@@ -48,8 +50,6 @@ def _pricing(data, budget, balance, items, rates, *, upgrades=(), history=None, 
     if any(req["provider"] == "openrouter" and req["web_search"] for _, req, _ in items):
         assumptions.append("Gateway search assumes the standard engine policy on unpinned requests. "
                            "Overrides can change the fee. Exa assumes the configured result count or five by default.")
-    selected = (forecast.selected if forecast else
-                price_selection(items, data["transport"], budget, balance, history)[0])
     return dict(catalog=budget["catalog"]["version"], cap_usd=budget.get("max_usd"),
                 balance=balance_record(balance), zero_rates=_zero_rates(rates), assumptions=assumptions,
                 selected=selected,
@@ -118,6 +118,35 @@ def run_preview(data, plan, view):
     return data | {"capability_groups": _past_runs(plan, _proposed(plan, view))}
 
 
+def _preview(data, preview):
+    data["history_preview"] = preview
+    if not preview["history_available"] and not any(
+            warning.startswith("Shared observations") for warning in data["warnings"]):
+        data["warnings"].append("Shared observations could not be read. Forecasting without learned evidence.")
+
+
+def _proposal_prices(data, plan, view, forecast):
+    def priced(cells):
+        for cell in cells:
+            if view.dispatchable(cell):
+                yield cell.request, snapshot(view.budget["catalog"], cell.request)
+
+    if forecast:
+        items, selected, preview = forecast.items, forecast.selected, forecast.history_preview
+    else:
+        cells = [cell for cell in view.additions if view.dispatchable(cell)]
+        items = [("new", c.request, snapshot(view.budget["catalog"], c.request)) for c in cells]
+        identities = [(c.admission.job_id, c.admission.language) for c in cells]
+        selected, _, _, preview = estimates(items, identities, data["transport"], view.budget, view.balance,
+                                            datetime.now(timezone.utc))
+
+    upgrades = [("upgrade", *pair) for pair in priced(view.upgrades)]
+    data["pricing"] = _pricing(data, view.budget, view.balance, items, priced(view.cells), selected,
+                               upgrades=upgrades, history=plan.history)
+    data["pricing"]["previous_cap_usd"] = view.previous_cap
+    _preview(data, preview)
+
+
 def proposal_report(command, plan, view, *, forecast=None):
     study = plan.study
     proposed = _proposed(plan, view)
@@ -164,16 +193,12 @@ def proposal_report(command, plan, view, *, forecast=None):
     if command in ("validate", "estimate"):
         data["capability_groups"] = _past_runs(plan, proposed)
     if command != "validate":
-        def priced(cells):
-            for cell in cells:
-                if view.dispatchable(cell):
-                    yield cell.request, snapshot(view.budget["catalog"], cell.request)
-
-        items = forecast.items if forecast else [("new", *pair) for pair in priced(view.additions)]
-        upgrades = [("upgrade", *pair) for pair in priced(view.upgrades)]
-        data["pricing"] = _pricing(data, view.budget, view.balance, items, priced(view.cells), upgrades=upgrades,
-                                   history=plan.history if command == "estimate" else None, forecast=forecast)
-        data["pricing"]["previous_cap_usd"] = view.previous_cap
+        _proposal_prices(data, plan, view, forecast)
+    elif data["eligible_calls"]:
+        try:
+            _proposal_prices(data, plan, view, forecast)
+        except (ArithmeticError, LookupError, OSError, RuntimeError, TypeError, ValueError):
+            data["warnings"].append("Offline pricing unavailable. The study passed validation.")
     return data
 
 
@@ -192,5 +217,6 @@ def resume_report(campaign, counts, resend, outstanding, forecast):
     if selected:
         data["warnings"].append("A replacement can duplicate an earlier dispatch. Both attempts remain in attempts.jsonl.")
     data["pricing"] = _pricing(data, manifest["policy"]["budget"], forecast.balance, items,
-                               ((req, prices) for _, req, prices in items), forecast=forecast)
+                               ((req, prices) for _, req, prices in items), forecast.selected)
+    _preview(data, forecast.history_preview)
     return data

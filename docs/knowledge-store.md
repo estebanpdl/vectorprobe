@@ -191,8 +191,8 @@ models with any matching rejection as `unsupported` and those with matching
 answers for every condition as `answered`. Other models are `partly_tested`
 if they have API observations and `not_tested` otherwise.
 
-For a matching condition, `estimate` uses the median reported output from
-past answers. The terminal counts how many calls have these samples.
+For a matching condition, the main estimate uses the median reported output
+from past answers. The cost table counts how many calls have these samples.
 The JSON report and `knowledge show --json` give the sample size, most recent
 sample date and nearest-rank 90th percentile. Vectorprobe summarizes reported reasoning separately
 without billing those tokens twice. A missing sample leaves the existing
@@ -205,8 +205,9 @@ The study's limits and the upper bound for dispatch stay in force.
 For offline analysis, `accounting.history_pools.HistoryPools` takes private
 attempt observations, a timezone-aware cutoff and a price catalog. Its
 `select(request, language, prices)` method returns a base input estimate,
-coverage by metric and a pool of complete usage records. The selector has
-no effect on CLI estimates, capability decisions or spending limits.
+coverage by metric and a pool of complete usage records. The CLI uses
+this selector for its uncalibrated history preview. The main estimate,
+capability decisions and spending limits remain independent.
 
 Only direct answers with attributable usage observed by the cutoff contribute.
 The selector checks the serving endpoint and model. Older exchange records
@@ -224,12 +225,15 @@ ending in `-MMDD` can return the same stem and a full `-YYYYMMDD` date with
 the same month and day once the route has passed these checks. This
 inference leaves the stored serving tag unchanged.
 
-| Basis | Comparable records | Minimum effective observations | Prompts | Campaigns |
-| --- | --- | ---: | ---: | ---: |
-| `setup` | Exact controls and route | 8 | 3 | 2 |
-| `model` | Same provider and model, allowing different sampling and location settings | 20 | 5 | 2 |
-| `provider` | Comparable models on the same provider and serving route | 50 | 5 | 2 |
-| `compatible_history` | Registered direct providers with matching token semantics and search off | 100 | 5 | 2 |
+The CLI preview and the lower-threshold reconstruction use the same effective
+minimums. The library defaults remain available for comparison.
+
+| Basis | Comparable records | Preview | Library default | Prompts | Campaigns |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `setup` | Exact controls and route | 4 | 8 | 3 | 2 |
+| `model` | Same provider and model, allowing different sampling and location settings | 10 | 20 | 5 | 2 |
+| `provider` | Comparable models on the same provider and serving route | 25 | 50 | 5 | 2 |
+| `compatible_history` | Registered direct providers with matching token semantics and search off | 50 | 100 | 5 | 2 |
 
 Each metric and the complete bundle must qualify independently. The selector
 keeps search settings, engine, unit, effective reasoning controls and output
@@ -289,11 +293,14 @@ metrics retain their own evidence, including Gemini's visible query proxy.
 The offline forecast accepts one `ForecastCell` for each selected dispatch.
 Supply a unique key, the request and language, and the price snapshot that
 applies to that dispatch. A prepared attempt retains its reserved snapshot.
+Supply the matching `planning_quote` to reuse its learned output median on
+point fallbacks. The CLI and historical reconstruction do this automatically.
 Pass the cells and a cutoff-bounded `HistoryPools` instance to
 `vectorprobe.accounting.history_forecast.forecast`. The estimator does not
 read the ledger or change the prices used for settlement.
 
-By default a local random generator uses seed 0 and makes 1,000 draws.
+The CLI uses seed 4817 for 1,000 draws. The library's local random generator
+defaults to seed 0 and 1,000 draws.
 Cells are sorted by key. Each draw samples a campaign and prompt cluster
 by its recency weight, then a whole receipt by its weight inside the cluster.
 Comparable repetitions of the same planned prompt and setup share the
@@ -328,7 +335,10 @@ When no joint pool qualifies, a compatible search request may use the
 30 November 2026 sample after that date. The `november_sample` basis retains
 the sample date, route, model and source. Callers can exclude it with
 `allow_november=False`. Other requests use the `heuristic` point estimate.
-Point estimates stay fixed across draws.
+Both point fallbacks keep a matching learned output median, including
+reasoning billed despite a zero requested budget. Point estimates stay
+fixed across draws. See [the report fields](terminal-output.md#use-the-reports-from-scripts)
+for the difference between output evidence and complete history coverage.
 
 Campaign totals are summed in decimal USD before computing the mean and
 nearest-rank 10th and 90th percentiles. A mixed range is conditional on the

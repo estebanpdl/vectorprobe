@@ -11,20 +11,14 @@ from .history_forecast import ForecastCell, forecast
 from .history_pools import HistoryPools
 from .history_pricing import reprice
 from .history_usage import DrawTarget
-from .history_weights import MINIMUMS, Minimum
+from .history_weights import PREVIEW_THRESHOLDS, minimums
 from .pricing import quote, total_usd
 from ..knowledge.evidence import lookup, rebuild
 from ..knowledge.observations import canonical
 
 
-THRESHOLDS = {"default": (8, 20, 50, 100), "lower": (4, 10, 25, 50), "higher": (16, 40, 100, 200)}
+THRESHOLDS = {"default": (8, 20, 50, 100), "lower": PREVIEW_THRESHOLDS, "higher": (16, 40, 100, 200)}
 METHODS = ("baseline", "raw_input", "calibrated")
-
-
-def minimums(counts):
-    """Vary effective support without weakening the prompt or campaign requirements."""
-    return {key: Minimum(n, m.prompts, m.campaigns)
-            for (key, m), n in zip(MINIMUMS.items(), counts, strict=True)}
 
 
 @dataclass(frozen=True)
@@ -92,7 +86,7 @@ def _charge(rows):
     return next(iter(kinds)) if len(kinds) == 1 else "mixed", total_usd(amounts)
 
 
-def _launch(launches, row, fold, allowed):
+def _launch(launches, row, fold, allowed, history):
     a = row["attempt"]
     saved = launches.get(row["receipt"])
     if a["ordinal"] != 1 or saved is None:
@@ -109,7 +103,9 @@ def _launch(launches, row, fold, allowed):
         else:
             prices = prices | {"search_estimate": None}
             state = "excluded"
-    return ForecastCell(a["job_id"], saved.request, a["language"], prices), state
+    learned = (lookup(history, saved.request) or {}).get("tokens")
+    planning = quote(saved.request, prices, learned_tokens=learned)
+    return ForecastCell(a["job_id"], saved.request, a["language"], prices, planning), state
 
 
 def _historical(item):
@@ -155,7 +151,7 @@ def compare(fold: Fold, launches, catalog, *, counts=THRESHOLDS["default"], sour
     selections = {}
     for key, attempts in sorted(jobs.items()):
         attempts.sort(key=lambda o: (o.dispatched, o.row["attempt"]["ordinal"], o.row["receipt"]))
-        selections[key] = _launch(launches, attempts[0].row, fold, allowed)
+        selections[key] = _launch(launches, attempts[0].row, fold, allowed, history)
     cells = [cell for cell, _ in selections.values() if cell]
     result = forecast(cells, pools, seed=seed, draws=draws, allow_november=allowed)
     items = {item.key: item for item in result.cells}
@@ -172,8 +168,8 @@ def compare(fold: Fold, launches, catalog, *, counts=THRESHOLDS["default"], sour
         else:
             item = items[key]
             digest = sha256(canonical(launches[row["receipt"]].prices).encode()).hexdigest()
-            learned = (lookup(history, cell.request) or {}).get("tokens")
-            legacy = quote(cell.request, cell.prices, learned_tokens=learned)
+            legacy = item.quote
+            learned = legacy.learned_tokens
             baseline = Prediction(None if legacy.missing else legacy.subtotal,
                                   legacy.expected_input, tuple(legacy.missing))
             calibrated = _historical(item)
