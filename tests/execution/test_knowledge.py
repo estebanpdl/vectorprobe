@@ -119,11 +119,13 @@ class KnowledgeTests(StudyCase):
             self.assertIn("✗ Unsupported", text)
             self.assertIn("Tried again in each run; an answer marks it supported.", text)
             self.assertRegex(text, "future-model +reasoning off")
+            self.assertIn("reasoning.effort = none", text)
             self.assertNotIn("Warning", text)
             self.assertNotIn("Vectorprobe expects", text)
         sent = Mock(side_effect=lambda req, *_a, **_k: answer(req))
         text = self.invoke("run", self.path, dispatch=sent, machine=False)
         self.assertIn("✗ Unsupported", text)
+        self.assertIn("reasoning.effort = none", text)
         self.assertNotIn("Warning", text)
         self.assertNotIn("Vectorprobe expects", text)
         self.assertEqual(sent.call_count, 2)
@@ -285,7 +287,7 @@ class KnowledgeTests(StudyCase):
         self.assertEqual(command("import", path)["observations"], 0)
         self.assertEqual(command("show", "--provider", "openai", "--model", DRAFT_MODEL)["observations"], 1)
         self.assertEqual(command("show", "--provider", "anthropic")["observations"], 0)
-        self.assertIn("accepted", command("show", machine=False))
+        self.assertIn("✓ 1", command("show", machine=False))
         self.assertIn("--all", command("forget", code=2))
         self.assertEqual(command("forget", "--provider", "openai", "--model", DRAFT_MODEL)["removed"], 1)
         self.assertEqual(command("import", path)["observations"], 1)
@@ -302,3 +304,37 @@ class KnowledgeTests(StudyCase):
         self.assertEqual(ledger.read(), [row])
         self.assertEqual(command("forget", "--all")["removed"], 1)
         self.assertTrue(next(self.root.rglob("journal.sqlite")).is_file())
+
+    def test_mixed_legacy_store_skips_surface_facts_until_forget_all(self):
+        self.write(DIRECT)
+        self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))
+        api, = ledger.read()
+        legacy = dict(version=1, kind="surface", provider=None, surface="example-web", model=DRAFT_MODEL,
+                      campaign="a" * 64, receipt="b" * 64, study_id="example", observed_at=api["observed_at"],
+                      outcome="answer", supersedes=None, imports=[],
+                      condition=dict(ui_search_shown="on", ui_reasoning_shown="unknown"))
+        with self.file.open("ab") as target:
+            target.write(ledger._encode([legacy]))
+        original = self.file.read_bytes()
+        self.assertEqual(ledger.read(), [api])
+        report = self.invoke("knowledge", "show")
+        self.assertEqual(report["observations"], 1)
+        self.assertNotIn("surfaces", report)
+        self.assertNotIn("Surface", self.invoke("knowledge", "show", machine=False))
+        self.assertEqual(self.file.read_bytes(), original)
+        for verb in ("forget", "show"):
+            with redirect_stderr(StringIO()) as err, self.assertRaises(SystemExit) as stop:
+                main(["knowledge", verb, "--provider", "surface"])
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("invalid choice", err.getvalue())
+        path = self.root / "records.json"
+        self.invoke("knowledge", "export", path)
+        exchange = json.loads(path.read_bytes())
+        self.assertEqual(exchange["observations"], [api])
+        exchange["observations"].append(legacy)
+        path.write_text(json.dumps(exchange), encoding="utf-8")
+        self.assertEqual(ledger.import_file(path), 0)
+        self.assertEqual(ledger.forget(None, DRAFT_MODEL), 1)
+        self.assertEqual(ledger.read(), [])
+        self.assertEqual(self.invoke("knowledge", "forget", "--all")["removed"], 1)
+        self.assertEqual(self.file.read_bytes(), b"")

@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from decimal import Decimal
 from math import isfinite
+import json
 import os
 from queue import SimpleQueue
 import sys
@@ -37,6 +38,12 @@ def console(stream=None):
 
 def line(out, text="", *, style=""):
     out.print(Text(one_line(text), style=style), soft_wrap=not out.is_terminal)
+
+
+def provider_quote(message):
+    """Escape non-printing characters before one_line can introduce non-JSON escapes."""
+    quoted = json.dumps(message, ensure_ascii=False)
+    return "".join(char if char.isprintable() else json.dumps(char)[1:-1] for char in quoted)
 
 
 def rows(out, items):

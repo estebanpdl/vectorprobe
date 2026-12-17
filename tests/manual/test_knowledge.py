@@ -1,39 +1,30 @@
 import json
+from unittest.mock import patch
 
 from tests.manual.support import ManualCase
 from vectorprobe.knowledge import ledger
-from vectorprobe.knowledge.evidence import rebuild
+from vectorprobe.knowledge.storage import knowledge_directory
+from vectorprobe.manual.journal import namespace, published_campaigns
 
 
-class SurfaceEvidenceTests(ManualCase):
-    def test_surface_facts_only_and_replay_is_idempotent(self):
+class ManualKnowledgeTests(ManualCase):
+    def test_import_replay_and_correction_stay_in_study_journals(self):
         path = self.save([dict(self.row, model_label="example-reasoner")])
-        result = json.loads(self.cli("import", path, "--json"))
-        self.cli("import", path)
-        self.assertEqual(rebuild(ledger.read()), {})
-        row, = ledger.read()
-        self.assertEqual(row["receipt"], result["revisions"][0]["revision_id"])
-        self.assertEqual(row["campaign"], result["run_id"])
-        self.assertIsNone(row["provider"])
-        self.assertEqual(row["kind"], "surface")
-        self.assertEqual(row["surface"], "example-web")
-        self.assertEqual(row["condition"], {"ui_search_shown": "on", "ui_reasoning_shown": "unknown"})
-        for key in ("usage", "error", "answer_text", "prompt_text", "observer", "ui_message", "notes", "sources"):
-            self.assertNotIn(key, row)
-            if self.row.get(key):
-                self.assertNotIn(self.row[key], json.dumps(row, ensure_ascii=False))
+        with patch.object(ledger, "append", side_effect=AssertionError("unexpected knowledge write")):
+            result = json.loads(self.cli("import", path, "--json"))
+            self.cli("import", path)
+            revision = result["revisions"][0]["revision_id"]
+            corrected = dict(self.row, model_label="example-reasoner", supersedes=revision, ui_search_shown="off")
+            self.cli("import", self.save([corrected]))
 
-        corrected = dict(self.row, model_label="example-reasoner", supersedes=row["receipt"], ui_search_shown="off")
-        self.cli("import", self.save([corrected]))
-        first, second = ledger.read()
-        self.assertEqual(first, row)
-        self.assertEqual(second["supersedes"], first["receipt"])
-        self.assertEqual(second["condition"]["ui_search_shown"], "off")
-        self.assertEqual(ledger.forget("openai", None), 0)
-        self.assertEqual(ledger.forget("surface", None), 2)
-        self.assertEqual(ledger.read(), [])
+        self.assertIsNone(knowledge_directory())
+        study = self.study_config
+        campaigns = list(published_campaigns(namespace(study.output, study.id), study.id))
+        self.assertEqual(len(campaigns), 2)
+        changes = {r.supersedes: r.record["ui_search_shown"] for c in campaigns for r in c.revisions}
+        self.assertEqual(changes, {None: "on", revision: "off"})
 
     def test_invalid_batch_cannot_publish_observations(self):
         path = self.save([self.row, self.rows[1] | {"observer": "invalid"}])
         self.cli("import", path, code=2)
-        self.assertEqual(ledger.read(), [])
+        self.assertIsNone(knowledge_directory())

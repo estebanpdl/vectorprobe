@@ -32,15 +32,17 @@ rejection on the model's line. For example, another study might show
  Capabilities, from past runs
   ✓ Answered           2 models  every condition answered before
   ✗ Unsupported         1 model  20 cells rejected before
-      openai   example-text   reasoning off + search on
+      openai   example-text   reasoning off + search on   reasoning.effort = none
       Tried again in each run; an answer marks it supported.
   ◐ Partly tested       1 model  example-small
   · Not tested         4 models  example-a, example-b, example-c, 1 more
 ```
 
 **Unsupported** means a past response rejected a specific control for a
-matching request. The count describes cells in this plan that match that
-evidence. A later answer replaces the rejection for its condition. Once
+matching request. The line gives the arm, rejected field and value sent to
+the provider. For example, a rejection of `reasoning_effort = low` says
+nothing about support for `high`. The count covers cells that match the rejected
+settings. A later answer replaces the rejection for its condition. Once
 every planned condition has a matching answer, the model moves to **Answered**.
 **Partly tested** models have observations with incomplete coverage. **Not
 tested** models have no API observations. Only nonempty groups appear.

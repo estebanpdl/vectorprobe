@@ -13,14 +13,13 @@ from ..auth import protection
 from ..configuration.schema import StudyError, unique_json_object
 from ..configuration.settings import ENDPOINTS, GENERATION_KEYS, SEARCH_KEYS
 from ..configuration.search_locations import FIELDS
-from .observations import canonical, received, surface, timestamp
+from .observations import canonical, received, timestamp
 from .storage import knowledge_directory, read_private, replace_private, write_new
 
 
-_BASE = {"version", "kind", "provider", "model", "study_id", "campaign", "receipt", "observed_at",
-         "condition", "outcome", "imports"}
-_API = _BASE | {"endpoint", "api_version", "adapter", "route", "served_route", "served_provider", "control",
-                "usage", "cost_usd", "cost_kind", "error"}
+_API = {"version", "kind", "provider", "model", "study_id", "campaign", "receipt", "observed_at",
+        "condition", "outcome", "imports", "endpoint", "api_version", "adapter", "route",
+        "served_route", "served_provider", "control", "usage", "cost_usd", "cost_kind", "error"}
 _CONDITION = {"reasoning", "enabled", "effort", "generation", "reasoning_controls", "capture", "web_search",
               "search_options", "location", "location_fields", "allowed_routes", "allow_fallbacks", "zdr"}
 _CONTROL_NAMES = {"reasoning.effort", "reasoning_effort", "completion_args.reasoning_effort", "reasoning.enabled",
@@ -46,10 +45,8 @@ def _scalars(values, keys):
 
 
 def _validate(row):
-    _require(isinstance(row, dict) and type(row.get("version")) is int and row.get("version") == 1
-             and row.get("kind") in ("api", "surface"))
-    api = row["kind"] == "api"
-    _require(row.keys() == (_API if api else _BASE | {"surface", "supersedes"}))
+    _require(isinstance(row, dict) and row.keys() == _API and row["kind"] == "api"
+             and type(row["version"]) is int and row["version"] == 1)
     for key in ("study_id", "campaign", "receipt", "outcome"):
         _require(isinstance(row[key], str) and row[key])
     _require(_HEX.fullmatch(row["campaign"]) and _HEX.fullmatch(row["receipt"]))
@@ -61,13 +58,6 @@ def _validate(row):
         _time(source["imported_at"])
     condition = row["condition"]
     _require(isinstance(condition, dict))
-    if not api:
-        _require(row["provider"] is None and isinstance(row["surface"], str))
-        _require(all(v is None or isinstance(v, str) for v in (row["model"], row["supersedes"])))
-        _require(condition.keys() == {"ui_reasoning_shown", "ui_search_shown"})
-        _require(all(v in ("on", "off", "unknown") for v in condition.values()))
-        _require(row["outcome"] in ("answer", "refusal", "no_answer"))
-        return
     _require(row["provider"] in ENDPOINTS and condition.keys() == _CONDITION)
     for key in ("model", "endpoint", "api_version", "adapter"):
         _require(isinstance(row[key], str) and row[key])
@@ -98,9 +88,14 @@ def _validate(row):
         _require(row["error"] is None and row["control"] is None)
 
 
-def _unique(rows):
+def _unique(rows, *, keep_legacy=False):
     result = {}
     for row in rows:
+        if isinstance(row, dict) and row.get("kind") == "surface":
+            # Keep retired rows intact on unrelated rewrites. Never import or report them.
+            if keep_legacy:
+                result[("surface", len(result))] = row
+            continue
         _validate(row)
         key = tuple(row[k] for k in ("kind", "study_id", "campaign", "receipt", "observed_at"))
         if key in result:
@@ -111,7 +106,7 @@ def _unique(rows):
     return result
 
 
-def _read(path, *, repair=False):
+def _read(path, *, repair=False, keep_legacy=False):
     if protection.inspect_path(path) is None:
         return {}
     raw = read_private(path)
@@ -119,7 +114,8 @@ def _read(path, *, repair=False):
     end = raw.rfind(b"\n") + 1
     try:
         lines = raw[:end].decode("utf-8").split("\n")[:-1]
-        rows = _unique(json.loads(line, object_pairs_hook=unique_json_object) for line in lines)
+        decoded = (json.loads(line, object_pairs_hook=unique_json_object) for line in lines)
+        rows = _unique(decoded, keep_legacy=keep_legacy)
     except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as exc:
         raise StudyError("Invalid knowledge observations file") from exc
     if repair and end < len(raw):
@@ -216,7 +212,7 @@ def merge_recovered(records, *, add_missing=False):
     changed = 0
     added = []
     with protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later."):
-        seen = _read(path, repair=True)
+        seen = _read(path, repair=True, keep_legacy=True)
         for key, row in batch.items():
             prior = seen.get(key)
             if prior is None:
@@ -252,13 +248,6 @@ def record_api(study_id, job, *args, recovering=False):
             merge_recovered([(row, job.cell.request)], add_missing=True)
         elif row:
             append([row], check_existing=False)
-    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
-        _warn()
-
-
-def record_manual(study_id, run_id, revisions):
-    try:
-        append(surface(study_id, run_id, revision) for revision in revisions)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         _warn()
 
@@ -315,8 +304,8 @@ def import_file(path):
 
 
 def matches(row, provider, model):
-    actual = "surface" if row["kind"] == "surface" else row["provider"]
-    return (provider is None or actual == provider) and (model is None or row["model"] == model)
+    return (row["kind"] == "api" and (provider is None or row["provider"] == provider)
+            and (model is None or row["model"] == model))
 
 
 def forget(provider, model):
@@ -325,8 +314,8 @@ def forget(provider, model):
         return 0
     path = directory / _NAME
     with protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later."):
-        rows = _read(path, repair=True).values()
-        keep = [row for row in rows if not matches(row, provider, model)]
+        rows = _read(path, repair=True, keep_legacy=True).values()
+        keep = [] if provider is None and model is None else [row for row in rows if not matches(row, provider, model)]
         removed = len(rows) - len(keep)
         if removed:
             replace_private(path, _encode(keep))

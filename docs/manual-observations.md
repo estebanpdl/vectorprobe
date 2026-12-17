@@ -2,6 +2,8 @@
 
 Use this procedure to record what a browser app displayed for a study prompt. Each completed row describes one fresh chat with one prompt on one surface. Vectorprobe imports the investigator’s record locally. API calls, schedules and budgets belong to dispatch campaigns.
 
+Manual imports and corrections stay in the study journal and its exports. They do not update the [shared API knowledge store](knowledge-store.md) or affect predictions for a future run.
+
 ## Prepare the collection sheet
 
 Work in the directory containing your existing `study.toml`. Keep the study and the collection sheet outside Git work trees. The template uses the study’s inline and file-based queries. Choose the command for the format you will edit.

@@ -39,7 +39,7 @@ listing, then a generic attempt. The original wire request and any existing
 admission stay intact.
 
 The JSON reports keep sources and dates in `predictions`. For output estimates,
-check `pricing.selected.groups[].learned_tokens` or run `vectorprobe knowledge show`.
+check `pricing.selected.groups[].learned_tokens` or run `vectorprobe knowledge show --model <name>`.
 The median informs the expected cost. The 90th percentile describes the sample.
 Neither changes a reservation.
 

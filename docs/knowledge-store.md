@@ -10,15 +10,38 @@ store and never add predictions to it.
 
 ```sh
 vectorprobe knowledge show
+vectorprobe knowledge show --provider openai
 vectorprobe knowledge show --provider openai --model example-reasoner
-vectorprobe knowledge show --provider surface --json
+vectorprobe knowledge show --json
 ```
 
-For each API condition, check the first and last observation dates, accepted
-and rejected counts, how many records came from imports and the most recent
-decisive reply. A generic failure contributes no evidence about support for a
-particular control. The unfiltered summary also lists catalog snapshots and
-their combined size. Each knowledge command accepts `--json`.
+Read across a model's row to compare reasoning off and on, each with search
+off and on. Indented rows identify changes such as effort, location, route
+or generation settings. Requests that left reasoning at the provider default
+appear separately. The latest decisive response selects the symbol. The
+number counts all observations of that result for the exact setup.
+
+| Cell | Meaning |
+| --- | --- |
+| `✓ 3` | Three answers. The latest decisive response was an answer. |
+| `✗ 2` | Two verified rejections. The latest still applies to this setting. |
+| `? 1` | One response with no decision about control support. |
+| `·` | No observations for that condition. |
+
+Under **Rejected settings**, each line names the field and value the provider refused.
+Matching rejections across both search settings share a line. The catalog
+summary gives the snapshot count, combined size and latest UTC timestamp.
+
+Use `--model` with the exact model ID or `--provider` for one table per
+matching model. Each row gives the latest observation date and the median
+and 90th percentile of output and reasoning tokens, rounded to whole tokens.
+For a current rejection, the command quotes the saved provider message when
+available and gives the study, campaign prefix and receipt. Check the message
+and location fields before sharing this output.
+
+Each knowledge command accepts `--json`. The show report includes the first
+and last dates, accepted, rejected and imported counts, latest decisive
+reply, token distributions and individual snapshot filenames and sizes.
 
 ### What goes into the store
 
@@ -55,10 +78,10 @@ or `knowledge show` discards that tail under the store lock. The next display
 reports the recovery once, including `recovered_incomplete_record` in JSON.
 Damage to a completed record stops the read and leaves the file intact.
 
-A manual import records each new revision as a surface observation with its
-displayed model, search and reasoning controls, date and outcome. These
-observations never count toward API predictions. Fixture responses, requests
-with uncertain delivery, held cells and study exclusions add no observations.
+Manual observations and corrections stay in [study journals and exports](manual-observations.md).
+The shared store skips legacy GUI rows when reading, importing or exporting
+observations. Fixture responses, requests with uncertain delivery, held cells
+and study exclusions add no observations.
 A write failure leaves the campaign receipt intact. Vectorprobe warns about
 the missing observation and continues without resending the request.
 
@@ -96,8 +119,10 @@ structured parameter and any field named in the diagnostic must agree.
 An endpoint-specific error cannot reject an entire fallback pool. An answer
 from a fallback endpoint cannot establish support on the preferred one.
 Study rule overrides take precedence.
-A matching rejection appears under `Unsupported` in the plan. Its age does
-not change the group. A later matching answer takes precedence. Only a
+A matching rejection appears under `Unsupported` in the plan with its arm
+and the recorded setting, for example `reasoning on   reasoning_effort = low`.
+Changing the effort to `high` creates a different condition. A rejection
+remains current until a later matching answer replaces it. Only a
 rejection in the current campaign can hold back subsequent calls. See
 [how Vectorprobe decides](how-vectorprobe-decides.md).
 
@@ -108,7 +133,7 @@ if they have API observations and `not_tested` otherwise.
 
 For a matching condition, `estimate` uses the median reported output from
 past answers. The terminal counts how many calls have these samples.
-The JSON report and `knowledge show` give the sample size, most recent
+The JSON report and `knowledge show --json` give the sample size, most recent
 sample date and nearest-rank 90th percentile. Vectorprobe summarizes reported reasoning separately
 without billing those tokens twice. A missing sample leaves the existing
 estimate in place. These observations can span different prompts. Small
@@ -121,10 +146,9 @@ The study's limits and the upper bound for dispatch stay in force.
 vectorprobe knowledge export pilot.json
 vectorprobe knowledge import pilot.json
 vectorprobe knowledge forget --provider openai --model example-reasoner
-vectorprobe knowledge forget --provider surface
 ```
 
-Export writes all observations to a new private file outside the application
+Export writes all API observations to a new private file outside the application
 home. Keep the exchange file and its parent outside that directory. Use a
 regular file with no links or junctions in its path. Catalog files and
 credentials stay on the source machine. Import only files you trust.
@@ -135,9 +159,9 @@ time fail the import.
 
 `forget` permanently removes observations matching every supplied filter.
 Use `--model` alone to match an exact model across providers, or `--all` alone
-to clear every observation. This leaves campaign journals, catalog snapshots,
-credentials and previous exports intact. Reimporting a saved file can restore
-the observations.
+to clear every observation, including any legacy GUI rows. Campaign journals,
+catalog snapshots, credentials and previous exports stay intact. Reimporting
+a saved file can restore the API observations.
 
 ## Refresh the catalog
 

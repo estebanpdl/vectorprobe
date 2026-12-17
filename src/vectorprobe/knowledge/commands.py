@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from . import catalog, ledger
-from .evidence import rebuild, token_label
+from .evidence import rebuild
 from ..cli_output import json_text, summary
 from ..configuration.schema import StudyError
 from ..configuration.settings import ENDPOINTS
@@ -21,69 +21,32 @@ def configure(commands):
         elif action in ("import", "export"):
             sub.add_argument("file", type=Path, metavar="FILE")
         else:
-            sub.add_argument("--provider", choices=[*sorted(ENDPOINTS), "surface"])
-            sub.add_argument("--model", help="Match an exact model ID or displayed label")
+            sub.add_argument("--provider", choices=sorted(ENDPOINTS))
+            sub.add_argument("--model", help="Match an exact model ID")
         if action == "forget":
-            sub.add_argument("--all", action="store_true", help="Remove all observations, including surface facts")
-
-
-def _token_summary(tokens):
-    def describe(key):
-        stats = tokens.get(key)
-        if stats:
-            return f"{key} {stats['median']:g} median / {stats['p90']} p90"
-        return f"{key} unreported"
-    return f"{token_label(tokens)}. {describe('output')}, {describe('reasoning')}"
+            sub.add_argument("--all", action="store_true", help="Remove all observations")
 
 
 def _show(provider, model):
     records, recovered = ledger.read_for_display()
     rows = [r for r in records if ledger.matches(r, provider, model)]
-    groups = list(rebuild(rows).values())
-    manual = [row for row in rows if row["kind"] == "surface"]
     files = catalog.inventory() if provider in (None, "openrouter") else []
-    size = sum(item["bytes"] for item in files)
-    details = dict(observations=len(rows), capabilities=groups, surfaces=manual, snapshots=files,
-                   snapshot_bytes=size, recovered_incomplete_record=recovered)
-    lines = [("Records", len(rows)), ("API groups", len(groups)), ("Surface", len(manual))]
-    if recovered:
-        lines.append(("Recovery", "Discarded an incomplete final record after an interrupted write."))
-    for group in groups:
-        label = f"{group['provider']}/{group['model']}"
-        if group["route"]:
-            label += f" via {group['route']}"
-        cond = group["condition"]
-        event = group["latest"]
-        decision = event["outcome"] if event else "no decisive reply"
-        if event:
-            decision += f" {event['observed_at'][:10]} ({event['study_id']} / {event['campaign'][:8]})"
-        lines.extend([
-            ("Model", label),
-            ("Controls", f"reasoning {cond['reasoning']}, effort {cond['effort'] or 'default'}, "
-                         f"search {'on' if cond['web_search'] else 'off'}, location {cond['location']}"),
-            ("Latest", decision),
-            ("Observed", f"{group['accepted']} accepted, {group['rejected']} rejected, {group['imported']} imported "
-                         f"({group['first_seen'][:10]} to {group['last_seen'][:10]})"),
-        ])
-        if group["tokens"]:
-            lines.append(("Output", _token_summary(group["tokens"])))
-    for row in manual:
-        controls = row["condition"]
-        lines.append(("Surface", f"{row['surface']} ({row['model'] or 'unlabelled'})   {row['outcome']} "
-                      f"{row['observed_at'][:10]}, search {controls['ui_search_shown']}, "
-                      f"reasoning {controls['ui_reasoning_shown']}"))
-    if files:
-        lines.append(("Catalog", f"{len(files)} snapshots, {size:,} bytes"))
-        lines.extend(("Snapshot", f"{item['file']}   {item['bytes']:,} bytes") for item in files)
-    return details, lines
+    details = dict(observations=len(rows), capabilities=list(rebuild(rows).values()), snapshots=files,
+                   snapshot_bytes=sum(item["bytes"] for item in files), recovered_incomplete_record=recovered)
+    return details, rows
 
 
 def run(args):
     action = args.action
     report = dict(version=1, command="knowledge", action=action)
     if action == "show":
-        details, lines = _show(args.provider, args.model)
+        details, rows = _show(args.provider, args.model)
         report.update(details)
+        if not args.json:
+            from .display import show
+
+            show(report, rows, detailed=args.model is not None or args.provider is not None)
+            return 0
     elif action == "recover-controls":
         from .recovery import recover_controls
 
