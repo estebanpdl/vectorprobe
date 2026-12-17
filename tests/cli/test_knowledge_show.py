@@ -158,25 +158,40 @@ class KnowledgeShowTests(StudyCase):
             version=1, command="knowledge", action="show", observations=4, snapshots=[], snapshot_bytes=0,
             capabilities=list(rebuild(data).values()), recovered_incomplete_record=False))
 
-    def test_rejected_locations_match_openai_requests_in_overview_detail_and_validation(self):
+    def rejected_location_views(self, profiles):
         self.enterContext(forbid_provider_key_reads())
-        study = self.study(BASE + ROW + '[run]\ntransport="direct"\nweb_search=[true]\nreasoning=[false]\n'
-                           'search_location=["none","city"]\n' + DEFINITIONS)
+        study = self.study(BASE + ROW + '[run]\ntransport="direct"\nweb_search=[true]\nreasoning=[false]\n' + profiles)
         cells = compile_plan(study).cells
         error = dict(code="unsupported_parameter", param="user_location", message="Unsupported user_location.")
         rows = [observation(cell, i, {"error": error}) for i, cell in enumerate(cells, 1)]
-        self.assertEqual({row["condition"]["location"] for row in rows}, {"none", "city"})
-        self.assertEqual(ledger.append(rows), 2)
+        self.assertEqual(ledger.append(rows), len(cells))
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
             self.assertEqual(main(["validate", str(self.path)]), 0, err.getvalue())
         views = {"overview": self.show(), "detail": self.show("--model", cells[0].request["model"]),
                  "validate": out.getvalue()}
-        for cell in cells:
-            sent = cell.request["wire"]["tools"][0]["user_location"]
+        sent = {row["condition"]["location"]: cell.request["wire"]["tools"][0]["user_location"]
+                for row, cell in zip(rows, cells, strict=True)}
+        return sent, views
+
+    def test_rejected_locations_match_openai_requests_in_overview_detail_and_validation(self):
+        locations, views = self.rejected_location_views('search_location=["none","city"]\n' + DEFINITIONS)
+        self.assertEqual(set(locations), {"none", "city"})
+        for sent in locations.values():
             expected = "user_location = " + json.dumps(sent, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
             for view, text in views.items():
                 with self.subTest(view=view, sent=sent):
                     self.assertIn(expected, text)
+
+    def test_rejected_location_with_nonbreaking_space_round_trips_in_all_views(self):
+        locations, views = self.rejected_location_views(
+            'search_location=["south"]\n[search_locations.south]\ncity="São\\u00a0Paulo"\ncountry="BR"\n')
+        sent = locations["south"]
+        self.assertEqual(sent["city"], "São\u00a0Paulo")
+        prefix = "user_location = "
+        for view, text in views.items():
+            with self.subTest(view=view):
+                value, = [line.partition(prefix)[2] for line in text.splitlines() if prefix in line]
+                self.assertEqual(json.loads(value), sent)
 
     def test_named_location_keeps_the_provider_encoding(self):
         for provider, model, nested in [("anthropic", "claude-haiku-4-5", None),

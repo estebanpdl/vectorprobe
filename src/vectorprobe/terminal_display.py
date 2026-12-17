@@ -49,9 +49,9 @@ def print_rejections(out, table):
     out.print(table, soft_wrap=not out.is_terminal)
 
 
-def provider_quote(message):
-    """Escape non-printing characters before one_line can introduce non-JSON escapes."""
-    quoted = json.dumps(message, ensure_ascii=False)
+def provider_quote(value):
+    """Keep provider values valid JSON when one_line sanitizes the surrounding text."""
+    quoted = json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
     return "".join(char if char.isprintable() else json.dumps(char)[1:-1] for char in quoted)
 
 

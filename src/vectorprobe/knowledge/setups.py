@@ -6,10 +6,11 @@ from dataclasses import dataclass, field
 from .observations import canonical
 from ..configuration.settings import GENERATION_KEYS
 from ..execution.rejections import control_names
+from ..terminal_display import provider_quote
 
 
 def _text(value):
-    return value if isinstance(value, str) else canonical(value)
+    return value if isinstance(value, str) else provider_quote(value)
 
 
 def rejected_setting(record):
