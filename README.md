@@ -168,6 +168,16 @@ For a saved dispatch campaign, `vectorprobe export CAMPAIGN_DIRECTORY summary.pa
 
 Each dispatch campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. Offline attempts carry `cost_kind = "fixture"`.
 
+To inspect the model's recorded web queries in Python, read a result's original response even if the saved search signals predate query extraction.
+
+```python
+from vectorprobe.evidence.search_evidence import reported_search_queries
+
+queries = reported_search_queries(result["provider"], result["raw_response"])
+```
+
+Each record contains `provider`, `query` and `path`. In xAI and Mistral paths, `arguments -> $.query` points inside the JSON string stored in `arguments`. The list preserves the original text and order, including repetitions across separate calls. Replayed copies of one action ID contribute once. A failed search can still reveal its query. `None` means the receipt had no readable query text. Use the receipt's engine signals and billing evidence separately from the query list.
+
 For direct campaigns, `run`, `resume` and `estimate` show settled spend, any outstanding exposure and the known subtotal when it differs from settled spend. The known subtotal includes the priced portions of open receipts. A Gemini search-on receipt can leave an unbounded charge even when it contains usage and zero visible queries.
 
 To update an existing campaign from saved receipts, run `vectorprobe reconcile CAMPAIGN_DIRECTORY` or `vectorprobe reconcile STUDY.toml`. The command recalculates derived search evidence, gateway classification and accounting locally, then rebuilds `results.jsonl`, `attempts.jsonl` and `study.snapshot.json`. Run `vectorprobe export` again for each CSV, XLSX or Parquet pair you want to refresh. When rehearsing on a copy, pass the copied campaign directory. A copied TOML with an absolute output path still points to its original campaign.
