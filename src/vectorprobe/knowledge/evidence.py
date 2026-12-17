@@ -8,7 +8,7 @@ import re
 from statistics import median
 
 from . import ledger
-from .observations import canonical, group_scope, recorded_scope, scope, setup_scope
+from .observations import canonical, group_scope, recorded_scope, scope, setup_scope, single_fallback
 from ..execution.rejections import rejection_diagnostic
 from ..model_metadata.rules import catalog, for_request
 
@@ -29,7 +29,6 @@ def _distribution(values):
 
 
 def _group(rows):
-    rows.sort(key=_instant)
     first, last = rows[0], rows[-1]
     result = group_scope(rows)
     result.update(_attribution(last))
@@ -75,13 +74,48 @@ def _observed_scope(row):
     return setup_scope(row) | _attribution(row)
 
 
-def rebuild(rows):
+def _restricted_endpoint(row):
+    if row["control"] and single_fallback(row) and not row["error"].get("gateway_wide"):
+        return row["condition"]["allowed_routes"][0]
+    return None
+
+
+def _pool_views(rows):
+    """Filter before choosing the last decision, preserving ledger order for equal timestamps."""
+    scoped = [(row, _restricted_endpoint(row)) for row in rows]
+    endpoints = {tag for _, tag in scoped if tag is not None}
+    if not endpoints:
+        return None
+    shared = [row for row, tag in scoped if tag is None]
+    singles = {tag: _group([row for row, limit in scoped if limit is None or limit == tag])
+               for tag in endpoints}
+    return dict(shared=_group(shared) if shared else None, singles=singles)
+
+
+def _pool_view(views, routes):
+    if len(routes) == 1 and routes[0] in views["singles"]:
+        return views["singles"][routes[0]]
+    return views["shared"]
+
+
+def rebuild(rows, *, for_display=False):
+    """Summarize each setup once. Planning also needs decisions for other allowed pools."""
     groups = defaultdict(list)
     for row in rows:
         if row["kind"] != "api" or row["outcome"] is None:
             continue
         groups[canonical(_observed_scope(row))].append(row)
-    return {key: _group(group) for key, group in groups.items()}
+    history = {}
+    for key, group in groups.items():
+        group.sort(key=_instant)
+        facts = _group(group)
+        if facts["provider"] == "openrouter" and facts["rejected"] and (views := _pool_views(group)):
+            # The overview counts every receipt but reports support for the latest recorded pool.
+            facts["latest"] = _pool_view(views, facts["condition"]["allowed_routes"])["latest"]
+            if not for_display:
+                facts["pool_views"] = views
+        history[key] = facts
+    return history
 
 
 def load_history():
@@ -111,9 +145,10 @@ def forecast_history(requests, cutoff):
 
 
 def lookup(history, request):
-    if history:
-        return history.get(_request_key(request))
-    return None
+    facts = history.get(_request_key(request)) if history else None
+    if facts and "pool_views" in facts:
+        return _pool_view(facts["pool_views"], scope(request)["condition"]["allowed_routes"])
+    return facts
 
 
 def capability_groups(requests, history):
@@ -125,14 +160,14 @@ def capability_groups(requests, history):
         model = models.setdefault(key, dict(provider=key[0], model=key[1], cells=0, answered_cells=0,
                                             rejected_cells=0, rejections={}))
         model["cells"] += 1
-        condition_key = _request_key(request) if history else None
-        facts = history.get(condition_key)
+        facts = lookup(history, request)
         if not facts or not (event := facts["latest"]):
             continue
         if event["outcome"] == "accepted":
             model["answered_cells"] += 1
         else:
             model["rejected_cells"] += 1
+            condition_key = _request_key(request), event["receipt"]
             evidence = model["rejections"].setdefault(condition_key, dict(
                 route=facts["route"], condition=facts["condition"], control=event["control"],
                 receipt=event["receipt"], cells=0))

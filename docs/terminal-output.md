@@ -122,11 +122,13 @@ amount reserved under a spending cap.
 ### Read the history preview
 
 The main estimate keeps its matching output medians and the selected tariff.
-The separate preview uses comparable records of input, output, cache and
-search usage. Until at least one selected call has a fully priced history
-bundle, the terminal shows `Preview  not enough history yet`. The JSON
-report retains the preview subtotal, coverage and fallback sources under
-`history_preview`.
+The preview is a separate estimate based on comparable records of input,
+output, cache and search usage. With no calls selected, the terminal omits
+the preview. If the calculation fails, it shows `History preview unavailable`.
+If the calculation succeeds but none of the selected calls has a fully
+priced history bundle, the terminal shows `Preview  not enough history yet`.
+The JSON report retains the preview subtotal, coverage and fallback sources
+under `history_preview` even at zero coverage.
 
 A preview with sufficient history and complete prices might read
 

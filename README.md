@@ -30,7 +30,7 @@ vectorprobe resume examples/study.toml
 
 `validate` and `estimate` show evidence from past runs and a `Details` path. Estimates group costs by provider. Add `--by-model` for a breakdown in decreasing cost order within each provider.
 
-The main estimate uses matching output medians when available. The terminal shows `Preview  not enough history yet` until at least one selected call has fully priced usage history. The uncalibrated preview then shows the share covered by history and a range when the total can be priced. The JSON report retains the preview figures at zero coverage. The preview never changes spending limits.
+The main estimate uses matching output medians when available. If the preview estimate succeeds but none of the selected calls has fully priced usage history, the terminal shows `Preview  not enough history yet`. The JSON report retains the figures. Once history covers a call, the uncalibrated preview shows the share covered and a range when the total can be priced. A failed calculation shows `History preview unavailable`. With no calls selected, the terminal omits the preview. The preview never changes spending limits.
 
 After dispatch, `forecast.accuracy.json` compares both estimates with settled charges, including retries. New evidence informs subsequent estimates. [Check recent accuracy and repeat the offline backtest](docs/knowledge-store.md#forecast-accuracy) to see how well the preview travels to later studies.
 
@@ -118,7 +118,7 @@ Add a literal model ID to the selected provider’s `models` list. OpenAI, Anthr
 
 Run `vectorprobe refresh-models study.toml` to update the [shared OpenRouter catalog](docs/knowledge-store.md) for the models in a study. Omit the study to refresh all listed text models. The command fetches public metadata without credentials. Validation and estimation work offline with the shared catalog, an existing study snapshot or the bundled baseline.
 
-Use `vectorprobe knowledge show` to compare API answers and rejected settings across models. Add `--model <name>` for token counts, receipt references and OpenRouter routing details. Matching answers and rejections carry over when the catalog changes the fallback pool. Past rejections never prevent a new campaign from trying a control. The private [knowledge store](docs/knowledge-store.md) also supports export, import and selective removal. Review study identifiers and location fields before sharing.
+Use `vectorprobe knowledge show` to compare API answers and rejected settings across models. Add `--model <name>` for token counts, receipt references and OpenRouter routing details. Matching answers and gateway-wide rejections carry over when the catalog changes the fallback pool. An endpoint rejection in a one-member pool applies only to that pool. Past rejections never prevent a new campaign from trying a control. The private [knowledge store](docs/knowledge-store.md) also supports export, import and selective removal. Review study identifiers and location fields before sharing.
 
 A model-specific `route` matches an exact tag first, then a unique case-sensitive prefix. An ambiguous or missing pin fails validation with alternatives. An unlisted model can run without a pin. Strict `zdr = true` requires a listed ZDR endpoint. The campaign saves the selected facts, retrieval time and snapshot digest. Check the served route on each receipt.
 

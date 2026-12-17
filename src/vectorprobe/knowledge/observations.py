@@ -74,6 +74,13 @@ def setup_scope(record):
     return recorded_scope(record) | {"condition": setup_condition(record)}
 
 
+def single_fallback(record):
+    """Whether routing permits fallbacks but only one endpoint was available."""
+    controls = record["condition"]
+    return (record["provider"] == "openrouter" and controls["allow_fallbacks"]
+            and len(controls["allowed_routes"]) == 1)
+
+
 def group_scope(rows):
     """Keep the latest condition and every distinct routing path in chronological order."""
     last = rows[-1]
@@ -125,11 +132,14 @@ def without_diagnostics(row):
     error = row["error"]
     if error is None:
         return row
-    return row | {"error": _error_fields(error["code"], error["type"])}
+    fields = _error_fields(error["code"], error["type"])
+    if error.get("gateway_wide") is True:
+        fields["gateway_wide"] = True
+    return row | {"error": fields}
 
 
 def received(study_id, job, attempt, observed, outcome, accounting, cost):
-    from ..execution.rejections import rejected_control
+    from ..execution.rejections import gateway_rejection, rejected_control
 
     sdk = observed.get("sdk_receipt") or {}
     if observed["delivery"] != "received" or sdk.get("transport_mode") != "direct":
@@ -152,6 +162,9 @@ def received(study_id, job, attempt, observed, outcome, accounting, cost):
     if is_error:
         fields = reported_error_fields(provider, body, sdk)
         error = _error_fields(fields["provider_error_code"], fields["provider_error_type"])
+        # With one possible upstream, the control alone proves nothing about a larger pool.
+        if control and single_fallback(metadata) and gateway_rejection(body, observed, outcome):
+            error["gateway_wide"] = True
     # A received error without a verified control carries no capability decision.
     result = "accepted" if status == "answered" else "rejected" if control else status
     return dict(
