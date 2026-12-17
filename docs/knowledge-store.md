@@ -220,8 +220,9 @@ only allowed route matches the requested route, fallbacks are disabled and
 the reported upstream agrees. It compares the provider part of the tag or
 the unique provider name listed for that tag in the bundled catalog, ignoring
 case. For example, `google-vertex/global` can report `Google`. Model names
-that expand a short release date must match a registered model, revision
-and endpoint. This inference leaves the stored serving tag unchanged.
+ending in `-MMDD` can return the same stem and a full `-YYYYMMDD` date with
+the same month and day once the route has passed these checks. This
+inference leaves the stored serving tag unchanged.
 
 | Basis | Comparable records | Minimum effective observations | Prompts | Campaigns |
 | --- | --- | ---: | ---: | ---: |
@@ -282,6 +283,51 @@ appearing to contain only calls that skipped search.
 `bundle.coverage.bundle_issues` lists the gaps. The raw count describes the
 candidates examined. An unavailable group has no draw members. Individual
 metrics retain their own evidence, including Gemini's visible query proxy.
+
+### Forecast draws
+
+The offline forecast accepts one `ForecastCell` for each selected dispatch.
+Supply a unique key, the request and language, and the price snapshot that
+applies to that dispatch. A prepared attempt retains its reserved snapshot.
+Pass the cells and a cutoff-bounded `HistoryPools` instance to
+`vectorprobe.accounting.history_forecast.forecast`. The estimator does not
+read the ledger or change the prices used for settlement.
+
+By default a local random generator uses seed 0 and makes 1,000 draws.
+Cells are sorted by key. Each draw samples a campaign and prompt cluster
+by its recency weight, then a whole receipt by its weight inside the cluster.
+Comparable repetitions of the same planned prompt and setup share the
+cluster for that draw. They choose receipts independently. Tariff changes
+alone leave these choices unchanged.
+
+Input is the calibrated prompt estimate plus the receipt's signed search
+overhead, floored at zero. The ordinary input, cache reads and write classes
+scale together. Largest-remainder rounding keeps their sum exact. An input
+window applies to one turn. When a verified tool limit permits further
+turns, each can contribute another window. The output limit applies to
+visible tokens for Gemini and xAI. A known thinking budget limits the
+reasoning portion separately. Aggregate output is charged once.
+
+Draws use the selected tier, request fee, actual input classes and native
+search unit. Exa invocations and itemized extra results are distinct. Native
+invocation limits apply only where the upstream honors them. For fallback
+pools, prices assume the preferred endpoint and carry a routing qualification.
+Gemini query proxies cannot establish the billed count. Missing rates and
+unknown charges leave a known subtotal and a list of gaps. An unknown hard
+maximum is a separate reservation diagnostic.
+
+When no joint pool qualifies, a compatible search request may use the
+30 November 2026 sample after that date. The `november_sample` basis retains
+the sample date, route, model and source. Callers can exclude it with
+`allow_november=False`. Other requests use the `heuristic` point estimate.
+Point estimates stay fixed across draws.
+
+Campaign totals are summed in decimal USD before computing the mean and
+nearest-rank 10th and 90th percentiles. A mixed range is conditional on the
+fixed points. A point-only result has no empirical interval. Any unpriced
+component in the eligible population suppresses the full estimate and
+interval, even if a particular seed misses the affected receipt. The quote's
+limit diagnostics and spending ceiling remain independent of these draws.
 
 ## Share or remove observations
 
