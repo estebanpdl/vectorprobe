@@ -147,10 +147,16 @@ def prepare(db, job, work, now, budget, revision, mode):
     return attempt_id
 
 
-def mark_dispatched(db, attempt_id, now, wait):
+def mark_dispatched(db, attempt_id, now, wait, *, forecast_id):
     with db:
-        updated = db.execute("""UPDATE attempts SET state='dispatched', dispatched_at=?, wait_seconds=?
-                                WHERE attempt_id=? AND state='prepared'""", (now, wait, attempt_id))
+        # Drafting uses its own approval journal, including pre-forecast formats.
+        if forecast_id is None:
+            updated = db.execute("""UPDATE attempts SET state='dispatched', dispatched_at=?, wait_seconds=?
+                                    WHERE attempt_id=? AND state='prepared'""", (now, wait, attempt_id))
+        else:
+            updated = db.execute("""UPDATE attempts SET state='dispatched', dispatched_at=?, wait_seconds=?, forecast_id=?
+                                    WHERE attempt_id=? AND state='prepared' AND forecast_id IS NULL""",
+                                 (now, wait, forecast_id, attempt_id))
         if updated.rowcount != 1:
             raise StudyError("Attempt has already crossed the dispatch boundary")
 

@@ -11,8 +11,8 @@ from . import attempts, rate_limits
 from .adapter import capture
 from ..auth.commands import required_credentials
 from .campaign import admit, compare, locate, pin_legacy_prices, read_campaign, verify_cell
-from .journal import connect, enable_wal, timestamp, upgrade, writer_lock
-from ..accounting.pricing import snapshot
+from .forecasts import freeze
+from .journal import DRAFT_JOURNAL, connect, enable_wal, timestamp, upgrade, writer_lock
 from .results import project
 from ..configuration.schema import StudyError
 from ..accounting.spend import CapStop, balance, outstanding
@@ -55,7 +55,7 @@ def _record_call(directory, attempt_id, transport, wire, clock, fault, handoff, 
 
 class Scheduler:
     def __init__(self, db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
-                 *, journal_filename="journal.sqlite", on_finish=None):
+                 *, journal_filename="journal.sqlite", on_finish=None, forecast_id=None):
         self.db, self.campaign, self.transport = db, campaign, transport
         self.directory = directory
         self.clock, self.fault = clock, fault
@@ -65,6 +65,9 @@ class Scheduler:
         self.dispatch, self.on_stop = dispatch, on_stop
         self.credentials = credentials
         self.journal_filename = journal_filename
+        if journal_filename != DRAFT_JOURNAL and forecast_id is None:
+            raise StudyError("Dispatch requires a frozen forecast")
+        self.forecast_id = forecast_id
         self.on_finish = on_finish
         self.maximum = self.policy["operations"]["max_in_flight"]
         self.active = Counter()
@@ -126,7 +129,8 @@ class Scheduler:
             transport = direct_transport(job.cell.request, seconds,
                                          self.dispatch, credential=self.credentials[job.provider])
         now = self.clock.now()
-        attempts.mark_dispatched(self.db, attempt_id, now, max(0, self.clock.monotonic() - queued))
+        attempts.mark_dispatched(self.db, attempt_id, now, max(0, self.clock.monotonic() - queued),
+                                 forecast_id=self.forecast_id)
         self.fault("after_dispatch_marker")
         handoff = Future()
         future = pool.submit(_record_call, self.directory, attempt_id, transport, wire, self.clock, self.fault,
@@ -165,7 +169,7 @@ class Scheduler:
             progress.put_nowait(("update", status, cost[0] if cost else None, retry is not None))
 
     def run(self, work_items, *, progress=None):
-        # Resume pricing and preflight run after construction. Only dispatch uses the retry window.
+        # Only dispatch uses the retry window.
         if progress is not None:
             progress.put_nowait(("start", len(work_items), balance(self.db).settled))
         deadline = self.clock.monotonic() + self.policy["operations"]["retry_window_seconds"]
@@ -270,8 +274,13 @@ def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=
         attempts.recover(db, campaign, clock.now(), clock.jitter, study_id=campaign.manifest["study_id"])
         work = _work(db, campaign, (c.admission.job_id for c in view.additions))
         _verify_work(campaign, work)
+        forecast = freeze(db, campaign, "run", work, clock, fault)
+        if observer:
+            view.balance, view.rejections = forecast.balance, campaign.rejections
+            observer.forecast(forecast)
         scheduler = Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
-                              on_finish=observer.finished if observer else None)
+                              on_finish=observer.finished if observer else None,
+                              forecast_id=forecast.forecast_id)
         scheduler.run(work, progress=getattr(observer, "progress", None))
         return _publish_results(db, directory, campaign, fault, on_balance, observer)
 
@@ -296,21 +305,14 @@ def resume(locator, transport, preflight, *, resend=False, retry_unsupported=Fal
         credentials = {}
         if campaign.manifest["transport_mode"] == "direct":
             credentials = required_credentials(campaign.jobs[item.job_id].provider for item in work)
-        scheduler = Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
-                              on_finish=observer.finished if observer else None)
+        forecast = freeze(db, campaign, "resume", work, clock, fault, resend=resend, retry_unsupported=retry_unsupported)
+        if observer:
+            observer.forecast(forecast)
         if on_cost:
-            items = []
-            for item in work:
-                request = campaign.jobs[item.job_id].cell.request
-                prices = snapshot(scheduler.budget["catalog"], request)
-                if item.prepared_id:
-                    row = db.execute("SELECT price_snapshot FROM exposures WHERE attempt_id=?",
-                                     (item.prepared_id,)).fetchone()
-                    if row and row[0]:
-                        prices = json.loads(row[0])
-                reason = ("prepared " if item.prepared_id else "") + item.reason
-                items.append((reason, request, prices))
-            on_cost(items, scheduler.budget, balance(db))
+            on_cost(forecast.items, campaign.manifest["policy"]["budget"], forecast.balance)
+        scheduler = Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
+                              on_finish=observer.finished if observer else None,
+                              forecast_id=forecast.forecast_id)
         scheduler.run(work, progress=getattr(observer, "progress", None))
         counts = _publish_results(db, directory, campaign, fault, on_balance, observer)
         return directory / "results.jsonl", counts

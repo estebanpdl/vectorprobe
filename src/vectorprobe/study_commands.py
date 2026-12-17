@@ -46,6 +46,7 @@ class CampaignReport:
         self.started = monotonic()
         self.display = None if as_json else ProgressSession()
         self.progress = None
+        self.proposal = ()
 
     def setup(self, message):
         if self.display:
@@ -70,13 +71,21 @@ class CampaignReport:
             print(flush=True)
 
     def plan(self, plan, view):
-        self._start(proposal_report("run", plan, view), plan, view)
+        self.proposal = plan, view
 
     def recovery(self, campaign, counts, resend, outstanding):
         self.selection = campaign, counts, resend, outstanding
 
-    def costs(self, items, budget, balance):
-        self._start(resume_report(*self.selection, items, budget, balance))
+    def forecast(self, forecast):
+        if self.proposal:
+            data = proposal_report("run", *self.proposal, forecast=forecast)
+        else:
+            data = resume_report(*self.selection, forecast)
+        data["forecast"] = forecast.reference
+        if not forecast.summary["history_available"] and not any(
+                warning.startswith("Shared observations") for warning in data["warnings"]):
+            data["warnings"].append("Shared observations could not be read. Forecasting without learned evidence.")
+        self._start(data, *self.proposal)
 
     def finished(self, job, status):
         self.calls += 1
@@ -183,7 +192,7 @@ def _execute(args, transport, dispatch, report):
         report.setup("Reading the saved campaign…")
         _, counts = resume(args.campaign, transport, report.recovery, resend=args.resend_unknown,
                            retry_unsupported=args.retry_unsupported, dispatch=dispatch, on_stop=report.stopped,
-                           on_cost=report.costs, observer=report)
+                           observer=report)
     else:
         if args.command == "run":
             report.setup("Reading the study…")

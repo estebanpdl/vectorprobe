@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from datetime import datetime, timezone
+from hashlib import sha256
 from math import ceil
 import re
 from statistics import median
@@ -56,18 +57,23 @@ def _group(rows):
     return result
 
 
+def _observed_scope(row):
+    key = {name: row[name] for name in _SCOPE}
+    if row["provider"] == "openrouter" and row["outcome"] == "accepted":
+        # Do not credit an alternate's answer to the preferred upstream.
+        if row["served_route"]:
+            key["route"] = row["served_route"]
+        elif len(row["condition"]["allowed_routes"]) > 1:
+            key["route"] = None
+    return key
+
+
 def rebuild(rows):
     groups = defaultdict(list)
     for row in rows:
         if row["kind"] != "api" or row["outcome"] is None:
             continue
-        key = {name: row[name] for name in _SCOPE}
-        if row["provider"] == "openrouter" and row["outcome"] == "accepted":
-            # Do not credit an alternate's answer to the preferred upstream.
-            if row["served_route"]:
-                key["route"] = row["served_route"]
-            elif len(row["condition"]["allowed_routes"]) > 1:
-                key["route"] = None
+        key = _observed_scope(row)
         groups[canonical(key)].append(row | {"route": key["route"]})
     return {key: _group(group) for key, group in groups.items()}
 
@@ -77,6 +83,23 @@ def load_history():
         return rebuild(ledger.read()), None
     except (ValueError, OSError, KeyError, TypeError, OverflowError):
         return {}, "Shared observations could not be read. Planning without learned evidence."
+
+
+def forecast_history(requests, cutoff):
+    """Hash the exact eligible output samples used by the median estimator."""
+    try:
+        keys = {canonical(scope(request)) for request in requests}
+        rows = [row for row in (ledger.read() if keys else ())
+                if row["kind"] == "api" and row["outcome"] == "accepted"
+                and row["usage"]["output"] is not None and _instant(row) <= cutoff
+                and canonical(_observed_scope(row)) in keys]
+        history = rebuild(rows)
+        samples = sorted(canonical([_observed_scope(row), row["campaign"], row["receipt"],
+                                    row["observed_at"], row["usage"]]) for row in rows)
+        digest = sha256(canonical(samples).encode("utf-8")).hexdigest()
+    except (ValueError, OSError, KeyError, TypeError, OverflowError):
+        return {}, dict(count=0, digest=None, available=False)
+    return history, dict(count=len(rows), digest=digest, available=True)
 
 
 def lookup(history, request):

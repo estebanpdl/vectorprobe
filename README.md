@@ -28,7 +28,9 @@ vectorprobe run examples/study.toml
 vectorprobe resume examples/study.toml
 ```
 
-`validate` and `estimate` show evidence from past runs and a `Details` path. Estimates group costs by provider. Add `--by-model` for a breakdown in decreasing cost order within each provider. `run` and `resume` finish with results by provider and a `Files` line. For scripts, use `vectorprobe estimate examples/study.toml --json` or add `--json` to any of these four commands. See [terminal examples and JSON reports](docs/terminal-output.md) for the difference between campaign totals and calls made by one command.
+`validate` and `estimate` show evidence from past runs and a `Details` path. Estimates group costs by provider. Add `--by-model` for a breakdown in decreasing cost order within each provider.
+
+`run` and `resume` save the forecast for the selected work in the campaign journal before dispatch. They finish with results by provider and a `Files` line. For scripts, use `vectorprobe estimate examples/study.toml --json` or add `--json` to any of these four commands. See [terminal examples and JSON reports](docs/terminal-output.md) for the forecast reference and the difference between campaign totals and calls made by one command.
 
 The paired example has 16 cells across two prompts, two models, two search conditions and two repetitions. Three repetitions produce 24 cells. Omit `run.web_search` for search-off only. Set `web_search = [false, true]` for both conditions. Search-on makes the tool available for automatic selection. The result records observed tool use separately.
 

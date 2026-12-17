@@ -14,7 +14,7 @@ from ..auth import protection
 from ..configuration.schema import StudyError
 
 
-FORMAT = 4
+FORMAT = 5
 MANUAL_APPLICATION_ID = int.from_bytes(b"VPMJ", "big")
 DRAFT_APPLICATION_ID = int.from_bytes(b"VPDJ", "big")
 DRAFT_JOURNAL = "draft.sqlite"
@@ -25,7 +25,10 @@ ROUTE_LIMITS = """CREATE TABLE IF NOT EXISTS route_limits (
 FINISHED_SDK_FIXTURE = """EXISTS (SELECT 1 FROM attempts a WHERE a.attempt_id=exposures.attempt_id
                           AND a.state='finished' AND json_extract(a.observation,'$.sdk_receipt.transport_mode')='fake')"""
 PROJECTIONS = ("results.jsonl", "study.snapshot.json", "attempts.jsonl")
-SCHEMA = ROUTE_LIMITS + ";\n" + """
+FORECASTS = """CREATE TABLE IF NOT EXISTS forecasts (
+    forecast_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL REFERENCES revisions,
+    command TEXT NOT NULL, frozen_at TEXT NOT NULL, version INTEGER NOT NULL, payload TEXT NOT NULL)"""
+SCHEMA = ROUTE_LIMITS + ";\n" + FORECASTS + ";\n" + """
 CREATE TABLE revisions (
     revision INTEGER PRIMARY KEY, spec_digest TEXT NOT NULL, manifest_digest TEXT NOT NULL, manifest TEXT NOT NULL
 );
@@ -42,7 +45,7 @@ CREATE TABLE attempts (
     state TEXT NOT NULL, prepared_at REAL NOT NULL, dispatched_at REAL, transport_started_at REAL,
     observed_at REAL, received_at REAL,
     wait_seconds REAL NOT NULL DEFAULT 0, latency_seconds REAL, observation TEXT, outcome TEXT,
-    retry_at REAL, UNIQUE(job_id, ordinal)
+    retry_at REAL, forecast_id INTEGER REFERENCES forecasts, UNIQUE(job_id, ordinal)
 );
 CREATE TABLE exposures (
     job_id TEXT NOT NULL REFERENCES jobs(job_id), attempt_id TEXT UNIQUE REFERENCES attempts,
@@ -161,6 +164,9 @@ def upgrade(db, mode):
             else:
                 db.execute(correction + f" WHERE {FINISHED_SDK_FIXTURE}")
         db.execute(ROUTE_LIMITS)
+        db.execute(FORECASTS)
+        if "forecast_id" not in {column[1] for column in db.execute("PRAGMA table_info(attempts)")}:
+            db.execute("ALTER TABLE attempts ADD COLUMN forecast_id INTEGER REFERENCES forecasts")
         db.execute(f"PRAGMA user_version={FORMAT}")
 
 
@@ -190,7 +196,7 @@ def connect(directory: Path, *, readonly=False, create=False, filename="journal.
             db.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA}\n{application}\nPRAGMA user_version={FORMAT};\nCOMMIT;")
         elif drafting and db.execute("PRAGMA application_id").fetchone()[0] != DRAFT_APPLICATION_ID:
             raise StudyError("The selected journal does not contain a drafting job")
-        elif version not in (1, 2, 3, FORMAT):
+        elif version not in (1, 2, 3, 4, FORMAT):
             raise StudyError("Unsupported campaign journal format")
         yield db
     finally:

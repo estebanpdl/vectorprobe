@@ -118,11 +118,25 @@ campaign journal untouched.
 
 ## Run and resume
 
-`run` previews the study and expected cost before dispatch. Direct campaigns
-show their spend cap and prior balance. The preview uses the same past-answer
-samples as `estimate`. For the full sample-based calculation, use
-`estimate --json`. The saved run report retains its original pricing basis.
-Resume preflight shows selected work and replacements when relevant.
+`run` previews the cost of newly admitted work. `resume` previews the work
+selected after recovery, including any replacement requests you authorized.
+Direct campaigns show their spend cap and prior balance. The terminal preview
+and JSON report use the same estimate, including matching past answers.
+
+Before dispatch, each invocation saves a forecast in `journal.sqlite`. It
+counts one call per selected job. Prepared requests keep their reserved prices.
+Automatic retries share the original invocation's forecast. A later resume
+gets a new forecast even if it has no work. Spending limits, retry windows
+and provider responses can change how many calls actually go out.
+
+Use the report's `forecast.forecast_id` within that campaign to find the
+`forecasts` row. Its JSON `payload` records the UTC history cutoff, a digest of
+eligible samples, the catalog, ordered jobs, request digests, price snapshots
+and estimates. Later prices and answers leave earlier records intact.
+`attempts.forecast_id` is set at dispatch. It stays null for earlier campaigns'
+historical attempts and for requests still waiting to be dispatched. If the
+forecast cannot be saved, the command sends no new requests. After resolving
+the write error, use `resume` to recover pending work.
 
 Setup uses a spinner. Once dispatch starts, a single bar counts completed
 attempts, including retries. ✓ counts answers, ✗ counts rejections and other
@@ -215,6 +229,7 @@ an offline preview.
 | `unavailable` | Cells excluded by the study or campaign evidence, plus any legacy placeholders without a request |
 | `groups_by_cause` | The same cells combined by status, provider, model and cause, largest first within each status |
 | `pricing.selected.groups`, `pricing.later_resume` | Prices, assumptions and limits by request group, with upgrades priced separately for a later resume |
+| `forecast` | Journal reference, method, scope, selected calls, estimated USD and known subtotal for this run or resume |
 | `replacements`, `retry_unsupported`, `outstanding` | Resume candidates, selected replacement calls including any explicit capability retries, and open attempts before dispatch |
 | `results` | Final campaign counts, calls made, balance, stops, issues and record paths after run or resume |
 
