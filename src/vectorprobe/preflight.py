@@ -8,6 +8,7 @@ from .execution.journal import encode
 from .accounting.estimates import balance_record, price_selection
 from .accounting.pricing import money, snapshot
 from .planning.conditions import UNAVAILABLE, describe_condition
+from .knowledge.accuracy import previous_scores
 from .knowledge.evidence import capability_groups, prediction_source
 from .knowledge.observations import condition
 
@@ -118,8 +119,9 @@ def run_preview(data, plan, view):
     return data | {"capability_groups": _past_runs(plan, _proposed(plan, view))}
 
 
-def _preview(data, preview):
+def _preview(data, preview, cutoff):
     data["history_preview"] = preview
+    data.update(previous_scores(data, cutoff))
     if not preview["history_available"] and not any(
             warning.startswith("Shared observations") for warning in data["warnings"]):
         data["warnings"].append("Shared observations could not be read. Forecasting without learned evidence.")
@@ -133,18 +135,19 @@ def _proposal_prices(data, plan, view, forecast):
 
     if forecast:
         items, selected, preview = forecast.items, forecast.selected, forecast.history_preview
+        cutoff = forecast.cutoff
     else:
         cells = [cell for cell in view.additions if view.dispatchable(cell)]
         items = [("new", c.request, snapshot(view.budget["catalog"], c.request)) for c in cells]
         identities = [(c.admission.job_id, c.admission.language) for c in cells]
-        selected, _, _, preview = estimates(items, identities, data["transport"], view.budget, view.balance,
-                                            datetime.now(timezone.utc))
+        cutoff = datetime.now(timezone.utc)
+        selected, _, _, preview = estimates(items, identities, data["transport"], view.budget, view.balance, cutoff)
 
     upgrades = [("upgrade", *pair) for pair in priced(view.upgrades)]
     data["pricing"] = _pricing(data, view.budget, view.balance, items, priced(view.cells), selected,
                                upgrades=upgrades, history=plan.history)
     data["pricing"]["previous_cap_usd"] = view.previous_cap
-    _preview(data, preview)
+    _preview(data, preview, cutoff)
 
 
 def proposal_report(command, plan, view, *, forecast=None):
@@ -218,5 +221,5 @@ def resume_report(campaign, counts, resend, outstanding, forecast):
         data["warnings"].append("A replacement can duplicate an earlier dispatch. Both attempts remain in attempts.jsonl.")
     data["pricing"] = _pricing(data, manifest["policy"]["budget"], forecast.balance, items,
                                ((req, prices) for _, req, prices in items), forecast.selected)
-    _preview(data, forecast.history_preview)
+    _preview(data, forecast.history_preview, forecast.cutoff)
     return data

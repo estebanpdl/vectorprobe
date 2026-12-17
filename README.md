@@ -32,6 +32,8 @@ vectorprobe resume examples/study.toml
 
 The main estimate uses matching output medians when available. An uncalibrated preview shows how much of the selected work has comparable usage history. Its range appears only when the total can be priced and at least one call uses a qualifying history sample. The preview never changes spending limits.
 
+After dispatch, `forecast.accuracy.json` compares both estimates with settled charges, including retries. New evidence informs subsequent estimates. [Check recent accuracy and repeat the offline backtest](docs/knowledge-store.md#forecast-accuracy) to see how well the preview travels to later studies.
+
 `run` and `resume` save the forecast for the selected work in the campaign journal before dispatch. They finish with results by provider and a `Files` line. For scripts, use `vectorprobe estimate examples/study.toml --json` or add `--json` to any of these four commands. See [terminal examples and JSON reports](docs/terminal-output.md) for the forecast reference and the difference between campaign totals and calls made by one command.
 
 The paired example has 16 cells across two prompts, two models, two search conditions and two repetitions. Three repetitions produce 24 cells. Omit `run.web_search` for search-off only. Set `web_search = [false, true]` for both conditions. Search-on makes the tool available for automatic selection. The result records observed tool use separately.

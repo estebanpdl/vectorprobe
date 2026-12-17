@@ -248,7 +248,11 @@ def reproject_with_directory(locator):
     """Refresh JSONL using the latest projection while keeping the saved admission manifest."""
     directory, expected_run = locate(locator)
     with writer_lock(directory, existing=True), _snapshot(directory, expected_run) as (db, campaign):
-        return directory, project(db, directory, campaign, lambda _: None, version=EXPORT_SCHEMA_VERSION)
+        from ..execution.forecast_accuracy import publish_accuracy
+
+        counts = project(db, directory, campaign, lambda _: None, version=EXPORT_SCHEMA_VERSION)
+        publish_accuracy(db, directory, campaign, update_history=False)
+        return directory, counts
 
 
 def _api_rows(db, campaign, version):

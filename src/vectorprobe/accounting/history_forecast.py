@@ -214,6 +214,11 @@ def forecast(cells, pools, *, seed=0, draws=DEFAULT_DRAWS, allow_november=True):
         raise ValueError("Each selected dispatch needs a unique key")
     simulation = _Simulation(pools, seed, draws, allow_november)
     results = tuple(simulation.cell(cell) for cell in ordered)
+    return aggregate(results, seed, draws)
+
+
+def aggregate(results, seed, draws):
+    """Summarize an existing draw matrix without sampling a second time."""
     totals = _campaign_totals(results, draws)
     missing = tuple(sorted({m for c in results for m in c.missing}))
     stochastic = sum(bool(c.coverage["bundle"].basis) for c in results)

@@ -192,6 +192,12 @@ class HistoryPreviewTests(StudyCase):
         self.assertEqual(full["range_status"], "conditional_on_points")
         self.assertEqual(full["coverage"]["history_pct"], 50)
         self.assertIsNotNone(full["range_usd"])
+        self.assertEqual(full["provider_ranges_usd"]["openai"], full["range_usd"])
+        other = make_request("gemini", MODELS["gemini"])
+        two = history_preview([*cells[::2], ForecastCell("other", other, "en", {"entry": None})],
+                              rows, catalog, CUTOFF, True)
+        self.assertIsNone(two["range_usd"])
+        self.assertEqual(two["provider_ranges_usd"], {"openai": full["range_usd"], "gemini": None})
 
     def test_exact_median_survives_both_fallbacks_and_legacy_evidence(self):
         plan = self.plan(STUDY + "[run]\nweb_search=[false,true]\n")

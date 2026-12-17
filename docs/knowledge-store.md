@@ -347,6 +347,86 @@ component in the eligible population suppresses the full estimate and
 interval, even if a particular seed misses the affected receipt. The quote's
 limit diagnostics and spending ceiling remain independent of these draws.
 
+### Forecast accuracy
+
+Each `run` or `resume` records both estimates before dispatch. The JSON
+report includes `forecast_accuracy`. The campaign's `forecast.accuracy.json`
+contains the same scores for every invocation. Reconciliation and projection
+refresh this file from the journal. The original reports, frozen quotes and
+launch prices keep their original values. A campaign without a pre-dispatch
+forecast shows accuracy as unavailable. An invocation selecting no work
+has a null `run` score.
+
+Match each invocation by its `forecast_id`. The `run` and `providers`
+records give the two estimates, `headline` and `history_preview`. For each,
+`planned_usd` covers the full selection. Only jobs with both a price and
+closed charges contribute to `forecast_usd` and `actual_usd`. The signed
+error is forecast minus actual. Percentage errors divide by the actual
+amount and stay null for zero spend. `paired` gives mean absolute error
+per job on the common subset.
+
+All settled charges count toward `settled_usd`, including paid errors and
+retries. Open attempts keep any known components separate. Cap stops,
+skips and open amounts make the result partial. `strata` separates reported,
+calculated, mixed and other evidence, including explicit zero-charge
+reasons. A job that mixes evidence contributes to one stratum. Look in
+`corrections` for the receipt, prior amount, reconciliation time and rule.
+
+`coverage` counts how often actual job costs landed inside their frozen
+p10–p90 intervals. Both endpoints count. Compare hits with `n` and the
+observed percentage with 80%. Jobs priced only as points supply no interval.
+The campaign and provider ranges sum each draw before ranking it.
+
+The private `knowledge/forecast-scores.json` index holds provider totals,
+models, timestamps and interval outcomes for direct campaigns. It requires
+local receipt evidence and stays out of exchanges. `knowledge forget` also
+removes provider scores that include the selected model or provider.
+A resume updates its campaign's entry. Preflight excludes the current
+campaign, future evidence and historical reconstructions. It uses up to
+five recent campaigns with complete provider-reported planning scores
+for every selected provider and positive total spend. Three are required
+for the terminal summary. A provider drift flag requires three consecutive
+comparable campaigns missing on the same side of their preview ranges.
+
+### Repeat the offline comparison
+
+New receipts change the usage pools and output medians at subsequent
+preflights. To evaluate them, list copies of closed campaign directories
+in a JSON file. Paths are relative to the file. Keep the journal and its
+matching sidecars together. Put earlier training campaigns in `training`
+and each study to score in `holdouts`. The optional `pilots` group is
+reserved for sensitivity checks.
+
+```json
+{
+  "training": ["copies/first"],
+  "holdouts": ["copies/second", "copies/third"]
+}
+```
+
+```sh
+python -m vectorprobe.accounting.study_backtest studies.json > comparison.json
+python -m vectorprobe.accounting.study_backtest studies.json --sensitivity > sensitivity.json
+```
+
+With verified sample provenance, add a `sample` object containing
+`available_at` (an ISO timestamp with offset), `campaigns` (source campaign
+IDs) and optionally `receipts` (source attempt IDs). Without provenance
+the dated sample is excluded. Comparisons that required the excluded
+sample stay out of the promotion check.
+
+The command orders studies by first dispatch, groups campaigns sharing a
+study ID and excludes related campaigns from training. Later settlements
+wait until their recorded correction time. Identical copies count once.
+`--sensitivity` adds threshold comparisons, a held-out prompt-family check,
+a pilot-inclusive comparison and a run without the dated sample.
+
+Read `promotion.studies` for the two latest held-out studies. Each must
+show lower paired mean absolute USD error per job and at least 75% observed
+coverage of nominal 80% job intervals. A tie fails. Fewer than two studies,
+no paired jobs or no scorable intervals give `insufficient_evidence`.
+The decision is advisory. The planning quote remains primary.
+
 ### Historical reconstruction
 
 The offline backtest uses in-memory copies of marked dispatches. It does

@@ -15,6 +15,7 @@ from ..configuration.schema import StudyError, unique_json_object
 from ..configuration.settings import ENDPOINTS, GENERATION_KEYS, SEARCH_KEYS
 from ..configuration.search_locations import FIELDS
 from . import exclusions
+from .accuracy import forget_locked
 from .attempt_schema import validate_attempt
 from .observations import attempt_observation, canonical, received_view, timestamp
 from .storage import knowledge_directory, read_private, replace_private, write_new
@@ -185,6 +186,14 @@ def _load(*, show):
             replace_private(notice, b"")
             return rows, True
         return rows, False
+
+
+def receipt_times_locked(directory, required):
+    """Check the source of a local score under the same lock used by forget."""
+    rows = _read(directory / _NAME)
+    if required and all(k in rows and rows[k]["version"] == 2 for k in required):
+        return [datetime.fromisoformat(rows[k]["observed_at"]) for k in required]
+    return []
 
 
 def read_local():
@@ -425,5 +434,6 @@ def forget(provider, model):
                     entry = exclusions.known(row["receipt"])
                     rows[exclusions.key(entry)] = entry
         rows.setdefault(exclusions.key(rule), rule)
+        forget_locked(directory, provider, model)
         replace_private(path, _encode(rows.values()))
         return removed

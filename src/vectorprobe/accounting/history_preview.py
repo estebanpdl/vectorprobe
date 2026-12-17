@@ -5,7 +5,7 @@ from dataclasses import asdict
 from hashlib import sha256
 
 from .history_compatibility import donor_profile
-from .history_forecast import METHOD_VERSION, forecast
+from .history_forecast import METHOD_VERSION, aggregate, forecast
 from .history_pools import HistoryPools
 from .history_weights import HALF_LIFE_DAYS, PREVIEW_THRESHOLDS, minimums
 from .pricing import usd
@@ -82,6 +82,12 @@ def _calculate(cells, attempts, catalog, cutoff, available):
     pools = HistoryPools(eligible, cutoff, catalog, minimums=thresholds)
     result = forecast(cells, pools, seed=SEED)
     groups, targets = _details(cells, result.cells)
+    providers = {cell.key: cell.request["provider"] for cell in cells}
+    ranges = {}
+    for provider in sorted(set(providers.values())):
+        subset = tuple(c for c in result.cells if providers[c.key] == provider)
+        part = result if len(subset) == len(cells) else aggregate(subset, result.seed, result.draw_count)
+        ranges[provider] = _range(part.p10_usd, part.p90_usd)
     return dict(
         method="joint_usage", method_version=result.method_version, status="uncalibrated",
         scope="one_dispatch_per_selected_job", seed=result.seed, draws=result.draw_count,
@@ -93,7 +99,7 @@ def _calculate(cells, attempts, catalog, cutoff, available):
         estimated_usd=usd(result.estimated_usd), known_subtotal_usd=usd(result.known_subtotal_usd),
         missing=list(result.missing), range_status=result.range_status, nominal_pct=80,
         range_usd=_range(result.p10_usd, result.p90_usd), coverage=_coverage(result.cells),
-        groups=groups, targets=targets,
+        groups=groups, targets=targets, provider_ranges_usd=ranges,
     )
 
 

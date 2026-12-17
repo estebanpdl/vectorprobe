@@ -117,7 +117,8 @@ class CampaignReport:
         issue = group_issue(self.issues, request, language, status, reason, report_reason=diagnostic, **fields)
         return control, issue, reason
 
-    def complete(self, directory, revision, counts, balance):
+    def complete(self, directory, revision, counts, balance, *, accuracy):
+        self.data["forecast_accuracy"] = accuracy
         # Read the published rows under the writer lock. Keep only the diagnostics,
         # never the whole campaign's requests and response bodies, in memory.
         diagnostics = {}

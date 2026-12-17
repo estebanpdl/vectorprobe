@@ -221,6 +221,8 @@ def _plan_summary(data, path=None, *, by_model=False):
         show_costs(out, data, by_model)
         notes.extend(cost_notes(data))
     show_history_preview(out, data)
+    if recent := data.get("last_runs"):
+        line(out, f" Last runs  within ±{recent['within_pct']}% ({recent['runs']} runs)")
     if "capability_groups" in data:
         _capabilities(out, data["capability_groups"])
     notes.extend(_condition_rows(data.get("groups_by_cause", [])))

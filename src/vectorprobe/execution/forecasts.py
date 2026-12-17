@@ -24,6 +24,7 @@ class Forecast:
     items: list
     balance: Balance
     history_preview: dict
+    cutoff: datetime
 
     @property
     def reference(self):
@@ -102,4 +103,4 @@ def freeze(db, campaign, command, work, clock, fault, *, resend=False, retry_uns
                                VALUES (?, ?, ?, ?, ?)""",
                             (campaign.revision, command, timestamp(clock.now()), record["version"], payload))
         fault("before_forecast_commit")
-    return Forecast(cursor.lastrowid, summary, selected, items, current, preview)
+    return Forecast(cursor.lastrowid, summary, selected, items, current, preview, datetime.fromisoformat(cutoff))

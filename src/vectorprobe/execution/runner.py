@@ -12,6 +12,7 @@ from .adapter import capture
 from ..auth.commands import required_credentials
 from .campaign import admit, compare, locate, pin_legacy_prices, read_campaign, verify_cell
 from .forecasts import freeze
+from .forecast_accuracy import publish_accuracy, record_stops
 from .journal import DRAFT_JOURNAL, connect, enable_wal, timestamp, upgrade, writer_lock
 from .results import project
 from ..configuration.schema import StudyError
@@ -217,9 +218,11 @@ class Scheduler:
                 elif earliest is not None:
                     pending.extend((work, queued) for work, queued, _ in blocked)
                     self.clock.sleep(earliest)
-                elif self.on_stop:
-                    for work, _, reason in blocked:
-                        self.on_stop(work.job_id, reason)
+                else:
+                    record_stops(self.db, self.forecast_id, [work.job_id for work, _, _ in blocked])
+                    if self.on_stop:
+                        for work, _, reason in blocked:
+                            self.on_stop(work.job_id, reason)
 
 
 def _work(db, campaign, ids, *, resend=False, retry_unsupported=False):
@@ -250,8 +253,9 @@ def _publish_results(db, directory, campaign, fault, on_balance, observer):
     if on_balance:
         on_balance(campaign.manifest["transport_mode"], balance(db))
     counts = project(db, directory, campaign, fault)
+    accuracy = publish_accuracy(db, directory, campaign)
     if observer:
-        observer.complete(directory, campaign.revision, counts, balance(db))
+        observer.complete(directory, campaign.revision, counts, balance(db), accuracy=accuracy)
     return counts
 
 

@@ -263,6 +263,10 @@ an offline preview.
 | `history_preview.coverage` | Eligible call count, complete history and exact setup counts and percentages, all basis counts including partial calls, and complete counts by history basis |
 | `history_preview.targets` | Job ID, point estimate, known subtotal, any per-job range and zero-based index into `groups` |
 | `history_preview.groups` | Usage basis, output source, dated sample, input calibration, metric support, recency, pricing gaps, qualifications and limits |
+| `history_preview.provider_ranges_usd` | Provider intervals from the same draws, with null for incomplete or point-only groups |
+| `forecast_accuracy.invocations` | Run and resume scores by forecast ID, provider and charge kind, including error, observed coverage and corrections |
+| `last_runs` | Largest absolute percentage error of the planning quote across three to five comparable prior campaigns, rounded up |
+| `drift` | Providers whose settled amounts missed the preview range in the same direction for three comparable campaigns |
 | `replacements`, `retry_unsupported`, `outstanding` | Resume candidates, selected replacement calls including any explicit capability retries, and open attempts before dispatch |
 | `results` | Final campaign counts, calls made, balance, stops, issues and record paths after run or resume |
 
@@ -272,6 +276,12 @@ the same `history_preview` in the pre-dispatch payload. If the preview
 calculation fails, its status is `unavailable` and the main estimate remains
 in force. A missing or unreadable history store leaves the labelled point
 fallbacks available. The ledger read status is in `history_available`.
+
+When enough complete provider-reported receipts exist for the selected
+providers, preflight adds one line such as `Last runs  within ±12% (4 runs)`.
+It describes past errors. The separate drift indicator appears only in JSON.
+Check the latest `forecast.accuracy.json` in the campaign directory for
+[settlement updates and scoring rules](knowledge-store.md#forecast-accuracy).
 
 USD amounts use decimal strings. A null estimate can indicate missing
 prices or unknown units. A null upper bound means at least one call lacks a
