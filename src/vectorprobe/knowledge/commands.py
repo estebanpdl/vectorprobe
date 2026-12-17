@@ -57,7 +57,8 @@ def run(args):
         if not args.json:
             from .display import show
 
-            show(report, rows, detailed=args.model is not None or args.provider is not None)
+            show(report, rows, detailed=args.model is not None or args.provider is not None,
+                 include_routing=args.model is not None)
             return 0
     elif action == "backfill":
         from .backfill import backfill, lines as backfill_lines

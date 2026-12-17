@@ -1,5 +1,6 @@
 """Project direct dispatches and expose the received-evidence subset separately."""
 
+from collections import Counter
 from datetime import datetime, timezone
 import json
 import re
@@ -53,6 +54,38 @@ def scope(request):
     return dict(provider=provider, model=request["model"], endpoint=request["endpoint"],
                 api_version=request["api_version"], adapter=f"{provider}-direct/1",
                 route=request.get("route"), condition=condition(request))
+
+
+def setup_condition(record):
+    """Catalog membership is receipt evidence. Only routing policy identifies a setup."""
+    controls = record["condition"]
+    if record.get("provider") == "openrouter":
+        return {k: v for k, v in controls.items() if k != "allowed_routes"}
+    return controls
+
+
+def recorded_scope(record):
+    fields = ("provider", "model", "route", "endpoint", "api_version", "adapter", "condition")
+    return {k: record[k] for k in fields}
+
+
+def setup_scope(record):
+    """Match a request or a stored observation without changing its wire evidence."""
+    return recorded_scope(record) | {"condition": setup_condition(record)}
+
+
+def group_scope(rows):
+    """Keep the latest condition and every distinct routing path in chronological order."""
+    last = rows[-1]
+    result = recorded_scope(last)
+    if last["provider"] == "openrouter":
+        result["last_seen"] = last["observed_at"]
+        paths = Counter((r["route"], tuple(r["condition"]["allowed_routes"]), r["served_route"]) for r in rows)
+        result["routing"] = [
+            dict(preferred_route=preferred, allowed_routes=list(pool), served_route=served, count=n)
+            for (preferred, pool, served), n in paths.items()
+        ]
+    return result
 
 
 def _echoed(value, texts):

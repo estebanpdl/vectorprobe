@@ -195,6 +195,17 @@ class HistoryForecastTests(StudyCase):
             self.assertEqual(select([tagged], req).bundle.coverage.raw_count, int(len(tags) == 1))
             self.assertEqual(select([tagged], alternate).bundle.coverage.raw_count, int(len(tags) == 2))
 
+    def test_gateway_setup_tracks_routing_policy_across_catalog_refreshes(self):
+        first, second = "willow/primary", "willow/second"
+        old = gateway(gateway_pool=[{"tag": first}, {"tag": second}])
+        current = gateway(gateway_pool=[{"tag": first}, {"tag": "willow/new"}])
+        row = receipt(old, route=first)
+        self.assertEqual(select([row], current).bundle.coverage.basis, "setup")
+        self.assertEqual(select([row], gateway()).bundle.coverage.basis, "model")
+        # The original pool still constrains the tag reported on the receipt.
+        invalid = row | {"served_route": "willow/new"}
+        self.assertIsNone(select([invalid], gateway(route="willow/new")).bundle.coverage.basis)
+
     def test_pinned_endpoint_names_and_model_aliases_are_exact(self):
         from vectorprobe.accounting import history_compatibility as compatibility
 

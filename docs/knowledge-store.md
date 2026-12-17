@@ -21,6 +21,12 @@ or generation settings. Requests that left reasoning at the provider default
 appear separately. The latest decisive response selects the symbol. The
 number counts all observations of that result for the exact setup.
 
+For OpenRouter, `fallbacks on (23 endpoints)` gives the allowed pool size
+in the latest observation for that row. A catalog refresh can change this
+count without creating a new setup. `preferred` and `pinned` describe the
+request. `served by` identifies an endpoint reported on an answer.
+The grid shortens long labels with an ellipsis.
+
 | Cell | Meaning |
 | --- | --- |
 | `✓ 3` | Three answers. The latest decisive response was an answer. |
@@ -28,7 +34,8 @@ number counts all observations of that result for the exact setup.
 | `? 1` | One response with no decision about control support. |
 | `·` | No observations for that condition. |
 
-Under **Rejected settings**, each line names the field and value the provider refused.
+Under **Rejected settings**, the middle column identifies the reasoning and
+search arm. The final column gives the field and value the provider refused.
 Matching rejections across both search settings share a line. The catalog
 summary gives the snapshot count, combined size and latest UTC timestamp.
 
@@ -38,6 +45,13 @@ and 90th percentile of output and reasoning tokens, rounded to whole tokens.
 For a current rejection, the command identifies the rejected setting, study,
 campaign prefix and receipt. Look up the original provider response in that
 campaign. Check study identifiers and location fields before sharing output.
+
+For an OpenRouter model, `--model` also lists each recorded pool, its
+preferred route, fallback and ZDR settings, and observation counts by
+serving endpoint. Responses without a serving tag are counted separately.
+In `--json`, each OpenRouter group keeps the latest `condition.allowed_routes`
+and a `routing` array with the original preferred route, allowed endpoints,
+serving tag and count for each distinct path.
 
 Each knowledge command accepts `--json`. The show report includes the first
 and last dates, accepted, rejected and imported counts, latest decisive
@@ -203,12 +217,21 @@ or a knowledge-write warning.
 ### How a new study uses the evidence
 
 Vectorprobe uses capability evidence only when the provider, model, endpoint,
-API version, adapter, route, routing constraints and all reasoning, search,
-location and generation settings match exactly. A rejection counts only
-when Vectorprobe can name the sent field the provider rejected. The
-structured parameter and any field named in the diagnostic must agree.
+API version, adapter, route and all reasoning, search, location and generation
+settings match. OpenRouter also requires matching fallback and ZDR policies.
+Changes to the catalog's allowed endpoints leave these matches intact.
+Rebuilding history combines matching observations from earlier snapshots
+automatically. Saved requests, campaign admission checks and receipts retain
+their original endpoint lists.
+
+A rejection counts only when Vectorprobe can name the sent field the
+provider rejected. The structured parameter and any field named in the
+diagnostic must agree.
 An endpoint-specific error cannot reject an entire fallback pool. An answer
 from a fallback endpoint cannot establish support on the preferred one.
+An answer with a serving tag counts toward that route. A fallback request
+without a serving tag supplies no endpoint-specific evidence, even if the
+catalog listed only one eligible endpoint.
 Study rule overrides take precedence.
 A matching rejection appears under `Unsupported` in the plan with its arm
 and the recorded setting, for example `reasoning on   reasoning_effort = low`.

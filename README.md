@@ -30,7 +30,7 @@ vectorprobe resume examples/study.toml
 
 `validate` and `estimate` show evidence from past runs and a `Details` path. Estimates group costs by provider. Add `--by-model` for a breakdown in decreasing cost order within each provider.
 
-The main estimate uses matching output medians when available. An uncalibrated preview shows how much of the selected work has comparable usage history. Its range appears only when the total can be priced and at least one call uses a qualifying history sample. The preview never changes spending limits.
+The main estimate uses matching output medians when available. The terminal shows `Preview  not enough history yet` until at least one selected call has fully priced usage history. The uncalibrated preview then shows the share covered by history and a range when the total can be priced. The JSON report retains the preview figures at zero coverage. The preview never changes spending limits.
 
 After dispatch, `forecast.accuracy.json` compares both estimates with settled charges, including retries. New evidence informs subsequent estimates. [Check recent accuracy and repeat the offline backtest](docs/knowledge-store.md#forecast-accuracy) to see how well the preview travels to later studies.
 

@@ -8,12 +8,13 @@ import re
 from statistics import median
 
 from . import ledger
-from .observations import canonical, scope
+from .observations import canonical, group_scope, recorded_scope, scope, setup_scope
 from ..execution.rejections import rejection_diagnostic
 from ..model_metadata.rules import catalog, for_request
 
 
-_SCOPE = ("provider", "model", "route", "endpoint", "api_version", "adapter", "condition")
+def _request_key(request):
+    return canonical(setup_scope(scope(request)))
 
 
 def _instant(row):
@@ -30,7 +31,8 @@ def _distribution(values):
 def _group(rows):
     rows.sort(key=_instant)
     first, last = rows[0], rows[-1]
-    result = {key: last[key] for key in _SCOPE}
+    result = group_scope(rows)
+    result.update(_attribution(last))
     accepted = [r for r in rows if r["outcome"] == "accepted"]
     # Legacy errors without a field lack transport and parameter evidence.
     # Only a matching campaign receipt can supply that decision.
@@ -57,15 +59,20 @@ def _group(rows):
     return result
 
 
-def _observed_scope(row):
-    key = {name: row[name] for name in _SCOPE}
+def _attribution(row):
     if row["provider"] == "openrouter" and row["outcome"] == "accepted":
         # Do not credit an alternate's answer to the preferred upstream.
         if row["served_route"]:
-            key["route"] = row["served_route"]
-        elif len(row["condition"]["allowed_routes"]) > 1:
-            key["route"] = None
-    return key
+            return {"route": row["served_route"]}
+        condition = row["condition"]
+        if row["route"] and (condition["allow_fallbacks"] or len(condition["allowed_routes"]) > 1):
+            # An untagged pool answer cannot prove a route, even in a one-member snapshot.
+            return {"route": None, "preferred_route": row["route"]}
+    return {}
+
+
+def _observed_scope(row):
+    return setup_scope(row) | _attribution(row)
 
 
 def rebuild(rows):
@@ -73,8 +80,7 @@ def rebuild(rows):
     for row in rows:
         if row["kind"] != "api" or row["outcome"] is None:
             continue
-        key = _observed_scope(row)
-        groups[canonical(key)].append(row | {"route": key["route"]})
+        groups[canonical(_observed_scope(row))].append(row)
     return {key: _group(group) for key, group in groups.items()}
 
 
@@ -88,14 +94,15 @@ def load_history():
 def forecast_history(requests, cutoff):
     """Use one immutable evidence cutoff for cost, usage and duration."""
     try:
-        keys = {canonical(scope(request)) for request in requests}
+        keys = {_request_key(request) for request in requests}
         local = [row for row in (ledger.read_local() if keys else ())
                  if row["kind"] == "api" and _instant(row) <= cutoff]
         answers = [row for row in local if row["outcome"] == "accepted"]
         rows = [row for row in answers if row["usage"]["output"] is not None
                 and canonical(_observed_scope(row)) in keys]
         history = rebuild(rows)
-        samples = sorted(canonical([_observed_scope(row), row["campaign"], row["receipt"],
+        # Fingerprint the original routing evidence even when different pools match.
+        samples = sorted(canonical([recorded_scope(row) | _attribution(row), row["campaign"], row["receipt"],
                                     row["observed_at"], row["usage"]]) for row in rows)
         digest = sha256(canonical(samples).encode("utf-8")).hexdigest()
     except (ValueError, OSError, KeyError, TypeError, OverflowError):
@@ -105,7 +112,7 @@ def forecast_history(requests, cutoff):
 
 def lookup(history, request):
     if history:
-        return history.get(canonical(scope(request)))
+        return history.get(_request_key(request))
     return None
 
 
@@ -118,7 +125,7 @@ def capability_groups(requests, history):
         model = models.setdefault(key, dict(provider=key[0], model=key[1], cells=0, answered_cells=0,
                                             rejected_cells=0, rejections={}))
         model["cells"] += 1
-        condition_key = canonical(scope(request)) if history else None
+        condition_key = _request_key(request) if history else None
         facts = history.get(condition_key)
         if not facts or not (event := facts["latest"]):
             continue

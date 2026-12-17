@@ -3,10 +3,11 @@
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
+from rich.cells import cell_len
 from rich.table import Table
 from rich.text import Text
 
-from .setups import model_setups, reasoning_label, rejected_setting, rejection_rows
+from .setups import fallback_label, model_setups, reasoning_label, rejected_setting, rejection_rows
 from ..cli_output import one_line
 from ..terminal_display import console, count, line, print_rejections
 
@@ -29,6 +30,14 @@ def _result(group, *, detail=False):
     return Text(f"{symbol} {n:,}" + (f" {label}" if detail else ""), style=style)
 
 
+def _grid_label(model, setup, limit):
+    name, label = one_line(model), one_line(setup.label)
+    parts = [part for part in (label, setup.pool_label) if part]
+    if name and parts and cell_len(name + " " + parts[0]) <= limit:
+        name += " " + parts.pop(0)
+    return ([name] if name else []) + ["  " + part for part in parts]
+
+
 def _grid(out, models, modes):
     narrow = out.width < 70
     compact = out.width < 92
@@ -36,10 +45,15 @@ def _grid(out, models, modes):
     width = 6 if narrow else 7 if compact else 10
     largest = max(g["count"] for setups in models.values() for row in setups for g in row.cells.values())
     width = max(width, len(f"✓ {largest:,}"))
-    table = Table.grid(padding=(0, 1 if compact else 2))
+    gap = 1 if compact else 2
+    fixed = len(modes) * (2 * width + 2 + gap)
+    table = Table.grid(padding=(0, gap))
     if not narrow:
-        table.add_column(style="dim", overflow="fold")
-    table.add_column(overflow="fold")
+        provider_width = max(10, *(cell_len(one_line(p)) + 2 for p, _ in models))
+        table.add_column(style="dim", width=provider_width)
+        fixed += provider_width + gap
+    limit = max(1, min(40, out.width - fixed))
+    table.add_column(max_width=limit, no_wrap=True, overflow="ellipsis")
     for _ in modes:
         table.add_column(width=2 * width + 2, justify="center", overflow="fold")
     table.add_row(*([""] if narrow else ["", ""]), *(Text(reasoning_label(m), style="bold") for m in modes))
@@ -65,9 +79,12 @@ def _grid(out, models, modes):
             name = one_line(provider) if previous != provider else ""
             if narrow and name:
                 table.add_row(name, style="bold dim")
-            label = (model + " " + setup.label).rstrip() if first else "  " + setup.label
+            labels = _grid_label(model if first else "", setup, limit)
             left = [] if narrow else ["  " + name]
-            table.add_row(*left, one_line(label), *pairs)
+            for heading in labels[:-1]:
+                table.add_row(*left, heading)
+                left = [] if narrow else [""]
+            table.add_row(*left, labels[-1] if labels else "", *pairs)
             previous = provider
             first = False
     out.print(table)
@@ -131,6 +148,33 @@ def _tokens(stats):
     return f"{stats['median']:.0f} / {stats['p90']}" if stats else "unreported"
 
 
+def _routing(out, groups):
+    paths = defaultdict(Counter)
+    for group in groups:
+        cond = group["condition"]
+        for path in group.get("routing", ()):
+            key = path["preferred_route"], cond["allow_fallbacks"], cond["zdr"], tuple(path["allowed_routes"])
+            paths[key][path["served_route"]] += path["count"]
+    if not paths:
+        return
+    line(out)
+    line(out, " OpenRouter routing · recorded requests", style="bold")
+    for (preferred, fallbacks, zdr, pool), endpoints in paths.items():
+        role = "preferred" if fallbacks else "pinned"
+        route = f"{role} {preferred}" if preferred else "default route"
+        policy = fallback_label(pool) if fallbacks else "fallbacks off"
+        line(out, f"  {route} · {policy} · ZDR {'on' if zdr else 'off'}")
+        if pool:
+            out.print(Text("    Allowed   " + one_line(", ".join(pool))))
+        for tag, n in endpoints.items():
+            label = f"served by {tag}" if tag else "serving endpoint unreported"
+            line(out, f"    {label} · {count(n, 'observation')}")
+
+
+def _detail_label(label, setup):
+    return label + "".join("\n    " + one_line(part) for part in (setup.label, setup.pool_label) if part)
+
+
 def _details(out, provider, model, groups):
     latest = max((g["last_seen"] for g in groups), key=datetime.fromisoformat)
     total = sum(g["count"] for g in groups)
@@ -150,10 +194,8 @@ def _details(out, provider, model, groups):
         for (mode, search), group in setup.cells.items():
             arm = f"{reasoning_label(mode)} · search {'on' if search else 'off'}"
             label = "  " + (arm.replace(" · ", "\n  ") if narrow else arm)
-            if setup.label:
-                label += "\n    " + one_line(setup.label)
             tokens = group["tokens"]
-            table.add_row(label, _result(group, detail=not narrow), _date(group["last_seen"]),
+            table.add_row(_detail_label(label, setup), _result(group, detail=not narrow), _date(group["last_seen"]),
                           _tokens(tokens["output"]) if tokens else "—",
                           _tokens(tokens["reasoning"]) if tokens else "—")
             event = group["latest"]
@@ -192,8 +234,7 @@ def _reliability(out, groups):
     for setup in model_setups(groups):
         for (mode, search), group in setup.cells.items():
             label = "  " + ("default" if mode == "provider_default" else mode) + ("/on" if search else "/off")
-            if setup.label:
-                label += "\n    " + one_line(setup.label)
+            label = _detail_label(label, setup)
             rates, outcomes, times = group["rates"], group["outcomes"], group["latency_seconds"]
             elapsed = f"{times['p50']:.2f}/{times['p90']:.2f}" if times["count"] else "—"
             reject, transient, refuse = (_percent(rates[key]) for key in ("rejected", "transient", "refused"))
@@ -207,7 +248,7 @@ def _reliability(out, groups):
     line(out, "  — unavailable · retry chains and evidence counts in --json", style="dim")
 
 
-def show(report, records, *, detailed):
+def show(report, records, *, detailed, include_routing=False):
     out = console()
     if report["recovered_incomplete_record"]:
         line(out, " Recovery   Discarded an incomplete final record after an interrupted write.", style="yellow")
@@ -229,6 +270,8 @@ def show(report, records, *, detailed):
             if key in measured:
                 line(out)
                 _reliability(out, measured[key])
+            if include_routing:
+                _routing(out, ordered.get(key) or measured[key])
             line(out)
     else:
         _overview(out, report, records, ordered)
