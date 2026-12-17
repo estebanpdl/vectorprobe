@@ -12,16 +12,18 @@ import pyarrow.parquet as pq
 from vectorprobe.execution.adapter import TransportReceipt, fake_transport
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
-from vectorprobe.reporting.export_schema import COLUMNS, EXPORT_SCHEMA_VERSION
+from vectorprobe.reporting.export_schema import COLUMNS, COLUMNS_V12, EXPORT_SCHEMA_VERSION
 from vectorprobe.reporting.export_xlsx import write_xlsx
-from vectorprobe.reporting.exports import CSV_NULL, export_campaign, summary_row
+from vectorprobe.reporting.exports import CSV_NULL, export_campaign, sources_path, summary_row
 from vectorprobe.execution.journal import connect
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.execution.runner import publish, resume
 from tests.support import BASE, ROW, SECOND, StudyCase, forbid_provider_key_reads
 from tests.support.billing import answer, dispatch_for
+from tests.support.blueprint_models import DRAFT_STUDY, write_draft_prices
 from tests.support.campaigns import Interrupted, TestClock, image, interrupt, records, silent
 from tests.support.exports import csv_rows, xlsx_cells, xlsx_rows
+from tests.support.search import openai_response
 from tests.support.studies import CONFIG
 
 
@@ -62,8 +64,136 @@ current_revision_number is_current_revision coverage_state manual_campaign_count
 query_provenance_id draft_snapshot_id draft_source_url draft_source_passage draft_claim draft_attribution
 draft_template_version draft_template_sha256 draft_schema_version draft_schema_sha256 draft_original_text
 draft_original_text_sha256 drafting_provider drafting_model draft_time draft_job_id draft_receipt_sha256
-rejected_control held_control held_by_attempt_id
+rejected_control held_control held_by_attempt_id search_queries
 """.split()
+
+
+class SearchQueryExportTests(StudyCase):
+    def plan(self, extra=""):
+        write_draft_prices(self.root)
+        study = DRAFT_STUDY + ROW + '\n[budget]\nprice_catalog="prices.json"\n'
+        return compile_plan(self.study(study + extra))
+
+    def test_search_queries_v13_parity_and_nulls(self):
+        values = ['=HYPERLINK("café, 東京")\r\n¿dónde?', " +luz 🌳 ", "@literal"]
+
+        def respond(wire):
+            body = openai_response()
+            action = body["output"][0]["action"]
+            del action["query"]
+            if wire["input"].startswith("Where"):
+                action["queries"] = values
+            return body
+
+        plan = self.plan(SECOND)
+        directory = plan.study.output / plan.run_id
+        publish(plan, respond, silent)
+        expected = [{"provider": "openai", "query": q, "path": f"$.output[0].action.queries[{i}]"}
+                    for i, q in enumerate(values)]
+        results = records(directory)
+        attempts = {r["attempt_id"]: r for r in records(directory, "attempts.jsonl")}
+        self.assertEqual([r["search_queries"] for r in results], [expected, None])
+        for result in results:
+            self.assertEqual(attempts[result["attempt_id"]]["search_queries"], result["search_queries"])
+        self.assertEqual([c.name for c in COLUMNS_V12], GOLDEN_HEADER[:-1])
+        keys = ("run_id", "job_id", "attempt_id")
+        identities = [tuple(r[k] for k in keys) for r in results]
+        for ext, read in (("csv", csv_rows), ("xlsx", xlsx_rows), ("parquet", lambda p: pq.read_table(p).to_pylist())):
+            with self.subTest(ext=ext):
+                path = self.root / f"cells.{ext}"
+                self.assertEqual(export_campaign(directory, path), 2)
+                rows = read(path)
+                self.assertEqual([tuple(r[k] for k in keys) for r in rows], identities)
+                self.assertEqual([int(r["schema_version"]) for r in rows], [13, 13])
+                self.assertEqual([tuple(r[k] for k in keys) for r in read(sources_path(path))], identities)
+                self.assertEqual([int(r["source_count"]) for r in rows], [1, 1])
+                value = rows[0]["search_queries"]
+                self.assertEqual(value if ext == "parquet" else json.loads(value), expected)
+                self.assertEqual(rows[1]["search_queries"], CSV_NULL if ext == "csv" else None)
+        table = pq.read_table(self.root / "cells.parquet")
+        self.assertEqual(table["search_queries"].null_count, 1)
+        self.assertEqual(table.schema.field("search_queries").type, pa.list_(pa.struct([
+            ("provider", pa.string()), ("query", pa.string()), ("path", pa.string())])))
+
+    def test_search_queries_from_selected_attempt(self):
+        for key, value in (("retry", "second query"), ("absent", None)):
+            with self.subTest(key=key):
+                plan = self.plan(f'\n[run]\nkey="{key}"\n')
+                directory = plan.study.output / plan.run_id
+                error = {"error": {"code": "server_error"}, "output": openai_response()["output"][:1]}
+                first = TransportReceipt(error, 500, billing_evidence={
+                    "kind": "measured_unbilled", "source": "fixture", "scope": "entire attempt"})
+                final = openai_response()
+                final["output"][0]["action"]["query"] = value
+                publish(plan, Mock(side_effect=[first, final]), silent, clock=TestClock())
+                old, selected = records(directory, "attempts.jsonl")
+                self.assertEqual((old["status"], selected["admission_reason"]), ("received_error", "retry"))
+                self.assertEqual(old["search_queries"][0]["query"], "trees")
+                expected = [{"provider": "openai", "query": value, "path": "$.output[0].action.query"}] if value else None
+                self.assertEqual(selected["search_queries"], expected)
+                result, = records(directory)
+                output = self.root / f"{key}.parquet"
+                export_campaign(directory, output)
+                row, = pq.read_table(output).to_pylist()
+                for record in (result, row):
+                    self.assertEqual(record["attempt_id"], selected["attempt_id"])
+                    self.assertEqual(record["search_queries"], expected)
+                source, = pq.read_table(sources_path(output)).to_pylist()
+                self.assertEqual(source["attempt_id"], selected["attempt_id"])
+
+    def test_older_campaign_queries_with_latest_schema(self):
+        plan = self.plan()
+        directory = plan.study.output / plan.run_id
+        with patch("vectorprobe.execution.campaign.EXPORT_SCHEMA_VERSION", 12):
+            publish(plan, lambda wire: openai_response(), silent)
+        result, = records(directory)
+        attempt, = records(directory, "attempts.jsonl")
+        self.assertNotIn("search_queries", result)
+        self.assertNotIn("search_queries", attempt)
+        self.assertTrue(result["search"]["signals"])
+        expected = [{"provider": "openai", "query": "trees", "path": "$.output[0].action.query"}]
+        self.assertEqual(summary_row(result, [attempt])["search_queries"], expected)
+        original = image(directory)
+        default, latest, study = [self.root / f"{name}.parquet" for name in ("default", "latest", "study")]
+        with forbid_provider_key_reads(), redirect_stdout(io.StringIO()):
+            export_campaign(directory, default)
+            self.assertEqual(main(["export", str(directory), str(latest), "--latest-schema"]), 0)
+            export_campaign(self.root, study)
+        self.assertEqual(image(directory), original)
+        saved = pq.read_table(default)
+        self.assertEqual(saved.column_names, GOLDEN_HEADER[:-1])
+        self.assertEqual(saved["schema_version"].to_pylist(), [12])
+        for path in (latest, study):
+            current = pq.read_table(path)
+            self.assertEqual(current.column_names, GOLDEN_HEADER)
+            self.assertEqual(current["schema_version"].to_pylist(), [13])
+            self.assertEqual(current["search_queries"].to_pylist(), [expected])
+            self.assertEqual(current["attempt_id"].to_pylist(), [result["attempt_id"]])
+            self.assertEqual(sources_path(default).read_bytes(), sources_path(path).read_bytes())
+        self.assertEqual(saved.drop(["schema_version"]), pq.read_table(latest).drop(["schema_version", "search_queries"]))
+        with forbid_provider_key_reads(), redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["reproject", str(directory)]), 0)
+        for filename in ("results.jsonl", "attempts.jsonl"):
+            self.assertEqual(records(directory, filename)[0]["search_queries"], expected)
+        self.assertEqual(image(directory)["study.snapshot.json"], original["study.snapshot.json"])
+        export_campaign(directory, default)
+        self.assertEqual(pq.read_table(default), saved)
+
+    def test_search_query_overflow_retains_full_json(self):
+        plan = self.plan()
+        body = openai_response()
+        body["output"][0]["action"]["query"] = "🌳" * 17_000 + "完整"
+        publish(plan, lambda wire: body, silent)
+        result, = records(plan.study.output / plan.run_id)
+        path = self.root / "overflow.xlsx"
+        export_campaign(self.path, path)
+        row, = xlsx_rows(path)
+        self.assertTrue(row["search_queries"].endswith("[full value in Overflow record 1]"))
+        with ZipFile(path) as workbook:
+            sidecar = self.root / xlsx_cells(workbook, 2)[0]["A"]
+        record = json.loads(sidecar.read_text(encoding="utf-8"))
+        self.assertEqual((record["job_id"], record["column"]), (result["job_id"], "search_queries"))
+        self.assertEqual(json.loads(record["value"]), result["search_queries"])
 
 
 class ExportTests(StudyCase):

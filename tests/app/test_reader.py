@@ -14,8 +14,14 @@ import pyarrow.parquet as pq
 
 from tests.network_guard import sitecustomize
 from vectorprobe.cli import main
-from vectorprobe.reporting.exports import summary_row
+from vectorprobe.execution.runner import publish
+from vectorprobe.planning.planner import compile_plan
+from vectorprobe.reporting.exports import export_campaign, summary_row
+from tests.support import ROW, StudyCase
+from tests.support.blueprint_models import DRAFT_STUDY, write_draft_prices
+from tests.support.campaigns import silent
 from tests.support.reader import APP, SOURCE_SCHEMA, cell, source, write_pair
+from tests.support.search import openai_response
 
 
 class ReaderLauncherTests(TestCase):
@@ -49,6 +55,50 @@ class ReaderLauncherTests(TestCase):
             self.assertIsNone(value("openai", tag, snap))
         for unknown in ("example", "example/us-east-1"):
             self.assertIsNone(value("openrouter", unknown, {"tag": unknown, "retrieved_at": "2025-01-01"}))
+
+
+@skipUnless(find_spec("streamlit"), "requires the app extra")
+class ReaderQueryTests(StudyCase):
+    def test_reader_shows_recorded_search_queries(self):
+        from streamlit.testing.v1 import AppTest
+        from vectorprobe.app.data import load_study
+
+        literal = '![link](https://example.org/image) <b>¿Árbol?</b>'
+        values = [literal, "luz\n de día", "東京" * 200]
+        body = openai_response()
+        body["output"][0]["action"].update(query=literal, queries=values)
+        write_draft_prices(self.root)
+        study = DRAFT_STUDY + ROW + '\n[budget]\nprice_catalog="prices.json"\n'
+        plan = compile_plan(self.study(study))
+        with patch("vectorprobe.execution.campaign.EXPORT_SCHEMA_VERSION", 12):
+            publish(plan, lambda wire: body, silent)
+        directory = plan.study.output / plan.run_id
+        folder = self.root / "exports"
+        folder.mkdir()
+        export_campaign(directory, folder / "previous.parquet")
+        current = folder / "current.parquet"
+
+        def displayed():
+            with sitecustomize.loopback_tcp(), patch.object(sys, "argv", [str(APP / "reader.py"), str(self.root)]):
+                app = AppTest.from_file(str(APP / "reader.py")).run()
+            self.assertFalse(app.exception)
+            self.assertFalse(any(literal in item.value for item in app.markdown))
+            return [item.value for item in app.text if item.value.startswith("Searched for")]
+
+        self.assertEqual(displayed(), [])
+        export_campaign(directory, current, latest_schema=True)
+        line, = displayed()
+        self.assertTrue(line.startswith(f"Searched for · {literal} · luz de día · 東京"))
+        self.assertTrue(line.endswith("…"))
+        self.assertLessEqual(len(line), len("Searched for · ") + 160)
+        take, = next(iter(load_study(self.root).takes.values()))
+        self.assertEqual(take.cell["schema_version"], 13)
+        self.assertEqual([q["query"] for q in take.cell["search_queries"]], values)
+        table = pq.read_table(current)
+        field = table.schema.field("search_queries")
+        empty = table.set_column(table.schema.get_field_index(field.name), field, pa.array([None], type=field.type))
+        pq.write_table(empty, current)
+        self.assertEqual(displayed(), [])
 
 
 @skipUnless(find_spec("streamlit"), "requires the app extra")

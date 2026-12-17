@@ -18,6 +18,7 @@ from tests.support.reader import APP
 from tests.support.reasoning import study_text
 from vectorprobe.cli import main
 from vectorprobe.execution.adapter import TransportReceipt, fake_transport
+from vectorprobe.reporting.export_schema import EXPORT_SCHEMA_VERSION
 
 
 CONTROL = "completion_args.reasoning_effort"
@@ -130,7 +131,7 @@ on = "adaptive"
                 self.assertEqual(int(held["attempt_count"]), 0)
                 self.assertIsNone(held["attempt_id"])
                 if label != "projection":
-                    self.assertEqual(int(held["schema_version"]), 12)
+                    self.assertEqual(int(held["schema_version"]), EXPORT_SCHEMA_VERSION)
                 self.assertEqual(error["rejected_control"], CONTROL)
                 self.assertIsNone(error["held_by_attempt_id"])
                 self.assertEqual(held["held_by_attempt_id"], error["attempt_id"])
@@ -220,7 +221,7 @@ show(load_study(Path({str(self.root)!r})), lambda link: None, True)
         output = latest / "exports" / "cells.parquet"
         self.command("export", self.path, output, "--latest-schema")
         table = pq.read_table(output)
-        self.assertEqual(table["schema_version"].to_pylist(), [12] * 4)
+        self.assertEqual(table["schema_version"].to_pylist(), [EXPORT_SCHEMA_VERSION] * 4)
         # Changing the display text cannot create or remove a structured hold.
         for name in ("reason", "capability_reason"):
             table = table.set_column(table.schema.get_field_index(name), name, [["different"] * 4])

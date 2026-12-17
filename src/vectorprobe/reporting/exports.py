@@ -25,6 +25,7 @@ from .manual_projection import ManualProjection, prompt_hash
 from ..execution.journal import FORMAT, check_directory, connect, encode, upgrade, writer_lock
 from ..evidence.evidence import response_metadata
 from ..evidence.reasoning_evidence import OPAQUE
+from ..evidence.search_evidence import reported_search_queries
 from ..execution.results import cell_records, project, revision_digests
 from ..configuration.schema import StudyError
 
@@ -130,6 +131,9 @@ def summary_row(result, attempts, *, source_fields=None, version=EXPORT_SCHEMA_V
     }, COLUMNS_BY_VERSION[version])
     if version >= 8:
         row.update(row_kind="api_cell", prompt_sha256=prompt_hash(row["prompt"]))
+    if version >= 13 and "search_queries" not in result:
+        # Callers can also supply an older JSONL pair without projected queries.
+        row["search_queries"] = reported_search_queries(result["provider"], (selected or result).get("raw_response"))
     return row
 
 
@@ -310,6 +314,9 @@ def export_tables(locator, output, *, latest_schema=False):
     directory, expected_run = selected
     with _snapshot(directory, expected_run) as (db, campaign):
         version = campaign.manifest.get("cell_export_schema", 4)
-        if latest_schema or version == 10:
+        if latest_schema:
             version = EXPORT_SCHEMA_VERSION
+        elif version == 10:
+            # Preserve the historical migration that removed the two comparison flags.
+            version = 12
         return _write_pair(output, _api_rows(db, campaign, version), version)

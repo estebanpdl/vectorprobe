@@ -81,6 +81,19 @@ def _reasoning(cell, key):
         st.markdown(neutralize_markdown(text))
 
 
+def _search_queries(cell):
+    queries = []
+    for record in cell.get("search_queries") or ():
+        text = record.get("query") if isinstance(record, dict) else None
+        if isinstance(text, str) and text.strip():
+            queries.append(" ".join(text.split()))
+    if queries:
+        preview = " · ".join(queries)
+        if len(preview) > 160:
+            preview = preview[:159].rstrip() + "…"
+        st.text(f"Searched for · {preview}")
+
+
 def _footnote(source):
     domain, title = source.get("domain"), source.get("title")
     parts = [f"● {source['rank']:,}", domain or "—"]
@@ -279,6 +292,7 @@ def show_cell(
             if status == "answered":
                 secondary_text("Answer text was unavailable in this export.")
 
+    _search_queries(cell)
     _reasoning(cell, key)
     sources = study.sources.get((selected.campaign, cell["job_id"]), ())
     _sources(sources, key)

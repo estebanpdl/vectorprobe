@@ -90,6 +90,7 @@ class ManualExportTests(ManualCase):
                 gui = {r["observation_revision_id"]: r for r in rows if r["row_kind"] == "manual_observation"}
                 coverage = [r for r in rows if r["row_kind"] == "manual_coverage"]
                 self.assertEqual((len(api), len(gui), len(coverage)), (4, 4, 4))
+                self.assertTrue(all(r["search_queries"] is None for r in [*gui.values(), *coverage]))
                 self.assertEqual({(r["surface"], r["query_id"], r["language"]): r["coverage_state"]
                                   for r in coverage}, expected_coverage)
                 self.assertTrue(all(r["scheduled_at"] is None and r["observation_id"] is None for r in coverage))

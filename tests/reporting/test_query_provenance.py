@@ -147,8 +147,12 @@ class QueryJournalTests(StudyCase):
         path = folder / "previous.parquet"
         export_campaign(plan.study.output / plan.run_id, path)
         current = pq.read_table(path)
-        self.assertEqual(current.column("schema_version").to_pylist(), [EXPORT_SCHEMA_VERSION])
-        self.assertEqual(current.column_names, [c.name for c in COLUMNS_BY_VERSION[EXPORT_SCHEMA_VERSION]])
+        self.assertEqual(current.column("schema_version").to_pylist(), [12])
+        self.assertEqual(current.column_names, [c.name for c in COLUMNS_BY_VERSION[12]])
+        latest = self.root / "latest.parquet"
+        export_campaign(plan.study.output / plan.run_id, latest, latest_schema=True)
+        self.assertEqual(pq.read_table(latest)["schema_version"].to_pylist(), [EXPORT_SCHEMA_VERSION])
+        self.assertIn("search_queries", pq.read_schema(latest).names)
         previous = current.select([c.name for c in COLUMNS_BY_VERSION[11]])
         previous = previous.set_column(0, current.schema.field(0), pa.array([10], type=pa.int64()))
         for name in ("drafting_model_matches_requested", "drafting_model_matches_returned"):
