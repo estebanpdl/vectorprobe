@@ -112,7 +112,7 @@ Add a literal model ID to the selected provider’s `models` list. OpenAI, Anthr
 
 Run `vectorprobe refresh-models study.toml` to update the [shared OpenRouter catalog](docs/knowledge-store.md) for the models in a study. Omit the study to refresh all listed text models. The command fetches public metadata without credentials. Validation and estimation work offline with the shared catalog, an existing study snapshot or the bundled baseline.
 
-Use `vectorprobe knowledge show` to inspect what Vectorprobe has learned from received direct responses and imported GUI observations. A new study can use a matching API response to refine capability predictions and output estimates. Past rejections never prevent a new campaign from trying a control. The private [knowledge store](docs/knowledge-store.md) also supports export, import and selective removal. Review provider error text and location fields before sharing.
+Use `vectorprobe knowledge show` to compare API answers and rejected settings across models. Add `--model <name>` for token counts and provider messages. A new study can use a matching API response to refine capability predictions and output estimates. Past rejections never prevent a new campaign from trying a control. The private [knowledge store](docs/knowledge-store.md) also supports export, import and selective removal. Review provider error text and location fields before sharing.
 
 A model-specific `route` matches an exact tag first, then a unique case-sensitive prefix. An ambiguous or missing pin fails validation with alternatives. An unlisted model can run without a pin. Strict `zdr = true` requires a listed ZDR endpoint. The campaign saves the selected facts, retrieval time and snapshot digest. Check the served route on each receipt.
 

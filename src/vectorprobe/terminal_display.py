@@ -4,11 +4,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from decimal import Decimal
 from math import isfinite
+import json
 import os
 from queue import SimpleQueue
 import sys
 
 from rich import box
+from rich.cells import cell_len
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
@@ -37,6 +39,20 @@ def console(stream=None):
 
 def line(out, text="", *, style=""):
     out.print(Text(one_line(text), style=style), soft_wrap=not out.is_terminal)
+
+
+def print_rejections(out, table):
+    """Keep each rejected field and its JSON value on one line in plain output."""
+    if not out.is_terminal:
+        for column in table.columns:
+            column.min_width = max(map(cell_len, column.cells), default=0)
+    out.print(table, soft_wrap=not out.is_terminal)
+
+
+def provider_quote(value):
+    """Keep provider values valid JSON when one_line sanitizes the surrounding text."""
+    quoted = json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
+    return "".join(char if char.isprintable() else json.dumps(char)[1:-1] for char in quoted)
 
 
 def rows(out, items):

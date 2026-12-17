@@ -6,9 +6,10 @@ from rich.table import Table
 
 from .cli_output import display_path, one_line
 from .execution.journal import encode
+from .knowledge.setups import model_setups, rejection_rows
 from .planning.conditions import UNAVAILABLE
 from .preflight import groups_by_cause
-from .terminal_display import amount, console, count, line, rows
+from .terminal_display import amount, console, count, line, print_rejections, rows
 from .terminal_costs import cap_label, cost_notes, show_costs
 
 
@@ -154,14 +155,24 @@ def _capability_row(out, name, color, n, detail):
 
 
 def _rejected_models(out, models):
-    rejected = Table.grid(padding=(0, 3))
-    rejected.add_column(style="dim")
-    rejected.add_column(overflow="fold")
-    rejected.add_column(overflow="fold")
+    narrow = out.width < 78
+    rejected = Table.grid(padding=(0, 1 if out.width < 90 else 3))
+    if not narrow:
+        rejected.add_column(style="dim", overflow="fold")
+        for _ in range(3):
+            rejected.add_column(overflow="fold")
     for model in sorted(models, key=lambda m: (m["provider"], m["model"])):
-        rejected.add_row("      " + one_line(model["provider"]), one_line(model["model"]),
-                         one_line(settings(model["rejections"])))
-    out.print(rejected)
+        groups = [row | {"provider": model["provider"]} for row in model["rejections"]]
+        for arm, setting in rejection_rows(model_setups(groups)):
+            if narrow:
+                line(out, f"   {model['provider']}/{model['model']}   {arm}")
+                if setting:
+                    line(out, "      " + setting)
+            else:
+                rejected.add_row("      " + one_line(model["provider"]), one_line(model["model"]),
+                                 one_line(arm), one_line(setting))
+    if not narrow:
+        print_rejections(out, rejected)
     line(out, "      Tried again in each run; an answer marks it supported.", style="dim")
 
 

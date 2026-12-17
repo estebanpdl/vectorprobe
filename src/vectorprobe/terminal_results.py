@@ -15,14 +15,8 @@ from .cli_output import display_path, one_line
 from .evidence.provider_errors import reported_error_fields
 from .planning.conditions import UNAVAILABLE, condition_label
 from .terminal_costs import balance_notes
-from .terminal_display import amount, console, count, line, rows, totals_table
+from .terminal_display import amount, console, count, line, provider_quote, rows, totals_table
 from .terminal_plan import GROUP_LIMIT, _condition_row, _condition_rows, _retained_skips, settings
-
-
-def _provider_quote(message):
-    """Escape non-printing characters before one_line can introduce non-JSON escapes."""
-    quoted = json.dumps(message, ensure_ascii=False)
-    return "".join(char if char.isprintable() else json.dumps(char)[1:-1] for char in quoted)
 
 
 def _response_message(row):
@@ -59,7 +53,7 @@ def _error_cause(row, issue, reason):
     if issue.get("cause_axis"):
         label += " " + condition_label(issue["condition"], issue["cause_axis"])
     if message := _response_message(row):
-        return f"{label} (provider said: {_provider_quote(message)})"
+        return f"{label} (provider said: {provider_quote(message)})"
     return label
 
 
@@ -149,7 +143,7 @@ class CampaignResults:
             line(out)
             line(out, " Rejected settings", style="bold red")
             for (provider, model, _, _, message), records in self.rejections.items():
-                quote = _provider_quote(message) if message else "No provider message"
+                quote = provider_quote(message) if message else "No provider message"
                 label = settings(records, show_search_off=(provider, model) in self.searched)
                 text = f"   {provider}/{model}   {label}   {len(records):,}   {quote}"
                 out.print(Text(one_line(text)), no_wrap=True, overflow="ellipsis", soft_wrap=not out.is_terminal)

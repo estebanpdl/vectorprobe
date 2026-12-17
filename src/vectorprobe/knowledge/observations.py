@@ -1,4 +1,4 @@
-"""Build a small, text-free projection of received provider and manual evidence."""
+"""Project received API evidence without storing prompts or answers."""
 
 from datetime import datetime, timezone
 import json
@@ -111,12 +111,3 @@ def received(study_id, job, attempt, observed, outcome, accounting, cost):
         usage={key: counts.get(key) for key in ("input", "output", "reasoning")},
         cost_usd=cost, cost_kind=accounting.get("kind"),
     )
-
-
-def surface(study_id, run_id, revision):
-    row = revision.record
-    return dict(version=1, kind="surface", study_id=study_id, campaign=run_id,
-                receipt=revision.revision_id, observed_at=row["observed_at"],
-                provider=None, model=row.get("model_label") or None, surface=row["surface"],
-                outcome=row["observer_outcome"], supersedes=row.get("supersedes") or None,
-                condition={key: row.get(key) for key in ("ui_reasoning_shown", "ui_search_shown")}, imports=[])

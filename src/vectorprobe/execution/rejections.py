@@ -38,6 +38,14 @@ _ALIASES = {
 }
 
 
+def control_names(path):
+    """Return the provider path and the names a rejection may use for it."""
+    if path.startswith("completion_args."):
+        key = path.removeprefix("completion_args.")
+        return (path, key, *_ALIASES.get(key, ()))
+    return (path, *_ALIASES.get(path, ()))
+
+
 def _serialized_controls(request):
     wire = request.get("wire") or {}
     fields = {}
@@ -45,7 +53,7 @@ def _serialized_controls(request):
 
     def add(path, value, *aliases):
         fields[path] = value
-        for name in (path, *aliases):
+        for name in (*control_names(path), *aliases):
             paths.setdefault(name, set()).add(path)
 
     for path in (*_ALIASES, "reasoning_effort", "max_output_tokens", "temperature", "top_p"):
@@ -55,9 +63,9 @@ def _serialized_controls(request):
                 break
             node = node[part]
         else:
-            add(path, node, *_ALIASES.get(path, ()))
+            add(path, node)
     for key in (wire.get("completion_args") or {}).keys() & {"reasoning_effort", "max_tokens", "temperature", "top_p"}:
-        add(f"completion_args.{key}", wire["completion_args"][key], key, *_ALIASES.get(key, ()))
+        add(f"completion_args.{key}", wire["completion_args"][key])
     tool_name, _ = sent_tool(request)
     if tool_name:
         aliases = {"openrouter:web_search": ("web_search",), "google_search": ("googleSearch",)}
