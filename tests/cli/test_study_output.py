@@ -14,6 +14,7 @@ from tests.support.campaigns import TestClock, image
 from tests.support.openrouter import MODEL, public_listing
 from vectorprobe.auth import protection
 from vectorprobe.cli import main
+from vectorprobe.cli_output import json_text
 from vectorprobe.execution.adapter import fake_transport
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.providers.openrouter import catalog
@@ -48,7 +49,13 @@ class StudyOutputTests(StudyCase):
         saved = path.read_bytes()
         out, err = self.cli(verb, "--json")
         self.assertEqual(err, "")
-        self.assertEqual(out.encode(), saved)
+        if verb == "resume":
+            # An identical idle resume still has its own journal record.
+            expected = json.loads(saved)
+            expected["forecast"]["forecast_id"] += 1
+            self.assertEqual(out, json_text(expected) + "\n")
+        else:
+            self.assertEqual(out.encode(), saved)
         self.assertEqual(path.read_bytes(), saved)
         data = json.loads(out)
         self.assertEqual((data["version"], data["command"], data["run_id"]), (1, verb, self.run_id))

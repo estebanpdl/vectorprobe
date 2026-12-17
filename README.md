@@ -28,7 +28,13 @@ vectorprobe run examples/study.toml
 vectorprobe resume examples/study.toml
 ```
 
-`validate` and `estimate` show evidence from past runs and a `Details` path. Estimates group costs by provider. Add `--by-model` for a breakdown in decreasing cost order within each provider. `run` and `resume` finish with results by provider and a `Files` line. For scripts, use `vectorprobe estimate examples/study.toml --json` or add `--json` to any of these four commands. See [terminal examples and JSON reports](docs/terminal-output.md) for the difference between campaign totals and calls made by one command.
+`validate` and `estimate` show evidence from past runs and a `Details` path. Estimates group costs by provider. Add `--by-model` for a breakdown in decreasing cost order within each provider.
+
+The main estimate uses matching output medians when available. An uncalibrated preview shows how much of the selected work has comparable usage history. Its range appears only when the total can be priced and at least one call uses a qualifying history sample. The preview never changes spending limits.
+
+After dispatch, `forecast.accuracy.json` compares both estimates with settled charges, including retries. New evidence informs subsequent estimates. [Check recent accuracy and repeat the offline backtest](docs/knowledge-store.md#forecast-accuracy) to see how well the preview travels to later studies.
+
+`run` and `resume` save the forecast for the selected work in the campaign journal before dispatch. They finish with results by provider and a `Files` line. For scripts, use `vectorprobe estimate examples/study.toml --json` or add `--json` to any of these four commands. See [terminal examples and JSON reports](docs/terminal-output.md) for the forecast reference and the difference between campaign totals and calls made by one command.
 
 The paired example has 16 cells across two prompts, two models, two search conditions and two repetitions. Three repetitions produce 24 cells. Omit `run.web_search` for search-off only. Set `web_search = [false, true]` for both conditions. Search-on makes the tool available for automatic selection. The result records observed tool use separately.
 
@@ -164,9 +170,21 @@ The API export keeps one row per admitted cell, including unfinished work and un
 
 In a study export, each manual observation revision has its own row. Schema 9 records the instructed search and reasoning settings alongside the displayed controls. Join sources by `observation_revision_id` and read them in `rank` order. Use the `manual_coverage` rows to count observed queries per surface. [Manual fields and coverage](docs/export-data-dictionary.md#manual-observations-and-coverage)
 
-For a saved dispatch campaign, `vectorprobe export CAMPAIGN_DIRECTORY summary.parquet --latest-schema` reads the original journal and emits the current columns. Schemas 4–9 and 11 retain their saved columns by default. New campaigns and re-exports of schema 10 journals use schema 12, which identifies the rejected control and any repeat held after that attempt. To refresh `attempts.jsonl` and `results.jsonl` from the same receipts, run `vectorprobe reproject CAMPAIGN_DIRECTORY`. Both commands open the journal read-only.
+New campaigns and study exports use schema 13. The last column, `search_queries`, holds the selected attempt's recorded web queries and their paths in the response. A null means the receipt had no readable query text. Manual rows also leave this field null. See the [export data dictionary](docs/export-data-dictionary.md#recorded-web-queries).
+
+For a saved dispatch campaign, `vectorprobe export CAMPAIGN_DIRECTORY summary.parquet --latest-schema` reads the journal and emits the current columns. By default schemas 4–9, 11 and 12 retain their saved columns, and schema 10 journals export as schema 12. To refresh `attempts.jsonl` and `results.jsonl` with the current fields from the same receipts, run `vectorprobe reproject CAMPAIGN_DIRECTORY`. Both commands open the journal read-only.
 
 Each dispatch campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. Offline attempts carry `cost_kind = "fixture"`.
+
+To inspect the model's recorded web queries in Python, read a result's original response even if the saved search signals predate query extraction.
+
+```python
+from vectorprobe.evidence.search_evidence import reported_search_queries
+
+queries = reported_search_queries(result["provider"], result["raw_response"])
+```
+
+Each record contains `provider`, `query` and `path`. In xAI and Mistral paths, `arguments -> $.query` points inside the JSON string stored in `arguments`. The list preserves the original text and order, including repetitions across separate calls. Replayed copies of one action ID contribute once. A failed search can still reveal its query. `None` means the receipt had no readable query text. Use the receipt's engine signals and billing evidence separately from the query list.
 
 For direct campaigns, `run`, `resume` and `estimate` show settled spend, any outstanding exposure and the known subtotal when it differs from settled spend. The known subtotal includes the priced portions of open receipts. A Gemini search-on receipt can leave an unbounded charge even when it contains usage and zero visible queries.
 

@@ -1,13 +1,99 @@
-"""Ordered search signals and URL occurrences in provider receipts."""
+"""Ordered search signals, URL occurrences and recorded queries in provider receipts."""
 
+import json
 import re
 from dataclasses import dataclass, field
 
+from ..configuration.schema import unique_json_object
 from ..providers.openrouter.search import recorded_settings
 from ..providers.capabilities import sent_tool
 from . import route_search
-from .route_evidence import executed_engines
+from .redaction import MASK
+from .route_evidence import executed_engines, obj
 from .route_search import indexed_objects as _objects
+
+
+def _recorded_text(value):
+    return isinstance(value, str) and value.strip() not in ("", MASK)
+
+
+def _invalid_number(_value):
+    raise ValueError("Invalid JSON number")
+
+
+def _argument_query(arguments):
+    if not isinstance(arguments, str):
+        return None
+    try:
+        decoded = json.loads(arguments, object_pairs_hook=unique_json_object, parse_constant=_invalid_number)
+    except (ValueError, RecursionError):
+        return None
+    return obj(decoded).get("query")
+
+
+def _response_queries(provider, body):
+    kind = "web_search_call" if provider == "openai" else "openrouter:web_search"
+    for item, path in _objects(body.get("output"), "$.output"):
+        action = obj(item.get("action"))
+        if item.get("type") != kind or action.get("type") != "search":
+            continue
+        query = action.get("query")
+        values = action.get("queries") if provider == "openai" else None
+        values = values if isinstance(values, list) else []
+        # The singular OpenAI field can mirror an entry in the ordered list.
+        # Keep its indexed occurrence, including any repetitions in that list.
+        fields = [(f"{path}.action.queries[{i}]", value) for i, value in enumerate(values)]
+        if _recorded_text(query) and query not in values:
+            fields.insert(0, (path + ".action.query", query))
+        yield item.get("id"), fields
+
+
+def _query_actions(provider, body):
+    if provider in ("openai", "openrouter"):
+        yield from _response_queries(provider, body)
+    elif provider == "anthropic":
+        for block, path in _objects(body.get("content"), "$.content"):
+            if block.get("type") == "server_tool_use" and block.get("name") == "web_search":
+                yield block.get("id"), [(path + ".input.query", obj(block.get("input")).get("query"))]
+    elif provider == "gemini":
+        for candidate, path in _objects(body.get("candidates"), "$.candidates"):
+            queries = obj(candidate.get("groundingMetadata")).get("webSearchQueries")
+            if isinstance(queries, list):
+                yield None, [(f"{path}.groundingMetadata.webSearchQueries[{i}]", q) for i, q in enumerate(queries)]
+    elif provider == "xai":
+        for output, path in _objects(body.get("outputs"), "$.outputs"):
+            calls = obj(output.get("message")).get("tool_calls")
+            for call, source in _objects(calls, path + ".message.tool_calls"):
+                function = obj(call.get("function"))
+                if call.get("type") == "TOOL_CALL_TYPE_WEB_SEARCH_TOOL" and function.get("name") == "web_search":
+                    query = _argument_query(function.get("arguments"))
+                    yield call.get("id"), [(source + ".function.arguments -> $.query", query)]
+    elif provider == "mistral":
+        for item, path in _objects(body.get("outputs"), "$.outputs"):
+            if item.get("type") == "tool.execution" and item.get("name") == "web_search":
+                yield item.get("id"), [(path + ".arguments -> $.query", _argument_query(item.get("arguments")))]
+
+
+def reported_search_queries(provider: str, body: object) -> list[dict[str, str]] | None:
+    """Read ordered query fields directly from a new or saved response body.
+
+    The first copy with usable text supplies all fields for an action ID.
+    For JSON-encoded arguments, ' -> ' separates the two field paths.
+    Gateway engine signals remain scoped to the receipt because pipeline
+    entries need not correspond individually to queries or billed units.
+    """
+    seen = set()
+    records = []
+    for identity, fields in _query_actions(provider, obj(body)):
+        identified = _recorded_text(identity)
+        if identified and identity in seen:
+            continue
+        for path, query in fields:
+            if _recorded_text(query):
+                records.append({"provider": provider, "query": query, "path": path})
+                if identified:
+                    seen.add(identity)
+    return records or None
 
 
 def _span(item, start, end):

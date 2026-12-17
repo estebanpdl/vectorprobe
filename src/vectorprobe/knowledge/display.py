@@ -8,7 +8,7 @@ from rich.text import Text
 
 from .setups import model_setups, reasoning_label, rejected_setting, rejection_rows
 from ..cli_output import one_line
-from ..terminal_display import console, count, line, print_rejections, provider_quote
+from ..terminal_display import console, count, line, print_rejections
 
 
 def _date(stamp):
@@ -145,7 +145,7 @@ def _details(out, provider, model, groups):
     metric = "median/p90" if narrow else "median / p90"
     table.add_row("  setup", "result", "latest", "output" + suffix, "reasoning" + suffix, style="bold")
     table.add_row("", "", "", metric, metric, style="dim")
-    quotes = defaultdict(list)
+    rejections = defaultdict(list)
     for setup in model_setups(groups):
         for (mode, search), group in setup.cells.items():
             arm = f"{reasoning_label(mode)} · search {'on' if search else 'off'}"
@@ -159,15 +159,52 @@ def _details(out, provider, model, groups):
             event = group["latest"]
             if event and event["outcome"] == "rejected":
                 setting = rejected_setting(group)
-                quotes[setting, event["error"]["message"]].append((arm, event))
+                rejections[setting].append((arm, event))
     out.print(table)
-    for (setting, message), sources in quotes.items():
+    for setting, sources in rejections.items():
         line(out)
         line(out, f" Rejected: {setting}" if setting else " Rejected", style="bold red")
-        line(out, "   " + (provider_quote(message) if message else "No provider message recorded"))
+        line(out, "   See the campaign receipt for provider details.")
         for arm, event in sources:
             line(out, f"   {arm} · {event['study_id']} · campaign {event['campaign'][:8]} · "
                  f"receipt {event['receipt']}", style="dim")
+
+
+def _percent(rate):
+    if not rate["evidence_n"]:
+        return "—"
+    value = rate["dispatch_pct"]
+    return "<1%" if 0 < value < 1 else f"{value:.0f}%"
+
+
+def _reliability(out, groups):
+    line(out, " Dispatch reliability · rates per marked attempt", style="bold")
+    narrow = out.width < 80
+    table = Table.grid(padding=(0, 1))
+    table.add_column(overflow="fold")
+    if narrow:
+        table.add_column(overflow="fold")
+    else:
+        for _ in range(7):
+            table.add_column(justify="right", no_wrap=True)
+        table.add_row("  reason/search", "n", "reject", "transient", "refuse", "unknown", "unsent", "p50/p90 s",
+                      style="bold")
+    for setup in model_setups(groups):
+        for (mode, search), group in setup.cells.items():
+            label = "  " + ("default" if mode == "provider_default" else mode) + ("/on" if search else "/off")
+            if setup.label:
+                label += "\n    " + one_line(setup.label)
+            rates, outcomes, times = group["rates"], group["outcomes"], group["latency_seconds"]
+            elapsed = f"{times['p50']:.2f}/{times['p90']:.2f}" if times["count"] else "—"
+            reject, transient, refuse = (_percent(rates[key]) for key in ("rejected", "transient", "refused"))
+            n, unknown, unsent = str(group["attempts"]), str(outcomes["missing"]), str(outcomes["unsent"])
+            if narrow:
+                table.add_row(label, f"n {n} · unknown {unknown} · unsent {unsent}\n"
+                              f"reject {reject} · transient {transient}\nrefuse {refuse} · p50/p90 s {elapsed}")
+            else:
+                table.add_row(label, n, reject, transient, refuse, unknown, unsent, elapsed)
+    out.print(table)
+    line(out, "  — unavailable · retry chains and evidence counts in --json", style="dim")
 
 
 def show(report, records, *, detailed):
@@ -179,10 +216,19 @@ def show(report, records, *, detailed):
         models[group["provider"], group["model"]].append(group)
     ordered = dict(sorted(models.items()))
     if detailed:
-        if not ordered:
+        measured = {(provider, name): model["setups"]
+                    for provider, data in report.get("reliability", {}).get("providers", {}).items()
+                    for name, model in data["models"].items()}
+        if not ordered and not measured:
             line(out, " No matching API observations.")
-        for (provider, model), groups in ordered.items():
-            _details(out, provider, model, groups)
+        for key in sorted(ordered.keys() | measured.keys()):
+            if key in ordered:
+                _details(out, *key, ordered[key])
+            else:
+                line(out, f" {key[0]} / {key[1]} · no received API observations", style="bold")
+            if key in measured:
+                line(out)
+                _reliability(out, measured[key])
             line(out)
     else:
         _overview(out, report, records, ordered)

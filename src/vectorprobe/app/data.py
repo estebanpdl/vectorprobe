@@ -192,6 +192,8 @@ def _load(fingerprint):
                 cell.update(dict.fromkeys(c.name for c in PLANNED_COLUMNS))
             if cell["schema_version"] < 10:
                 cell.update(dict.fromkeys(c.name for c in PROVENANCE_COLUMNS))
+            if cell["schema_version"] < 13:
+                cell["search_queries"] = None
             kind = cell["row_kind"]
             if (cell["schema_version"] >= 8 and kind != "manual_coverage"
                     and cell["prompt_sha256"] != prompt_hash(cell.get("prompt"))):

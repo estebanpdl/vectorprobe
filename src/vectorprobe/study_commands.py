@@ -46,19 +46,20 @@ class CampaignReport:
         self.started = monotonic()
         self.display = None if as_json else ProgressSession()
         self.progress = None
+        self.proposal = ()
 
     def setup(self, message):
         if self.display:
             self.display.setup(message)
 
-    def _start(self, data, plan=None, view=None):
+    def _start(self, data, plan=None, view=None, *, duration):
         self.data = data
         if self.display is None:
             return
         self.display.preflight(lambda: self._preview(data, plan, view))
         if data["eligible_calls"]:
             self.setup("Preparing calls…")
-            self.progress = self.display.begin()
+            self.progress = self.display.begin(duration)
 
     @staticmethod
     def _preview(data, plan, view):
@@ -70,13 +71,18 @@ class CampaignReport:
             print(flush=True)
 
     def plan(self, plan, view):
-        self._start(proposal_report("run", plan, view), plan, view)
+        self.proposal = plan, view
 
     def recovery(self, campaign, counts, resend, outstanding):
         self.selection = campaign, counts, resend, outstanding
 
-    def costs(self, items, budget, balance):
-        self._start(resume_report(*self.selection, items, budget, balance))
+    def forecast(self, forecast):
+        if self.proposal:
+            data = proposal_report("run", *self.proposal, forecast=forecast)
+        else:
+            data = resume_report(*self.selection, forecast)
+        data["forecast"] = forecast.reference
+        self._start(data, *self.proposal, duration=forecast.duration)
 
     def finished(self, job, status):
         self.calls += 1
@@ -111,7 +117,8 @@ class CampaignReport:
         issue = group_issue(self.issues, request, language, status, reason, report_reason=diagnostic, **fields)
         return control, issue, reason
 
-    def complete(self, directory, revision, counts, balance):
+    def complete(self, directory, revision, counts, balance, *, accuracy):
+        self.data["forecast_accuracy"] = accuracy
         # Read the published rows under the writer lock. Keep only the diagnostics,
         # never the whole campaign's requests and response bodies, in memory.
         diagnostics = {}
@@ -183,7 +190,7 @@ def _execute(args, transport, dispatch, report):
         report.setup("Reading the saved campaign…")
         _, counts = resume(args.campaign, transport, report.recovery, resend=args.resend_unknown,
                            retry_unsupported=args.retry_unsupported, dispatch=dispatch, on_stop=report.stopped,
-                           on_cost=report.costs, observer=report)
+                           observer=report)
     else:
         if args.command == "run":
             report.setup("Reading the study…")

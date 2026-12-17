@@ -147,10 +147,16 @@ def prepare(db, job, work, now, budget, revision, mode):
     return attempt_id
 
 
-def mark_dispatched(db, attempt_id, now, wait):
+def mark_dispatched(db, attempt_id, now, wait, *, forecast_id):
     with db:
-        updated = db.execute("""UPDATE attempts SET state='dispatched', dispatched_at=?, wait_seconds=?
-                                WHERE attempt_id=? AND state='prepared'""", (now, wait, attempt_id))
+        # Drafting uses its own approval journal, including pre-forecast formats.
+        if forecast_id is None:
+            updated = db.execute("""UPDATE attempts SET state='dispatched', dispatched_at=?, wait_seconds=?
+                                    WHERE attempt_id=? AND state='prepared'""", (now, wait, attempt_id))
+        else:
+            updated = db.execute("""UPDATE attempts SET state='dispatched', dispatched_at=?, wait_seconds=?, forecast_id=?
+                                    WHERE attempt_id=? AND state='prepared' AND forecast_id IS NULL""",
+                                 (now, wait, forecast_id, attempt_id))
         if updated.rowcount != 1:
             raise StudyError("Attempt has already crossed the dispatch boundary")
 
@@ -176,7 +182,8 @@ def finish(db, job, attempt, jitter, mode, rejections, *, study_id=None, recover
     if issue and (result.get("billing_evidence") or {}).get("kind") == "documented_unbilled":
         result.update(billing_evidence=None, safe_to_retry=False)
     evidence = result.get("billing_evidence")
-    stored = db.execute("SELECT price_snapshot FROM exposures WHERE attempt_id=?", (attempt["attempt_id"],)).fetchone()
+    stored = db.execute("SELECT price_snapshot, pricing_revision FROM exposures WHERE attempt_id=?",
+                        (attempt["attempt_id"],)).fetchone()
     if stored is None:
         raise StudyError("Saved attempt has no exposure record")
     prices = json.loads(stored[0]) if stored[0] else {}
@@ -203,7 +210,8 @@ def finish(db, job, attempt, jitter, mode, rejections, *, study_id=None, recover
         from ..knowledge.ledger import record_api
 
         # The received state is durable. Recovery checks the receipt ID if finalization is interrupted.
-        record_api(study_id, job, attempt, observed, result, accounting, cost, recovering=recovering)
+        record_api(study_id, job, attempt, observed, result, accounting, cost, mode=mode,
+                   exposure=exposure, pricing_revision=stored["pricing_revision"], recovering=recovering)
     with db:
         rate_limits.record_route(db, job.cell.request, result, now, eligible_at)
         db.execute("UPDATE attempts SET state='finished', outcome=?, retry_at=? WHERE attempt_id=?",

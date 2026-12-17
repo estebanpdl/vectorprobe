@@ -7,13 +7,17 @@ import os
 import re
 from unittest.mock import patch
 
+from rich.console import Console
+
 from tests.execution.test_rejection_messages import observation
 from tests.support import BASE, ROW, StudyCase, forbid_provider_key_reads
+from tests.support.forecast_history import make_request, receipt
 from tests.support.search import DEFINITIONS, configured
 from vectorprobe.cli import main
 from vectorprobe.knowledge import catalog, ledger
 from vectorprobe.knowledge.evidence import rebuild
 from vectorprobe.knowledge.observations import scope
+from vectorprobe.knowledge.reliability import summarize
 from vectorprobe.knowledge.setups import model_setups, rejected_setting, rejection_rows
 from vectorprobe.planning.planner import compile_plan
 
@@ -38,6 +42,97 @@ class KnowledgeShowTests(StudyCase):
         self.assertEqual(err.getvalue(), "")
         self.assertNotIn("\x1b", out.getvalue())
         return out.getvalue()
+
+    def test_knowledge_show_model_keeps_legacy_views(self):
+        args = ("--model", "orchard")
+        self.assertIn("No matching API observations", self.show(*args))
+        self.assertNotIn("reliability", json.loads(self.show(*args, "--json")))
+        ledger.append([record(1, model="orchard")])
+        self.assertNotIn("Dispatch reliability", self.show(*args))
+        first, second = [receipt(make_request(), i) for i in range(2)]
+        first["attempt"]["latency_seconds"] = 2
+        second["attempt"]["latency_seconds"] = 4
+        other = receipt(make_request(generation={"max_output_tokens": 256}), 2)
+        other["attempt"]["latency_seconds"] = None
+        ledger.append([first, second, other, receipt(make_request(model="grove"), 3)])
+        self.assertNotIn("Dispatch reliability", self.show())
+        text = self.show(*args)
+        self.assertIn("4 observations", text)
+        self.assertIn("Dispatch reliability", text)
+        self.assertIn("3.00/4.00", text)
+        result = json.loads(self.show(*args, "--json"))
+        self.assertEqual(result["observations"], 4)
+        received = [row for row in ledger.read() if row["model"] == "orchard"]
+        self.assertEqual(result["capabilities"], list(rebuild(received).values()))
+        measured = result["reliability"]["providers"]["openai"]
+        self.assertEqual((measured["attempts"], list(measured["models"])), (3, ["orchard"]))
+        model = measured["models"]["orchard"]
+        self.assertEqual(sorted(s["attempts"] for s in model["setups"]), [1, 2])
+        self.assertEqual(model["latency_seconds"], dict(count=2, missing=1, p50=3, p90=4))
+        self.assertNotIn(first["attempt"]["prompt_digest"], json.dumps(measured))
+
+    def test_unknown_delivery_has_no_capability_or_imputed_time(self):
+        missing = receipt(make_request())
+        missing.update(outcome=None, served_route=None, served_provider=None)
+        missing["attempt"].update(delivery="missing", outcome="outcome_unknown", transport_started_at=None,
+                                  latency_seconds=None)
+        ledger.append([missing])
+        with patch("vectorprobe.knowledge.display.console", return_value=Console(width=54, color_system=None)):
+            text = self.show("--model", "orchard")
+        self.assertIn("no received API observations", text)
+        self.assertIn("unknown 1", text)
+        self.assertIn("p50/p90 s —", text)
+        result = json.loads(self.show("--json"))
+        self.assertEqual(result["capabilities"], [])
+        data = result["reliability"]["providers"]["openai"]
+        self.assertEqual(data["outcomes"]["missing"], 1)
+        self.assertIsNone(data["rates"]["rejected"]["pct"])
+        self.assertEqual(data["retries"]["censored_chains"], 1)
+
+    def test_mixed_providers_separate_refusal_evidence_from_dispatch_share(self):
+        refusal = receipt(make_request())
+        refusal["outcome"] = refusal["attempt"]["outcome"] = "refused"
+        other = receipt(make_request("gemini"), 1)
+        rate = summarize([refusal, other])["rates"]["refused"]
+        self.assertEqual(rate, dict(count=1, denominator=2, evidence_n=1, availability="partial",
+                                    pct=100, dispatch_pct=50))
+
+    def test_provider_filters_and_incomplete_responses_are_not_refusals(self):
+        rows = [receipt(make_request("gemini"), i) for i in range(3)]
+        for row, outcome in zip(rows, ("filtered", "incomplete", "truncated"), strict=True):
+            row["outcome"] = row["attempt"]["outcome"] = outcome
+        rows[0]["attempt"].update(transport_started_at="2026-11-30T23:59:59Z", latency_seconds=5)
+        ledger.append([*rows, receipt(make_request(), 3)])
+        result = json.loads(self.show("--provider", "gemini", "--json"))["reliability"]
+        self.assertEqual(list(result["providers"]), ["gemini"])
+        data = result["providers"]["gemini"]
+        for name in ("filtered", "incomplete", "truncated"):
+            self.assertEqual(data["outcomes"][name], 1)
+        self.assertEqual(data["rates"]["refused"],
+                         dict(count=0, denominator=3, pct=None, dispatch_pct=None, evidence_n=0, availability="none"))
+        self.assertEqual(data["latency_seconds"], dict(count=2, missing=1, p50=0, p90=0))
+
+    def test_reliability_preserves_requested_route_and_excludes_replacements_from_retries(self):
+        req = make_request("openrouter", "example/orchard", route="pool")
+        first, second, unsent = [receipt(req, i, route="alternate") for i in range(3)]
+        first.update(outcome="rejected", control="reasoning.effort", error=dict(code=400, type=None, message=None))
+        first["attempt"].update(outcome="received_error", error_class="terminal")
+        second["outcome"] = second["attempt"]["outcome"] = "route_mismatch"
+        second["attempt"].update(job_id=first["attempt"]["job_id"], ordinal=2, reason="retry_unsupported",
+                                 previous_attempt_id=first["receipt"], wait_seconds=90)
+        unsent.update(outcome=None, served_route=None, served_provider=None, cost_usd="0", cost_kind="proven_unsent")
+        unsent["attempt"].update(delivery="unsent", outcome="unsent", error_class="transient",
+                                 exposure="uncharged", settled_usd="0")
+        ledger.append([first, second, unsent])
+        result = json.loads(self.show("--model", "example/orchard", "--json"))["reliability"]
+        setup, = result["providers"]["openrouter"]["models"]["example/orchard"]["setups"]
+        self.assertEqual((setup["route"], setup["attempts"]), ("pool", 3))
+        self.assertEqual((setup["outcomes"]["route_mismatch"], setup["outcomes"]["unsent"]), (1, 1))
+        self.assertEqual((setup["unsent_transient"], setup["rates"]["transient"]["count"]), (1, 1))
+        retries = setup["retries"]
+        self.assertEqual((retries["completed_chains"], retries["censored_chains"]), (1, 1))
+        self.assertEqual((retries["explicit_replacements"], retries["repeat"]["pct"]), (1, 0))
+        self.assertEqual(retries["wait_seconds"]["count"], 0)
 
     def test_grid_sorts_routes_and_distinguishes_errors_from_undecided_and_superseded_rejections(self):
         data = [
@@ -131,7 +226,7 @@ class KnowledgeShowTests(StudyCase):
                 self.assertIn(model, text)
                 self.assertIn("reasoning.effort = high", text)
 
-    def test_details_quote_the_complete_saved_message_and_keep_json_exact(self):
+    def test_details_keep_receipt_references_without_legacy_provider_messages(self):
         message = 'Unsupported "low". [red]\n' + "More. " * 40 + "\x1b[31m"
         refused = dict(outcome="rejected", control="reasoning_effort", message=message,
                        effort="low", generation={"reasoning_effort": "low"},
@@ -150,11 +245,15 @@ class KnowledgeShowTests(StudyCase):
             self.assertRegex(details, r"✓ 2 answers +2 Feb +648 / 691 +6 / 7")
             self.assertEqual(details.count("✗ 1 rejected"), 2)
             self.assertIn("Rejected: reasoning_effort = low", details)
-            quoted, = [s.strip() for s in details.splitlines() if s.strip().startswith('"')]
-            self.assertEqual(json.loads(quoted), message)
+            self.assertNotIn("More.", details)
+            self.assertIn("See the campaign receipt", details)
             for row in data[2:]:
                 self.assertIn(f"example-study · campaign bbbbbbbb · receipt {row['receipt']}", details)
-        self.assertEqual(json.loads(self.show("--model", "sample", "--json")), dict(
+        report = self.show("--model", "sample", "--json")
+        self.assertNotIn("More.", report)
+        for row in data[2:]:
+            row["error"].pop("message")
+        self.assertEqual(json.loads(report), dict(
             version=1, command="knowledge", action="show", observations=4, snapshots=[], snapshot_bytes=0,
             capabilities=list(rebuild(data).values()), recovered_incomplete_record=False))
 
@@ -214,7 +313,7 @@ class KnowledgeShowTests(StudyCase):
         self.assertIn("reasoning default", text)
         self.assertNotIn("reasoning off", text)
         self.assertIn("temperature = 0", text)
-        self.assertIn("No provider message recorded", self.show("--model", "sample"))
+        self.assertIn("See the campaign receipt", self.show("--model", "sample"))
 
     def test_rejection_names_use_recorded_aliases_and_encoded_values_even_when_false_or_zero(self):
         for name, path, value in [

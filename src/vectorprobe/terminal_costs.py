@@ -98,6 +98,43 @@ def _limits(groups):
     return ", ".join(reasons)
 
 
+def show_history_preview(out, data):
+    preview = data.get("history_preview")
+    if not preview or not preview["calls"]:
+        return
+    if data["command"] == "validate":
+        selected = data["pricing"]["selected"]
+        qualifier = " subtotal (partial)" if selected["incomplete_calls"] else ""
+        line(out, " Estimate  USD " + amount(selected["known_subtotal_usd"]) + qualifier)
+    if preview["status"] == "unavailable":
+        line(out, " History preview unavailable", style="yellow")
+        return
+
+    coverage = preview["coverage"]
+    percent = coverage["history_pct"]
+    share = f"{percent:.0f}"
+    if 0 < percent < 1:
+        share = "<1"
+    elif 99 < percent < 100:
+        share = ">99"
+    cost = "USD " + amount(preview["known_subtotal_usd"])
+    if preview["incomplete_calls"]:
+        cost += " subtotal (partial)"
+    elif interval := preview["range_usd"]:
+        cost += f" ({amount(interval['p10'])}–{amount(interval['p90'])})"
+    sample = coverage["basis_counts"].get("november_sample", 0)
+    source = f" · Nov 2026 sample ×{sample}" if sample else ""
+    text = f" Preview (uncalibrated)  {cost} · {share}% from history{source}"
+    if len(text) > out.width:
+        cost = cost.replace(" subtotal (partial)", " partial")
+        source = f" · Nov 2026 ×{sample}" if sample else ""
+        text = f" Preview (uncalibrated) {cost} · {share}% from history{source}"
+    if len(text) > out.width:
+        source = " · Nov 2026" if sample else ""
+        text = f" uncalibrated {cost} · {share}% from history{source}"
+    line(out, text, style="dim")
+
+
 def show_costs(out, data, by_model=False):
     pricing = data["pricing"]
     costs = pricing["selected"]
@@ -112,7 +149,7 @@ def show_costs(out, data, by_model=False):
         if costs["incomplete_calls"]:
             line(out, " Unpriced        " + _unpriced(groups), style="yellow")
         if (n := costs["calls"] - _samples(groups)) and data["command"] != "resume":
-            line(out, f" Rule of thumb   Output length uses a heuristic for {count(n, 'call')} without past token data.")
+            line(out, f" Rule of thumb   Sample or heuristic output for {count(n, 'call')} without a matching median.")
     if data["transport"] == "fake":
         line(out, " Fixture spend   USD 0.00")
 

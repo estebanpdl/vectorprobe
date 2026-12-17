@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from decimal import Decimal
-from math import isfinite
+from math import ceil, isfinite
 import json
 import os
 from queue import SimpleQueue
@@ -83,12 +83,26 @@ def totals_table(headers, totals, *, compact=False):
     return table
 
 
+def duration_label(seconds):
+    if seconds is None:
+        return "—"
+    minutes, seconds = divmod(ceil(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h {minutes:02}m {seconds:02}s"
+    return f"{minutes}m {seconds:02}s" if minutes else f"{seconds}s"
+
+
+class _TimingQueue(SimpleQueue):
+    timing = True
+
+
 class DispatchProgress:
     """Render ordered progress events on a single stream."""
 
     def __init__(self):
         self.live = interactive(sys.stdout) and interactive(sys.stderr)
-        self.spinner = self.bar = None
+        self.spinner = self.bar = self.eta = None
         self.stream = sys.stderr if self.live else sys.stdout
 
     def setup(self, message):
@@ -104,6 +118,16 @@ class DispatchProgress:
             spinner, self.spinner = self.spinner, None
             spinner.stop()
 
+    def attach(self, prediction):
+        from .execution.remaining import Remaining
+
+        self.eta = Remaining(prediction)
+
+    def timing(self, event, *values):
+        getattr(self.eta, event)(*values)
+        if self.bar is not None:
+            self.bar.postfix[1] = duration_label(self.eta.seconds)
+
     def start(self, total, settled):
         self.stop_setup()
         self.done = self.answered = self.failed = self.refused = self.decile = 0
@@ -118,14 +142,15 @@ class DispatchProgress:
             if interval < 0 or not isfinite(interval):
                 raise ValueError("Invalid progress refresh interval")
             width = console(self.stream).width
-            timing = " [{elapsed}<{remaining}]" if width >= 74 else ""
-            if width >= 92:
-                timing = " [{elapsed}<{remaining}, {rate_fmt}]"
+            remaining = duration_label(self.eta.seconds if self.eta else None)
+            timing = " [{elapsed} • ETA {postfix[1]}]" if width >= 74 else ""
+            if width >= 100:
+                timing = " [{elapsed} • ETA {postfix[1]}, {rate_fmt}]"
             fmt = "Calls {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt}" + timing + "  {postfix[0]}"
             if width < 55:
                 fmt = "{n_fmt}/{total_fmt} |{bar}| {postfix[0]}"
             self.bar = tqdm(total=total, file=self.stream, unit="call", ncols=width, disable=False,
-                            bar_format=fmt, postfix=[self._counts()], mininterval=interval, miniters=1)
+                            bar_format=fmt, postfix=[self._counts(), remaining], mininterval=interval, miniters=1)
 
     def _counts(self):
         return f"✓ {self.answered}  ✗ {self.failed}  ⚠ {self.refused}  USD {amount(self.spent)}"
@@ -204,11 +229,14 @@ class ProgressSession:
         except Exception:
             self._disable()
 
-    def begin(self):
+    def begin(self, duration=None):
         if self.failed:
             return None
         try:
-            self.events = SimpleQueue()
+            timed = duration is not None and duration.schedule is not None and self.renderer.live
+            self.events = _TimingQueue() if timed else SimpleQueue()
+            if timed:
+                self.events.put_nowait(("attach", duration))
             self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="progress")
             self.worker = self.pool.submit(self._render)
             return self.events

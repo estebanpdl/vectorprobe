@@ -71,7 +71,7 @@ class RejectionMessageTests(StudyCase):
 
     def test_verified_rejections_inform_each_search_setting_without_rewriting_receipts(self):
         rows = [observation(cell, i) for i, cell in enumerate(self.pilot.cells)]
-        rows.append(rows[0] | dict(receipt="a" * 64, control=None, error=dict(code=None, type=None, message="Bad request.")))
+        rows.append(rows[0] | dict(receipt="a" * 64, control=None, error=dict(code=None, type=None)))
         rows.append(rows[0] | dict(receipt="b" * 64, campaign="b" * 64, observed_at="2026-11-01T00:00:00Z"))
         ledger.append(rows)
         self.write(STUDY + 'key="next"\n')
@@ -103,7 +103,7 @@ class RejectionMessageTests(StudyCase):
         self.assertEqual(sorted(g["rejected"] for g in groups), [2, 3])
         for group in groups:
             self.assertEqual(group["latest"]["control"], "thinking.type")
-            self.assertEqual(group["latest"]["error"]["message"], MESSAGE)
+            self.assertEqual(group["latest"]["error"], dict(code=None, type=ERROR["type"]))
         self.assertEqual(ledger.read(), rows)
 
         send = Mock(return_value=TransportReceipt({"type": "error", "error": ERROR}, 400))
@@ -239,7 +239,7 @@ class RejectionMessageTests(StudyCase):
         prior = cell.request | {"prompt": "Look up the following shipment ID in the archive " + marker}
         row = observation(SimpleNamespace(request=prior, admission=cell.admission), 1,
                           {"error": ERROR | {"message": MESSAGE + " Reference " + marker}})
-        self.assertIn(marker, row["error"]["message"])
+        self.assertNotIn(marker, json.dumps(row))
         ledger.append([row])
         self.write(STUDY + 'key="public"\n')
         for verb in ("validate", "estimate", "run"):
@@ -298,7 +298,7 @@ class RejectionMessageTests(StudyCase):
         self.assertEqual(search.request["wire"]["thinking"], {"type": "between_tools"})
         self.assertIsNone(observation(search, 3, body)["control"])
         self.assertIsNone(lookup(plan.history, search.request))
-        self.assertEqual(lookup(plan.history, old.request)["latest"]["error"]["message"], CORRECTION)
+        self.assertEqual(lookup(plan.history, old.request)["latest"]["error"], dict(code=None, type=ERROR["type"]))
         self.assertEqual(lookup(plan.history, plain.request)["accepted"], 1)
         with redirect_stdout(StringIO()) as out:
             self.assertEqual(main(["validate", str(self.path), "--json"]), 0)

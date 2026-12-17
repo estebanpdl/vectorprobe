@@ -1,12 +1,15 @@
-"""Project received API evidence without storing prompts or answers."""
+"""Project direct dispatches and expose the received-evidence subset separately."""
 
 from datetime import datetime, timezone
 import json
+import re
 
 from ..configuration.settings import GENERATION_KEYS, SEARCH_KEYS
 from ..configuration.search_locations import FIELDS
-from ..evidence.provider_errors import reported_error_fields
-from ..evidence.route_evidence import serving_evidence
+from ..evidence.evidence import response_metadata
+from ..evidence.provider_errors import POLICY_CODES, reported_error_fields
+from ..evidence.route_evidence import gateway_endpoints, obj, serving_evidence
+from .metering import measurements
 
 
 def timestamp(epoch=None):
@@ -69,15 +72,27 @@ def _echoed(value, texts):
     return False
 
 
-def _errors(request, body, sdk, outcome):
-    fields = reported_error_fields(request["provider"], body, sdk)
-    values = {k: fields[f"provider_error_{k}"] for k in ("code", "type", "message")}
-    # Some services echo submitted content in an error. Leave such values in the local journal only.
-    texts = [request.get(key) for key in ("prompt", "system_prompt")] + [outcome.get("answer")]
-    for key, value in values.items():
-        if isinstance(value, str) and _echoed(value, texts):
-            values[key] = None
-    return values
+_ERROR_CODES = {*POLICY_CODES, "unsupported_parameter", "unsupported_value", "invalid_request_error",
+                "rate_limit_exceeded", "insufficient_quota", "context_length_exceeded"}
+_ERROR_TYPES = {*POLICY_CODES, "invalid_request_error", "permission_error", "authentication_error",
+                "rate_limit_error", "api_error", "overloaded_error", "INVALID_ARGUMENT", "PERMISSION_DENIED",
+                "RESOURCE_EXHAUSTED", "UNAVAILABLE"}
+
+
+def _error_fields(code, category):
+    """Even code and type can contain arbitrary provider text. Keep only recognized identifiers."""
+    # gRPC status codes, HTTP errors and the Mistral invalid request code.
+    numeric = type(code) is int and (0 <= code <= 16 or 400 <= code <= 599 or code == 3051)
+    return dict(code=code if numeric or code in _ERROR_CODES else None,
+                type=category if category in _ERROR_TYPES else None)
+
+
+def without_diagnostics(row):
+    """Project legacy errors without mutating the saved receipt."""
+    error = row["error"]
+    if error is None:
+        return row
+    return row | {"error": _error_fields(error["code"], error["type"])}
 
 
 def received(study_id, job, attempt, observed, outcome, accounting, cost):
@@ -100,6 +115,10 @@ def received(study_id, job, attempt, observed, outcome, accounting, cost):
         served, upstream = sdk.get("endpoint") or request["endpoint"], provider
     counts = accounting.get("token_counts") or {}
     control = rejected_control(request, outcome, body, receipt=observed) if is_error else None
+    error = None
+    if is_error:
+        fields = reported_error_fields(provider, body, sdk)
+        error = _error_fields(fields["provider_error_code"], fields["provider_error_type"])
     # A received error without a verified control carries no capability decision.
     result = "accepted" if status == "answered" else "rejected" if control else status
     return dict(
@@ -107,7 +126,87 @@ def received(study_id, job, attempt, observed, outcome, accounting, cost):
         receipt=attempt["attempt_id"], observed_at=timestamp(attempt["observed_at"]),
         served_route=served, served_provider=upstream, imports=[],
         outcome=result, control=control,
-        error=_errors(request, body, sdk, outcome) if is_error else None,
+        error=error,
         usage={key: counts.get(key) for key in ("input", "output", "reasoning")},
         cost_usd=cost, cost_kind=accounting.get("kind"),
     )
+
+
+def received_view(row):
+    """Keep private measurements and non-responses out of the v1 API exchange."""
+    row = without_diagnostics(row)
+    if row["version"] == 1:
+        return row
+    if row["outcome"] is None:
+        return None
+    return {key: value for key, value in row.items() if key != "attempt"} | {"version": 1}
+
+
+def _identifier(value, request, outcome):
+    if not isinstance(value, str) or not re.fullmatch(r"[\w./:+@-]+", value):
+        return None
+    texts = (request.get("prompt"), request.get("system_prompt"), outcome.get("answer"))
+    return None if _echoed(value, texts) else value
+
+
+def _serving_model(request, observed, outcome):
+    if observed["delivery"] != "received" or outcome["status"] == "received_error":
+        return None, None
+    body = obj(observed.get("body"))
+    metadata = response_metadata(request["provider"], body)
+    model = metadata.get("returned_model")
+    if request["provider"] == "openrouter":
+        models = {e["model"] for e in gateway_endpoints(body) if isinstance(e.get("model"), str)}
+        if models:
+            model = models.pop() if len(models) == 1 else None
+    return (_identifier(model, request, outcome),
+            _identifier(metadata.get("returned_model_version"), request, outcome))
+
+
+def attempt_observation(study_id, job, attempt, observed, outcome, accounting, cost, *,
+                        mode, exposure, pricing_revision):
+    """Project a marked attempt from its journal evidence, including recovery without an SDK receipt."""
+    from ..planning.planner import digest
+
+    if mode != "direct" or attempt["state"] == "prepared" or attempt["dispatched_at"] is None:
+        return None
+    sdk = observed.get("sdk_receipt") or {}
+    if sdk.get("transport_mode", mode) != "direct" or accounting.get("kind") == "fixture":
+        return None
+    request, admission = job.cell.request, job.cell.admission
+    row = received(study_id, job, attempt, observed, outcome, accounting, cost)
+    if row is None:
+        # A marker without a confirmed direct response is useful for reliability
+        # only. Never present the requested route as the one that served it.
+        row = dict(kind="api", **scope(request), study_id=study_id, campaign=admission.run_id,
+                   receipt=attempt["attempt_id"], observed_at=timestamp(attempt["dispatched_at"]),
+                   served_route=None, served_provider=None, imports=[], outcome=None, control=None,
+                   error=None, usage=dict(input=None, output=None, reasoning=None),
+                   cost_usd=cost, cost_kind=accounting.get("kind"))
+        row["adapter"] = attempt["adapter"]
+    model, version = _serving_model(request, observed, outcome)
+    prompt, system = request["prompt"], request.get("system_prompt")
+    tokens, search = measurements(request, observed, outcome, accounting)
+    started = attempt["transport_started_at"]
+    ordinal = attempt["ordinal"]
+    previous = attempt["resend_of_attempt_id"]
+    if ordinal > 1 and attempt["reason"] == "retry":
+        previous = digest("attempt", {"job_id": attempt["job_id"], "ordinal": ordinal - 1})
+    charge_kind = {"reported": "provider_reported", "calculated": "calculated"}.get(row["cost_kind"], "unpriced")
+    details = dict(
+        job_id=attempt["job_id"], ordinal=ordinal, reason=attempt["reason"], previous_attempt_id=previous,
+        active_revision=attempt["active_revision"], pricing_revision=pricing_revision,
+        dispatched_at=timestamp(attempt["dispatched_at"]),
+        transport_started_at=timestamp(started) if started is not None else None,
+        latency_seconds=attempt["latency_seconds"], wait_seconds=attempt["wait_seconds"],
+        delivery=observed["delivery"], outcome=outcome["status"], error_class=outcome.get("error_class"),
+        language=admission.language, repetition_index=admission.coordinate.repetition_index,
+        query_digest=digest("query-id", admission.coordinate.query_id),
+        prompt_bytes=len(prompt.encode("utf-8")), system_bytes=len((system or "").encode("utf-8")),
+        prompt_digest=digest("prompt-system", [prompt, system]),
+        served_model=model, served_version=version,
+        tokens=tokens, search=search, exposure=exposure, charge_kind=charge_kind,
+        settled_usd=cost if exposure in ("settled", "uncharged") else None,
+        known_subtotal_usd=accounting.get("known_subtotal_usd"),
+    )
+    return row | {"version": 2, "attempt": details}

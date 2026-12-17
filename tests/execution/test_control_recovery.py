@@ -203,7 +203,7 @@ class ControlRecoveryTests(StudyCase):
             with self.subTest(label=label):
                 self.assertNotIn(marker, json.dumps(report))
                 self.assertEqual(report["results"]["issues"][0]["reason"], "Provider returned an error")
-        self.assertEqual(ledger.read()[0]["error"]["code"], marker)
+        self.assertIsNone(ledger.read()[0]["error"]["code"])
         attempt = json.loads((directory / "attempts.jsonl").read_bytes())
         self.assertEqual(attempt["raw_response"]["error"]["code"], marker)
 
@@ -213,5 +213,5 @@ class ControlRecoveryTests(StudyCase):
         self.assertNotIn("parcel-703", json.dumps(report))
         self.assertNotIn("provider_message", json.dumps(report))
         self.assertEqual(report["results"]["issues"][0]["reason"], "Provider rejected thinking.type=disabled")
-        self.assertEqual(ledger.read()[0]["error"]["message"], message)
+        self.assertNotIn("message", ledger.read()[0]["error"])
         self.assertIn("parcel-703", (directory / "results.jsonl").read_text("utf-8"))

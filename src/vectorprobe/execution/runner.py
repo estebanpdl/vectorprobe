@@ -11,8 +11,9 @@ from . import attempts, rate_limits
 from .adapter import capture
 from ..auth.commands import required_credentials
 from .campaign import admit, compare, locate, pin_legacy_prices, read_campaign, verify_cell
-from .journal import connect, enable_wal, timestamp, upgrade, writer_lock
-from ..accounting.pricing import snapshot
+from .forecasts import freeze
+from .forecast_accuracy import publish_accuracy, record_stops
+from .journal import DRAFT_JOURNAL, connect, enable_wal, timestamp, upgrade, writer_lock
 from .results import project
 from ..configuration.schema import StudyError
 from ..accounting.spend import CapStop, balance, outstanding
@@ -53,9 +54,15 @@ def _record_call(directory, attempt_id, transport, wire, clock, fault, handoff, 
     fault("after_receipt")
 
 
+def _timing(progress, event, *values):
+    # Only the interactive queue opts in. All calculations run on its consumer.
+    if getattr(progress, "timing", False):
+        progress.put_nowait(("timing", event, *values))
+
+
 class Scheduler:
     def __init__(self, db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
-                 *, journal_filename="journal.sqlite", on_finish=None):
+                 *, journal_filename="journal.sqlite", on_finish=None, forecast_id=None):
         self.db, self.campaign, self.transport = db, campaign, transport
         self.directory = directory
         self.clock, self.fault = clock, fault
@@ -65,14 +72,18 @@ class Scheduler:
         self.dispatch, self.on_stop = dispatch, on_stop
         self.credentials = credentials
         self.journal_filename = journal_filename
+        if journal_filename != DRAFT_JOURNAL and forecast_id is None:
+            raise StudyError("Dispatch requires a frozen forecast")
+        self.forecast_id = forecast_id
         self.on_finish = on_finish
         self.maximum = self.policy["operations"]["max_in_flight"]
         self.active = Counter()
         self.running = {}
         self.starts = defaultdict(deque)
+        self.started = clock.now()
         rows = db.execute("""SELECT job_id, coalesce(transport_started_at, dispatched_at) AS start
                              FROM attempts WHERE coalesce(transport_started_at, dispatched_at) > ?
-                             ORDER BY start""", (clock.now() - 60,))
+                             ORDER BY start""", (self.started - 60,))
         for row in rows:
             self.starts[campaign.jobs[row["job_id"]].provider].append(row["start"])
         self.cooldowns = dict(db.execute("SELECT provider, until_time FROM cooldowns"))
@@ -126,14 +137,17 @@ class Scheduler:
             transport = direct_transport(job.cell.request, seconds,
                                          self.dispatch, credential=self.credentials[job.provider])
         now = self.clock.now()
-        attempts.mark_dispatched(self.db, attempt_id, now, max(0, self.clock.monotonic() - queued))
+        attempts.mark_dispatched(self.db, attempt_id, now, max(0, self.clock.monotonic() - queued),
+                                 forecast_id=self.forecast_id)
         self.fault("after_dispatch_marker")
         handoff = Future()
         future = pool.submit(_record_call, self.directory, attempt_id, transport, wire, self.clock, self.fault,
                              handoff, self.journal_filename)
-        self.starts[job.provider].append(handoff.result())
+        started = handoff.result()
+        self.starts[job.provider].append(started)
         self.running[future] = (job, work)
         self.active[job.provider] += 1
+        return started
 
     def collect(self, future, pending, progress):
         job, work = self.running.pop(future)
@@ -162,12 +176,16 @@ class Scheduler:
         if progress is not None:
             cost = self.db.execute("SELECT cost_usd FROM exposures WHERE attempt_id=? AND state='settled'",
                                    (attempt["attempt_id"],)).fetchone()
+            _timing(progress, "observed", job.id, attempt["observed_at"], attempt["latency_seconds"],
+                    retry.due if retry else None, self.cooldowns.get(job.provider),
+                    (row["retry_at"], row["paused_until"]) if row else None)
             progress.put_nowait(("update", status, cost[0] if cost else None, retry is not None))
 
     def run(self, work_items, *, progress=None):
-        # Resume pricing and preflight run after construction. Only dispatch uses the retry window.
+        # Only dispatch uses the retry window.
         if progress is not None:
             progress.put_nowait(("start", len(work_items), balance(self.db).settled))
+            _timing(progress, "begin", self.started)
         deadline = self.clock.monotonic() + self.policy["operations"]["retry_window_seconds"]
         pending = deque((item, self.clock.monotonic()) for item in work_items)
         with ThreadPoolExecutor(max_workers=self.maximum) as pool:
@@ -181,20 +199,24 @@ class Scheduler:
                     job = self.campaign.jobs[work.job_id]
                     if work.reason == "initial" and self.campaign.rejections.reason(job.cell):
                         if progress is not None:
+                            _timing(progress, "removed", job.id, False)
                             progress.put_nowait(("held",))
                         continue
                     limit = self.policy["providers"][job.provider]["max_in_flight"]
                     now = self.clock.now()
                     if not self.check_route(job, now):
+                        _timing(progress, "removed", job.id, True)
                         continue
                     due = self.due(work, now)
                     delay = max(0.0, due - now)
                     route = self.route_limits.get(rate_limits.route_key(job.cell.request))
                     route_wait = max(0, route["retry_at"] - now) if route else 0
                     if route_wait > rate_limits.MAX_WAIT_SECONDS:
+                        _timing(progress, "removed", job.id, True)
                         continue
                     if ((work.reason != "initial" or self.cooldowns.get(job.provider, 0) > now or route_wait)
                             and self.clock.monotonic() + delay > deadline):
+                        _timing(progress, "removed", job.id, True)
                         continue  # The saved attempt and its earliest retry survive this invocation.
                     if self.active[job.provider] >= limit or delay > 0:
                         pending.append((work, queued))
@@ -202,9 +224,11 @@ class Scheduler:
                             earliest = delay if earliest is None else min(earliest, delay)
                         continue
                     try:
-                        self.start(pool, work, queued)
+                        started = self.start(pool, work, queued)
                     except CapStop as exc:
                         blocked.append((work, queued, str(exc)))
+                    else:
+                        _timing(progress, "launched", job.id, started)
                 if self.running:
                     pending.extend((work, queued) for work, queued, _ in blocked)
                     done, _ = wait(self.running, return_when=FIRST_COMPLETED, timeout=earliest)
@@ -213,9 +237,12 @@ class Scheduler:
                 elif earliest is not None:
                     pending.extend((work, queued) for work, queued, _ in blocked)
                     self.clock.sleep(earliest)
-                elif self.on_stop:
+                else:
+                    record_stops(self.db, self.forecast_id, [work.job_id for work, _, _ in blocked])
                     for work, _, reason in blocked:
-                        self.on_stop(work.job_id, reason)
+                        _timing(progress, "removed", work.job_id, True)
+                        if self.on_stop:
+                            self.on_stop(work.job_id, reason)
 
 
 def _work(db, campaign, ids, *, resend=False, retry_unsupported=False):
@@ -246,8 +273,9 @@ def _publish_results(db, directory, campaign, fault, on_balance, observer):
     if on_balance:
         on_balance(campaign.manifest["transport_mode"], balance(db))
     counts = project(db, directory, campaign, fault)
+    accuracy = publish_accuracy(db, directory, campaign)
     if observer:
-        observer.complete(directory, campaign.revision, counts, balance(db))
+        observer.complete(directory, campaign.revision, counts, balance(db), accuracy=accuracy)
     return counts
 
 
@@ -270,8 +298,13 @@ def publish(plan, transport, preflight, *, clock=None, fault=no_fault, dispatch=
         attempts.recover(db, campaign, clock.now(), clock.jitter, study_id=campaign.manifest["study_id"])
         work = _work(db, campaign, (c.admission.job_id for c in view.additions))
         _verify_work(campaign, work)
+        forecast = freeze(db, campaign, "run", work, clock, fault)
+        if observer:
+            view.balance, view.rejections = forecast.balance, campaign.rejections
+            observer.forecast(forecast)
         scheduler = Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
-                              on_finish=observer.finished if observer else None)
+                              on_finish=observer.finished if observer else None,
+                              forecast_id=forecast.forecast_id)
         scheduler.run(work, progress=getattr(observer, "progress", None))
         return _publish_results(db, directory, campaign, fault, on_balance, observer)
 
@@ -296,21 +329,14 @@ def resume(locator, transport, preflight, *, resend=False, retry_unsupported=Fal
         credentials = {}
         if campaign.manifest["transport_mode"] == "direct":
             credentials = required_credentials(campaign.jobs[item.job_id].provider for item in work)
-        scheduler = Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
-                              on_finish=observer.finished if observer else None)
+        forecast = freeze(db, campaign, "resume", work, clock, fault, resend=resend, retry_unsupported=retry_unsupported)
+        if observer:
+            observer.forecast(forecast)
         if on_cost:
-            items = []
-            for item in work:
-                request = campaign.jobs[item.job_id].cell.request
-                prices = snapshot(scheduler.budget["catalog"], request)
-                if item.prepared_id:
-                    row = db.execute("SELECT price_snapshot FROM exposures WHERE attempt_id=?",
-                                     (item.prepared_id,)).fetchone()
-                    if row and row[0]:
-                        prices = json.loads(row[0])
-                reason = ("prepared " if item.prepared_id else "") + item.reason
-                items.append((reason, request, prices))
-            on_cost(items, scheduler.budget, balance(db))
+            on_cost(forecast.items, campaign.manifest["policy"]["budget"], forecast.balance)
+        scheduler = Scheduler(db, directory, campaign, transport, clock, fault, dispatch, on_stop, credentials,
+                              on_finish=observer.finished if observer else None,
+                              forecast_id=forecast.forecast_id)
         scheduler.run(work, progress=getattr(observer, "progress", None))
         counts = _publish_results(db, directory, campaign, fault, on_balance, observer)
         return directory / "results.jsonl", counts

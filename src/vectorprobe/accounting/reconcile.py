@@ -12,6 +12,7 @@ from .pricing import INPUT_RATES, load_catalog, snapshot
 from ..evidence.evidence import is_error_response
 from ..evidence.search_evidence import search_evidence
 from ..execution.results import project
+from ..execution.forecast_accuracy import publish_accuracy
 from ..configuration.schema import StudyError
 from .spend import balance
 from ..configuration.study import read_toml
@@ -170,4 +171,5 @@ def reconcile(locator, *, billing_evidence=None):
             db.execute("BEGIN IMMEDIATE")
             changed = _reconcile_receipts(db, campaign, locator, supplied) if mode == "direct" else 0
         project(db, directory, campaign, lambda _: None)
+        publish_accuracy(db, directory, campaign)
         return directory, changed, balance(db)

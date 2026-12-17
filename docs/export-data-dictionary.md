@@ -7,7 +7,7 @@ Run `vectorprobe export INPUT OUTPUT` with an existing destination directory. Th
 | Input | What the export contains |
 | --- | --- |
 | Study TOML **file**, e.g. `study.toml` | One dispatch campaign, located by study ID, run key and output directory. |
-| Dispatch campaign directory | One API campaign in original admission order. Both dispatch locators retain schemas 4–9 and 11 by default and project schema 10 into 12. Use `--latest-schema` for current columns. |
+| Dispatch campaign directory | One API campaign in original admission order. Both dispatch locators retain schemas 4–9, 11 and 12 by default and project schema 10 into 12. Use `--latest-schema` for current columns. |
 | Published manual campaign directory under `<output.directory>/manual/<study-digest>/<campaign-id>/` | The batch’s observation revisions and sources, with study-wide manual history used to identify the current revision and calculate coverage. |
 | Study **directory** containing `study.toml` or a single study TOML | All published campaigns for that study ID in its configured output. The current study queries define the manual coverage coordinates and prompt hashes. |
 | Journal-only output directory containing one study | All its published campaigns. Manual coverage uses saved query and language coordinates. For a shared output with multiple study IDs, select the directory containing the intended study TOML. |
@@ -91,7 +91,7 @@ Later schema 4 writers append `listed_route_precision` after `attempts`. It reco
 
 Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. Schema 8 adds manual observations and coverage. Schema 9 adds instructed GUI settings. Schema 10 appends approved query provenance. Schema 11 retains that provenance and drops the two model comparison flags. Schema 12 adds the runner's rejection and hold references.
 
-New campaigns, manual exports, combined study exports and re-exports of schema 10 journals use schema 12. Single dispatch campaigns on schemas 4–9 and 11 retain their saved schema by default. Pass `--latest-schema` to project those journals into the current columns. Admitting a new sourced cell advances an older campaign to schema 12. A compatible addition with search location advances it to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
+Schema 13 appends [recorded web queries](#recorded-web-queries). New campaigns, manual exports and combined study exports use schema 13. Single dispatch campaigns retain their saved schema by default, except that schema 10 journals still export as schema 12. Pass `--latest-schema` to project a saved journal into the current columns. Admitting a new sourced cell advances an older campaign to schema 13. A compatible addition with search location advances it to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
 
 | Schema 6 column | Interpretation |
 | --- | --- |
@@ -251,6 +251,20 @@ Media fields and the Brave image proxy identify image assets. An unrecognized fi
 | `attempts` | List | Per-attempt records in ordinal order, including replacements and prior open charges. Sum each attempt ID once to calculate campaign spend. |
 
 The nested `attempts` records retain each ordinal, admission reason, replacement link, dispatch and receipt statuses, timeouts, pricing and exposure, reasoning blocks and effort echo. See the raw attempt ledger for original response bodies and retry timing.
+
+### Recorded web queries
+
+Schema 13 appends `search_queries` after `held_by_attempt_id`. Parquet stores a nullable list of structs with three text fields. CSV and XLSX store the list as JSON with the usual null and [Excel overflow](#excel-workbooks) conventions.
+
+| Field | Meaning |
+| --- | --- |
+| `provider` | API provider that returned the receipt. For gateway requests this is `openrouter`. |
+| `query` | Web search text as recorded, including whitespace, punctuation and repeated text from separate calls. |
+| `path` | Field relative to `raw_response`. In xAI and Mistral paths, `arguments -> $.query` means to decode the argument string as JSON and read its `query` field. |
+
+The cell and current `results.jsonl` use only the selected attempt. Current `attempts.jsonl` keeps each attempt's own evidence. If a retry has no recorded query, the cell stays null even if an earlier attempt contains text. Manual rows, unobserved searches and receipts without readable query fields also yield null. Replayed copies of a single action ID contribute once. A failed action can still have recorded text.
+
+The order follows the receipt. Use `billed_search_units` for accounting and `reported_search_engines` for engine evidence. Neither is guaranteed to correspond one-to-one with the recorded queries. The sources companion keeps its existing columns and joins.
 
 ## Reading reasoning evidence
 

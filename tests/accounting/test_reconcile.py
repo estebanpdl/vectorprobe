@@ -48,11 +48,25 @@ class ReconcileTests(StudyCase):
     def test_offline_replay_uses_pinned_prices_and_preserves_receipts_and_reservations(self):
         settled = Decimal("0.0028754")
         known = Decimal("0.0028821")
-        def check_balance(output):
-            self.assertRegex(output, r"Settled +USD 0\.002875400")
-            self.assertRegex(output, r"Known subtotal +USD 0\.002882100")
-            self.assertRegex(output, r"Outstanding +USD 0 bounded, 1 unbounded")
-        check_balance(self.cli("run", paired_receipt))
+        def check_balance(verb, dispatch=None):
+            output = self.cli(verb, dispatch)
+            self.assertRegex(output, r"Known subtotal +USD 0\.00")
+            self.assertRegex(output, r"Outstanding +USD 0\.00 bounded, 1 unbounded")
+            # The terminal rounds to cents. Check the exact amounts in the saved report.
+            path = (self.directory.parent / f"{self.plan.run_id[:16]}.estimate.summary.json"
+                    if verb == "estimate" else self.directory / f"{verb}.summary.json")
+            report = json.loads(path.read_bytes())
+            amounts = report.get("results", report["pricing"])["balance"]
+            self.assertEqual(Decimal(amounts["settled_usd"]), settled)
+            self.assertEqual(Decimal(amounts["known_subtotal_usd"]), known)
+            self.assertEqual(Decimal(amounts["outstanding_bounded_usd"]), 0)
+            self.assertEqual(amounts["outstanding_unbounded"], 1)
+            if verb != "estimate":
+                score, = report["forecast_accuracy"]["invocations"]
+                self.assertEqual(Decimal(score["run"]["settled_usd"]), settled)
+                self.assertEqual(score["run"]["missing_amounts"], 1)
+
+        check_balance("run", paired_receipt)
         projected = {name: (self.directory / name).read_bytes()
                      for name in ("results.jsonl", "attempts.jsonl", "study.snapshot.json")}
         with connect(self.directory) as db, db:
@@ -74,8 +88,8 @@ class ReconcileTests(StudyCase):
                 for row in rebuilt:
                     row["accounting"].pop("reconciliation_history", None)
                 self.assertEqual(rebuilt, [json.loads(line) for line in content.splitlines()])
-        check_balance(self.cli("estimate"))
-        check_balance(self.cli("resume"))
+        check_balance("estimate")
+        check_balance("resume")
         with connect(self.directory, readonly=True) as db:
             self.assertEqual(original_records(db), originals)
             final = balance(db)

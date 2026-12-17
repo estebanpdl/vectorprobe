@@ -3,12 +3,163 @@ from unittest import TestCase
 
 import httpx2
 
+from vectorprobe.accounting.usage import search_usage
 from vectorprobe.providers.capabilities import ANTHROPIC_SEARCH, assess
 from vectorprobe.evidence.evidence import successful
 from vectorprobe.providers.requests import fixture_wire
-from vectorprobe.evidence.search_evidence import search_evidence
+from vectorprobe.evidence.search_evidence import reported_search_queries, search_evidence
 from tests.support.providers import BODIES, exchange, request
 from tests.support.search import MODELS, REDIRECT, URL, anthropic_response, gemini_response, openai_response
+
+
+def xai_call(arguments, *, name="web_search", identity="call"):
+    return {"id": identity, "type": "TOOL_CALL_TYPE_WEB_SEARCH_TOOL",
+            "function": {"name": name, "arguments": arguments}}
+
+
+class SearchQueryTests(TestCase):
+    def test_reported_search_queries_by_provider(self):
+        query = '  ¿Árboles, "東京" + café? \n'
+        args = json.dumps({"query": query})
+        action = {"type": "search", "query": query}
+        cases = {
+            "anthropic": ({"content": [None, {"type": "server_tool_use", "name": "web_search",
+                                             "input": {"query": query}}]}, "$.content[1].input.query"),
+            "openai": ({"output": [{"type": "web_search_call", "action": action}]},
+                       "$.output[0].action.query"),
+            "gemini": ({"candidates": [{}, {"groundingMetadata": {"webSearchQueries": [" ", query]}}]},
+                       "$.candidates[1].groundingMetadata.webSearchQueries[1]"),
+            "xai": ({"outputs": [{}, {"message": {"tool_calls": [None, xai_call(args)]}}]},
+                    "$.outputs[1].message.tool_calls[1].function.arguments -> $.query"),
+            "openrouter": ({"output": [{"type": "openrouter:web_search", "action": action}]},
+                           "$.output[0].action.query"),
+            "mistral": ({"outputs": [{}, {"type": "tool.execution", "name": "web_search", "arguments": args}]},
+                        "$.outputs[1].arguments -> $.query"),
+        }
+        for provider, (body, path) in cases.items():
+            with self.subTest(provider=provider):
+                before = json.dumps(body)
+                self.assertEqual(reported_search_queries(provider, body),
+                                 [{"provider": provider, "query": query, "path": path}])
+                self.assertEqual(json.dumps(body), before)
+
+    def test_search_query_paths_and_duplicate_action_ids(self):
+        def call(identity, **fields):
+            return {"id": identity, "type": "web_search_call", "status": "completed",
+                    "action": {"type": "search", **fields}}
+
+        first = call("a", query="one", queries=["one", None, "two", "two"])
+        body = {"status": "completed", "output": [
+            call("a", type="open_page", query="page", url=URL), first, first,
+            call("b", type="find_in_page", query="find"), call("b", query="one"),
+            call("c", query="  "), call("c", query="three", queries=["four"]),
+            call(None, query="one"), call(None, query="one"),
+        ]}
+        found = reported_search_queries("openai", body)
+        self.assertEqual([(row["query"], row["path"]) for row in found], [
+            ("one", "$.output[1].action.queries[0]"),
+            ("two", "$.output[1].action.queries[2]"),
+            ("two", "$.output[1].action.queries[3]"),
+            ("one", "$.output[4].action.query"),
+            ("three", "$.output[6].action.query"),
+            ("four", "$.output[6].action.queries[0]"),
+            ("one", "$.output[7].action.query"),
+            ("one", "$.output[8].action.query"),
+        ])
+        self.assertEqual(reported_search_queries("openai", body), found)
+        candidates = gemini_response()
+        self.assertEqual([row["query"] for row in reported_search_queries("gemini", candidates)],
+                         ["trees", "trees", "buds"])
+
+    def test_replayed_calls_and_failed_searches_use_recorded_arguments(self):
+        args = json.dumps({"query": "luz & água"})
+        failed = xai_call(args) | {"status": "TOOL_CALL_STATUS_FAILED"}
+        body = {"outputs": [
+            {"message": {"tool_calls": [xai_call(args, name="open_page"), failed]}},
+            {"message": {"tool_calls": [failed, xai_call(args, identity="next")]}}],
+            "usage": {"server_side_tools_used": ["SERVER_SIDE_TOOL_WEB_SEARCH"]}}
+        evidence = search_evidence("xai", body, False)
+        self.assertEqual(evidence["observed"], "failed")
+        self.assertEqual(reported_search_queries("xai", body), [
+            {"provider": "xai", "query": "luz & água",
+             "path": f"$.outputs[{i}].message.tool_calls[1].function.arguments -> $.query"}
+            for i in (0, 1)])
+        self.assertEqual(search_usage("xai", False, body, body["usage"], evidence, tool_sent=False), (1, None))
+        entry = {"id": "run", "type": "tool.execution", "name": "web_search", "arguments": args,
+                 "info": {"status": "failed"}}
+        body = {"outputs": [entry, entry, entry | {"id": "other"}]}
+        self.assertEqual([row["path"] for row in reported_search_queries("mistral", body)],
+                         ["$.outputs[0].arguments -> $.query", "$.outputs[2].arguments -> $.query"])
+        self.assertEqual(search_evidence("mistral", body, True)["observed"], "failed")
+
+    def test_gateway_queries_and_engine_evidence_are_independent(self):
+        call = {"type": "openrouter:web_search", "id": "s1", "status": "completed",
+                "action": {"type": "search", "query": "día"}}
+        output = [call, call, call | {"id": "s2", "status": "failed"}]
+        for engines in (None, ["exa"]):
+            with self.subTest(engines=engines):
+                data = {"tools": ["openrouter:web_search"]}
+                if engines:
+                    data["executed_engines"] = {"openrouter:web_search": engines}
+                body = {"output": output, "openrouter_metadata": {"pipeline": [{"type": "server_tools", "data": data}]}}
+                found = reported_search_queries("openrouter", body)
+                self.assertEqual(found, [
+                    {"provider": "openrouter", "query": "día", "path": f"$.output[{i}].action.query"}
+                    for i in (0, 2)])
+                evidence = search_evidence("openrouter", body, True)
+                self.assertEqual(evidence["observed"], "failed")
+                execution = [s for s in evidence["signals"] if s["type"] == "executed_search_engine"]
+                self.assertEqual([s["raw"] for s in execution], engines or [])
+                if engines:
+                    path = '$.openrouter_metadata.pipeline[0].data.executed_engines["openrouter:web_search"][0]'
+                    self.assertEqual(execution[0]["path"], path)
+                self.assertEqual(search_usage("openrouter", True, body, {}, evidence, tool_sent=True),
+                                 (None, "missing billed search counter"))
+
+    def test_missing_search_queries_remain_null(self):
+        args = json.dumps({"query": "client query"})
+        action = {"type": "search", "query": "another route"}
+        cases = {
+            "openai": {"output": [openai_response()["output"][1], {"type": "function_call", "name": "web_search",
+                        "arguments": args}, {"type": "openrouter:web_search", "action": action},
+                        {"type": "web_search_call", "action": {"type": "search", "query": 12, "queries": "no",
+                         "sources": [{"url": URL, "query": "source"}]}}]},
+            "anthropic": {"content": [{"type": "tool_use", "name": "web_search", "input": {"query": "client"}},
+                          {"type": "server_tool_use", "name": "web_fetch", "input": {"query": "fetch"}},
+                          {"type": "server_tool_use", "name": "web_search", "input": {"encrypted_content": "opaque"}}],
+                          "usage": {"server_tool_use": {"web_search_requests": 3}}},
+            "gemini": {"candidates": [{"groundingMetadata": {"imageSearchQueries": ["image"],
+                        "webSearchQueries": [None, " ", "[REDACTED]", {"query": "nested"}],
+                        "groundingChunks": [{"web": {"uri": URL}}]}}]},
+            "xai": {"citations": [URL], "outputs": [{"message": {"tool_calls": [
+                    xai_call(args, name="open_page"), xai_call(args) | {"type": "TOOL_CALL_TYPE_CLIENT_SIDE_TOOL"}]}}]},
+            "openrouter": {"output": [{"type": "web_search_call", "action": action},
+                           {"type": "openrouter:web_search", "action": {"type": "open_page", "query": "open"}},
+                           {"type": "openrouter:web_search", "action": {"type": "search", "queries": ["other"]}}],
+                           "usage": {"server_tool_use_details": {"web_search_requests": 1}}},
+            "mistral": {"outputs": [{"type": "function.call", "name": "web_search", "arguments": args},
+                        {"type": "tool.execution", "name": "other", "arguments": args},
+                        {"type": "message.output", "content": [{"type": "tool_reference", "tool": "web_search",
+                                                                "query": "citation", "url": URL}]}]},
+        }
+        for provider, data in cases.items():
+            for body in (data, None, {}, "uncaptured", {"search_evidence": {"queries": ["stale"]}}):
+                with self.subTest(provider=provider, body=body):
+                    self.assertIsNone(reported_search_queries(provider, body))
+
+    def test_malformed_json_arguments_do_not_mask_a_later_valid_action(self):
+        good = '{"query":"café"}'
+        for bad in (None, {"query": "unencoded"}, "bad", "[]", '{"query":2}', '{"query":"  "}',
+                    '{"query":"a","query":"b"}', '{"query":"a","extra":NaN}', '{"other":{"query":"nested"}}'):
+            with self.subTest(arguments=bad):
+                for data, provider in (({"message": {"tool_calls": [xai_call(bad)]}}, "xai"),
+                                       ({"type": "tool.execution", "id": "call", "name": "web_search",
+                                         "arguments": bad}, "mistral")):
+                    self.assertIsNone(reported_search_queries(provider, {"outputs": [data]}))
+                body = {"outputs": [{"message": {"tool_calls": [xai_call(bad), xai_call(good)]}}]}
+                row, = reported_search_queries("xai", body)
+                self.assertEqual(row["query"], "café")
+                self.assertEqual(row["path"], "$.outputs[0].message.tool_calls[1].function.arguments -> $.query")
 
 
 class SearchEvidenceTests(TestCase):
