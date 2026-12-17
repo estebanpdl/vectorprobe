@@ -13,7 +13,8 @@ from ..auth import protection
 from ..configuration.schema import StudyError, unique_json_object
 from ..configuration.settings import ENDPOINTS, GENERATION_KEYS, SEARCH_KEYS
 from ..configuration.search_locations import FIELDS
-from .observations import canonical, received, timestamp
+from .attempt_schema import validate_attempt
+from .observations import attempt_observation, canonical, received_view, timestamp
 from .storage import knowledge_directory, read_private, replace_private, write_new
 
 
@@ -45,10 +46,12 @@ def _scalars(values, keys):
 
 
 def _validate(row):
-    _require(isinstance(row, dict) and row.keys() == _API and row["kind"] == "api"
-             and type(row["version"]) is int and row["version"] == 1)
-    for key in ("study_id", "campaign", "receipt", "outcome"):
+    _require(isinstance(row, dict) and type(row.get("version")) is int and row["version"] in (1, 2))
+    enriched = row["version"] == 2
+    _require(row.keys() == (_API | {"attempt"} if enriched else _API) and row["kind"] == "api")
+    for key in ("study_id", "campaign", "receipt"):
         _require(isinstance(row[key], str) and row[key])
+    _require((enriched and row["outcome"] is None) or (isinstance(row["outcome"], str) and row["outcome"]))
     _require(_HEX.fullmatch(row["campaign"]) and _HEX.fullmatch(row["receipt"]))
     _time(row["observed_at"])
     _require(isinstance(row["imports"], list))
@@ -86,6 +89,40 @@ def _validate(row):
         _require(row["error"].keys() == {"code", "type", "message"})
     else:
         _require(row["error"] is None and row["control"] is None)
+    if enriched:
+        validate_attempt(row)
+
+
+def _identity(row):
+    return row["study_id"], row["campaign"], row["receipt"]
+
+
+def _combine(prior, row, request=None):
+    """Compare a shared receipt in its common version, retaining local measurements and provenance."""
+    from ..execution.rejections import same_control
+
+    if prior["version"] == row["version"]:
+        left, right = prior, row
+    else:
+        left, right = received_view(prior), received_view(row)
+        if left is None or right is None:
+            raise StudyError("Conflicting knowledge records for one receipt")
+    original = left | {"imports": []}
+    incoming = right | {"imports": []}
+    same = original == incoming
+    if not same and request is not None:
+        # Only a verified local receipt can repair an older undecided rejection.
+        if (prior["outcome"] == "rejected" and prior["control"] is None
+                and row["outcome"] in ("received_error", "rejected")):
+            same = original == (incoming | {"outcome": "rejected", "control": None})
+            prior = prior | {"control": row["control"]}
+        elif original == (incoming | {"control": prior["control"]}):
+            same = same_control(request, prior["control"], row["control"])
+    if not same:
+        raise StudyError("Conflicting knowledge records for one receipt")
+    if prior["version"] == 1 and row["version"] == 2:
+        prior = prior | {"version": 2, "attempt": row["attempt"]}
+    return prior
 
 
 def _unique(rows, *, keep_legacy=False):
@@ -97,12 +134,8 @@ def _unique(rows, *, keep_legacy=False):
                 result[("surface", len(result))] = row
             continue
         _validate(row)
-        key = tuple(row[k] for k in ("kind", "study_id", "campaign", "receipt", "observed_at"))
-        if key in result:
-            if result[key] | {"imports": []} != row | {"imports": []}:
-                raise StudyError("Conflicting knowledge records for one receipt")
-        else:
-            result[key] = row
+        key = _identity(row)
+        result[key] = _combine(result[key], row) if key in result else row
     return result
 
 
@@ -138,21 +171,26 @@ def _load(*, show):
 
 
 def read():
-    return _load(show=False)[0]
+    return [view for row in _load(show=False)[0] if (view := received_view(row)) is not None]
+
+
+def read_attempts():
+    """Dispatch-level analytics are local. Legacy exchanges have no attempt measurements."""
+    return [row for row in _load(show=False)[0] if row["version"] == 2]
 
 
 def read_for_display():
-    return _load(show=True)
+    rows, notice = _load(show=True)
+    return [view for row in rows if (view := received_view(row)) is not None], notice
 
 
-def _interrupted(path):
+def _fresh_attempt(path, row):
+    # New dispatches dominate writes. Avoid decoding the entire ledger on
+    # every call, but check for a prior import or a torn tail under the lock.
     if protection.inspect_path(path) is None:
-        return False
-    with os.fdopen(protection.open_private(path), "rb") as stream:
-        if not stream.seek(0, os.SEEK_END):
-            return False
-        stream.seek(-1, os.SEEK_END)
-        return stream.read(1) != b"\n"
+        return True
+    raw = read_private(path)
+    return raw.endswith(b"\n") and b"\\u00" not in raw and row["receipt"].encode("ascii") not in raw
 
 
 def _encode(rows):
@@ -170,24 +208,45 @@ def _append_locked(path, rows):
     protection.sync_directory(path.parent)
 
 
-def append(rows, *, provenance=None, check_existing=True):
-    batch = _unique(rows)
+def _write(batch, *, add_missing, requests=None, fresh=False):
     if not batch:
         return 0
-    directory = knowledge_directory(create=True)
+    directory = knowledge_directory(create=add_missing)
+    if directory is None:
+        return 0
     path = directory / _NAME
     with protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later."):
-        if check_existing or _interrupted(path):
-            seen = _read(path, repair=True)
-            _unique([*seen.values(), *batch.values()])
-            batch = {key: row for key, row in batch.items() if key not in seen}
-        if not batch:
-            return 0
-        if provenance:
-            for row in batch.values():
-                row["imports"].append(provenance)
-        _append_locked(path, batch.values())
-        return len(batch)
+        if fresh and len(batch) == 1 and _fresh_attempt(path, next(iter(batch.values()))):
+            _append_locked(path, batch.values())
+            return 1
+        seen = _read(path, repair=True, keep_legacy=True)
+        changed = 0
+        added = []
+        for key, row in batch.items():
+            prior = seen.get(key)
+            if prior is None:
+                if add_missing:
+                    added.append(row)
+                continue
+            merged = _combine(prior, row, requests.get(key) if requests else None)
+            if merged != prior:
+                _validate(merged)
+                seen[key] = merged
+                changed += 1
+        if changed:
+            replace_private(path, _encode([*seen.values(), *added]))
+        elif added:
+            _append_locked(path, added)
+        return changed + len(added)
+
+
+def append(rows, *, provenance=None, check_existing=True):
+    batch = _unique(rows)
+    if provenance:
+        for key, row in batch.items():
+            batch[key] = row | {"imports": [*row["imports"], provenance]}
+            _validate(batch[key])
+    return _write(batch, add_missing=True, fresh=not check_existing)
 
 
 def _warn():
@@ -199,56 +258,20 @@ def _warn():
 
 def merge_recovered(records, *, add_missing=False):
     """Repair verified (observation, request) pairs. Ordinary imports still require exact matches."""
-    from ..execution.rejections import same_control
-
     batch = _unique(row for row, _ in records)
-    if not batch:
-        return 0
-    requests = {row["receipt"]: request for row, request in records}
-    directory = knowledge_directory(create=add_missing)
-    if directory is None:
-        return 0
-    path = directory / _NAME
-    changed = 0
-    added = []
-    with protection.private_lock(directory / ".observations.lock", busy="Knowledge store is busy. Retry later."):
-        seen = _read(path, repair=True, keep_legacy=True)
-        for key, row in batch.items():
-            prior = seen.get(key)
-            if prior is None:
-                if add_missing:
-                    added.append(row)
-                continue
-            original = prior | {"imports": []}
-            if original == row:
-                continue
-            if (original == (row | {"control": prior["control"]})
-                    and same_control(requests[row["receipt"]], prior["control"], row["control"])):
-                continue
-            # Before the outcome split all received errors were labelled rejected.
-            # An undecided duplicate already records the receipt. Leave it intact.
-            if (prior["outcome"] != "rejected" or prior["control"] is not None
-                    or row["outcome"] not in ("received_error", "rejected")
-                    or original != (row | {"outcome": "rejected", "control": None})):
-                raise StudyError("Conflicting knowledge records for one receipt")
-            if row["control"]:
-                seen[key] = prior | {"control": row["control"]}
-                changed += 1
-        if changed:
-            replace_private(path, _encode([*seen.values(), *added]))
-        elif added:
-            _append_locked(path, added)
-    return changed + len(added)
+    requests = {_identity(row): request for row, request in records}
+    return _write(batch, add_missing=add_missing, requests=requests)
 
 
-def record_api(study_id, job, *args, recovering=False):
+def record_api(study_id, job, *args, recovering=False, **kwargs):
     try:
-        row = received(study_id, job, *args)
+        row = attempt_observation(study_id, job, *args, **kwargs)
         if row and recovering:
             merge_recovered([(row, job.cell.request)], add_missing=True)
         elif row:
             append([row], check_existing=False)
-    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+    except Exception:
+        # The journal is authoritative even when the optional projection fails.
         _warn()
 
 
@@ -295,7 +318,8 @@ def import_file(path):
     try:
         data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_json_object)
         _require(isinstance(data, dict) and data.keys() == {"version", "exported_at", "observations"})
-        _require(data["version"] == 1 and isinstance(data["observations"], list))
+        _require(type(data["version"]) is int and data["version"] == 1 and isinstance(data["observations"], list))
+        _require(all(isinstance(row, dict) and row.get("version") == 1 for row in data["observations"]))
         _time(data["exported_at"])
         source = {"sha256": hashlib.sha256(raw).hexdigest(), "imported_at": timestamp()}
         return append(data["observations"], provenance=source)

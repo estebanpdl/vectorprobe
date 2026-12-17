@@ -45,12 +45,13 @@ reply, token distributions and individual snapshot filenames and sizes.
 
 ### What goes into the store
 
-As `run` and `resume` process received direct responses, they append one row
-per receipt. Each row records the UTC time, study and campaign IDs, receipt
-reference, provider, model, requested and served route when known, API and
-adapter version, controls, outcome, reported token counts and available cost
-information. Rejections carry the provider's code, type and message. The
-projection omits prompts, answers, raw requests and credentials. It drops
+As `run` and `resume` finalize direct attempts, they record one private row
+per study, campaign and attempt ID. Each retry gets a new ID. Recovering the
+same receipt after an interruption keeps one observation. Rows identify the
+provider, requested model, route, API and adapter version, settings and UTC time.
+Received responses keep their capability outcome. Rejections carry the
+provider's code, type and message. The projection omits prompts, answers,
+search queries, raw requests and credentials. It drops
 error fields containing an entire prompt, system instruction or answer, or
 a shared span of 30 characters after normalizing whitespace and case.
 Shorter fragments and paraphrases can remain. Review error fields, study
@@ -64,13 +65,30 @@ such as `Provider rejected thinking.type=disabled` for a learned rejection.
 The field and value come from the request. See [terminal output](terminal-output.md)
 for the distinction between a summary and a current response.
 
-A received error without a confirmed control now has the outcome
-`received_error`. The minimum reader for these rows is Vectorprobe 0.1.0
-from commit `d99e8de` or later. Earlier builds can report the same package
-version. Once the store contains such a row, those builds cannot read the
-store or import its export. Planning warns and proceeds without learned
-evidence. Reinstall the current build in every environment sharing the
-store before switching between them. Keep the existing data.
+New records use version 2. Their private `attempt` fields keep the dispatch
+time, transport start and latency when known, revision, retry linkage,
+language, UTF-8 lengths, prompt and system digest, serving evidence, delivery
+and actual outcome. A control rejection can therefore have capability
+outcome `rejected` and attempt outcome `received_error`.
+
+- Input includes cache reads and writes. The ordinary billable component
+  and cache tariff classes are separate. Output includes the verified
+  reasoning portion. Adding reasoning again would double count it.
+- Search counts retain the unit and receipt paths. An explicit zero differs
+  from non-use inferred from a complete response. Partial counts, conflicts
+  and Gemini's distinct visible web queries stay outside confirmed counts.
+  For OpenRouter, the executed engine determines whether a count represents
+  Exa invocations or native units. Limits and returned URLs cannot establish
+  the number of billed extra results.
+- Settled USD retains the original decimal amount. The charge kind separates
+  provider-reported totals from calculations at saved prices. A proven
+  uncharged attempt retains its zero, exposure state and billing reason.
+  An open exposure has no settled amount even when a subtotal is known.
+
+The current reader accepts both versions. Update every installation sharing
+the private store before writing version 2 records. A version 1 reader can
+warn and plan without learned evidence when it encounters the newer format.
+Keep the existing data.
 
 A newline completes each record. After an interruption, planning reads the
 complete records and ignores the unfinished tail. The next append, removal
@@ -80,8 +98,11 @@ Damage to a completed record stops the read and leaves the file intact.
 
 Manual observations and corrections stay in [study journals and exports](manual-observations.md).
 The shared store skips legacy GUI rows when reading, importing or exporting
-observations. Fixture responses, requests with uncertain delivery, held cells
-and study exclusions add no observations.
+observations. Fixtures, held cells, study exclusions and preparations without
+a dispatch marker add no observations. A marked attempt with missing delivery
+or a transport-confirmed failure to send stays in the private attempt history.
+Only received direct responses enter the setup display, capability decisions
+and learned token estimates.
 A write failure leaves the campaign receipt intact. Vectorprobe warns about
 the missing observation and continues without resending the request.
 
@@ -148,14 +169,16 @@ vectorprobe knowledge import pilot.json
 vectorprobe knowledge forget --provider openai --model example-reasoner
 ```
 
-Export writes all API observations to a new private file outside the application
-home. Keep the exchange file and its parent outside that directory. Use a
-regular file with no links or junctions in its path. Catalog files and
+Export writes the version 1 view of received API evidence to a new private file
+outside the application home. Private attempt fields stay local. Importing
+that view again preserves any local measurements. Keep the exchange file
+and its parent outside that directory. Use a regular file with no links
+or junctions in its path. Catalog files and
 credentials stay on the source machine. Import only files you trust.
 Vectorprobe validates the batch, merges new observations and
 adds the file's SHA-256 digest and import time to their provenance. Repeating
-an import adds no duplicates. Conflicting records for the same receipt and
-time fail the import.
+an import adds no duplicates. Conflicting records for the same study,
+campaign and receipt fail the import, including a change of receipt time.
 
 `forget` permanently removes observations matching every supplied filter.
 Use `--model` alone to match an exact model across providers, or `--all` alone

@@ -7,16 +7,19 @@ from unittest.mock import Mock, patch
 
 from tests.support import ROW, StudyCase, forbid_provider_key_reads
 from tests.support.blueprint_models import DRAFT_MODEL, DRAFT_STUDY, write_draft_prices
-from tests.support.campaigns import Interrupted, interrupt, silent
+from tests.support.campaigns import Interrupted, TestClock, interrupt, records, silent
 from tests.support.reasoning import study_text
 from vectorprobe.auth import protection
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.configuration.schema import StudyError
 from vectorprobe.execution.adapter import fake_transport
+from vectorprobe.execution.campaign import read_campaign
+from vectorprobe.execution.journal import connect
 from vectorprobe.execution.runner import publish, resume
 from vectorprobe.knowledge import ledger
 from vectorprobe.knowledge.evidence import lookup, rebuild
+from vectorprobe.knowledge.observations import attempt_observation
 from vectorprobe.planning.planner import compile_plan
 
 
@@ -152,16 +155,43 @@ class KnowledgeTests(StudyCase):
         self.assertEqual(retry["results"]["calls"], 2)
         self.assertEqual(len(ledger.read()), 5)
 
-    def test_fixture_unknown_and_unsent_attempts_never_enter_history(self):
-        publish(compile_plan(self.study(DRAFT_STUDY + ROW)), fake_transport, silent)
+    def test_dispatch_without_receipt_is_analytics_only(self):
+        fixture = DRAFT_STUDY + ROW + '\n[budget]\nprice_catalog="prices.json"\n'
+        publish(compile_plan(self.study(fixture)), fake_transport, silent)
+        for point in ("after_prepared", "after_dispatch_marker"):
+            plan = compile_plan(self.study(DIRECT + f'key="{point}"\n'))
+            never = Mock(side_effect=AssertionError)
+            with self.assertRaises(Interrupted):
+                publish(plan, fake_transport, silent, dispatch=never, fault=interrupt(point))
+            self.assertFalse(self.file.exists())
+            if point == "after_dispatch_marker":
+                resume(self.path, fake_transport, silent, dispatch=never)
+                resume(self.path, fake_transport, silent, dispatch=never)
+            never.assert_not_called()
         for kind in ("fake", "missing", "unsent"):
             cfg = DIRECT + f'key="{kind}"\n'
             reply = (answer(compile_plan(self.study(cfg)).cells[0].request) | {"transport_mode": "fake"}
                      if kind == "fake" else {"receipt": kind, "transport_mode": "direct"})
             publish(compile_plan(self.study(cfg)), fake_transport, silent, dispatch=Mock(return_value=reply))
-        self.assertFalse(self.file.exists())
+        rows = ledger.read_attempts()
+        marker, missing, unsent = [r["attempt"] for r in rows]
+        self.assertIsNone(marker["latency_seconds"])
+        self.assertIsNone(marker["transport_started_at"])
+        self.assertEqual(marker["delivery"], "missing")
+        self.assertEqual((missing["delivery"], missing["outcome"]), ("missing", "outcome_unknown"))
+        self.assertIsNone(missing["settled_usd"])
+        self.assertEqual((unsent["delivery"], unsent["exposure"], unsent["settled_usd"]),
+                         ("unsent", "uncharged", "0"))
+        self.assertEqual(rows[-1]["cost_kind"], "proven_unsent")
+        self.assertTrue(all(row["outcome"] is None and row["served_route"] is None for row in rows))
+        self.assertEqual(ledger.read(), [])
+        self.assertEqual(rebuild(rows), {})
+        self.assertEqual(self.invoke("knowledge", "show")["observations"], 0)
+        self.assertEqual(self.invoke("knowledge", "export", self.root / "empty.json")["observations"], 0)
+        self.assertEqual(ledger.forget("openai", DRAFT_MODEL), 3)
+        self.assertEqual(ledger.read_attempts(), [])
 
-    def test_recovery_records_the_durable_receipt_once(self):
+    def test_attempt_observation_replays_once(self):
         plan = compile_plan(self.study(DIRECT))
         send = Mock(return_value=answer(plan.cells[0].request))
         with self.assertRaises(Interrupted):
@@ -174,7 +204,75 @@ class KnowledgeTests(StudyCase):
         resume(self.path, fake_transport, silent, dispatch=send)
         self.assertEqual(self.file.read_bytes(), original)
         self.assertEqual(len(ledger.read()), 1)
+        row, = ledger.read_attempts()
+        self.assertEqual(row["version"], 2)
+        self.assertEqual(ledger.append([row]), 0)
+        with self.assertRaisesRegex(StudyError, "Conflicting"):
+            ledger.append([row | {"observed_at": "2020-01-01T00:00:00Z"}])
+        self.assertEqual(self.file.read_bytes(), original)
         send.assert_called_once()
+
+    def test_retry_attempts_keep_their_own_outcome_time_and_identity(self):
+        cfg = DIRECT + "[operations]\nmax_attempts=2\n"
+        plan = compile_plan(self.study(cfg))
+        rejection = reject({"code": "rate_limit_exceeded"}, status=429)
+        rejection["billing_evidence"] = {"kind": "measured_unbilled", "scope": "entire attempt"}
+        send = Mock(side_effect=[rejection, answer(plan.cells[0].request)])
+        publish(plan, fake_transport, silent, clock=TestClock(), dispatch=send)
+        first, second = ledger.read_attempts()
+        before, after = first["attempt"], second["attempt"]
+        self.assertEqual((before["ordinal"], after["ordinal"], after["reason"]), (1, 2, "retry"))
+        self.assertEqual(before["job_id"], after["job_id"])
+        self.assertNotEqual(first["receipt"], second["receipt"])
+        self.assertEqual(after["previous_attempt_id"], first["receipt"])
+        self.assertEqual((before["outcome"], before["error_class"]), ("received_error", "transient"))
+        self.assertEqual((first["outcome"], second["outcome"]), ("received_error", "accepted"))
+        self.assertEqual((before["settled_usd"], before["exposure"]), ("0", "uncharged"))
+        self.assertEqual((after["outcome"], after["charge_kind"]), ("answered", "calculated"))
+        self.assertEqual(after["wait_seconds"], 1.25)
+        self.assertLess(before["dispatched_at"], after["dispatched_at"])
+        self.assertEqual((after["latency_seconds"], after["pricing_revision"], after["active_revision"]), (0, 1, 1))
+        self.assertEqual((after["language"], after["prompt_bytes"], after["system_bytes"]),
+                         ("en", len("Where do leaves emerge?"), 0))
+        self.assertEqual(before["prompt_digest"], after["prompt_digest"])
+
+    def test_private_measurements_survive_exchange_replay_and_legacy_upgrade(self):
+        self.write(DIRECT)
+        self.invoke("run", self.path, dispatch=lambda req, *_a, **_k: answer(req))
+        row, = ledger.read_attempts()
+        path = self.root / "exchange.json"
+        self.assertEqual(ledger.export_file(path), 1)
+        exchange = json.loads(path.read_bytes())
+        legacy, = exchange["observations"]
+        self.assertEqual(legacy["version"], 1)
+        self.assertNotIn("attempt", legacy)
+        self.assertEqual(ledger.import_file(path), 0)
+        self.assertEqual(ledger.read_attempts(), [row])
+        ledger.forget(None, None)
+        self.assertEqual(ledger.import_file(path), 1)
+        imported, = ledger.read()
+        self.assertTrue(imported["imports"])
+        self.assertEqual(ledger.read_attempts(), [])
+        self.assertEqual(ledger.append([row]), 1)
+        self.assertEqual(ledger.read(), [imported])
+        self.assertEqual(ledger.read_attempts(), [row | {"imports": imported["imports"]}])
+        other = legacy | {"receipt": "d" * 64, "model": "earlier"}
+        self.assertEqual(ledger.append([other]), 1)
+        self.assertEqual([json.loads(line)["version"] for line in self.file.read_bytes().splitlines()], [2, 1])
+        self.assertEqual(self.invoke("knowledge", "show")["observations"], 2)
+        self.assertEqual(ledger.forget("openai", "earlier"), 1)
+        self.assertEqual(ledger.read_attempts(), [row | {"imports": imported["imports"]}])
+        exchange["observations"] = [row]
+        path.write_text(json.dumps(exchange), "utf-8")
+        with self.assertRaises(StudyError):
+            ledger.import_file(path)
+        original = self.file.read_bytes()
+        for bad in ({"prompt": "private"}, {"latency_seconds": float("inf")}, {"ordinal": True},
+                    {"search": row["attempt"]["search"] | {"paths": ["private data"]}},
+                    {"tokens": row["attempt"]["tokens"] | {"reasoning": 100}}):
+            with self.subTest(bad=bad), self.assertRaises(StudyError):
+                ledger.append([row | {"attempt": row["attempt"] | bad}])
+        self.assertEqual(self.file.read_bytes(), original)
 
     def test_policy_errors_and_prompt_echoes_do_not_teach_a_control(self):
         self.write(DIRECT)
@@ -273,6 +371,22 @@ class KnowledgeTests(StudyCase):
         self.assertEqual(counts, {"answered": 1})
         self.assertIn("receipt saved in campaign", err.getvalue())
         self.assertNotIn("private path", err.getvalue())
+        receipt, = records(plan.study.output / plan.run_id, "attempts.jsonl")
+        self.assertEqual((receipt["state"], receipt["status"]), ("finished", "answered"))
+        self.assertTrue(receipt["raw_response"])
+        self.assertEqual(ledger.read_attempts(), [])
+        with connect(plan.study.output / plan.run_id, readonly=True) as db:
+            campaign = read_campaign(db, plan.run_id)
+            record = db.execute("""SELECT a.*, e.accounting, e.cost_usd, e.state AS exposure, e.pricing_revision
+                                   FROM attempts a JOIN exposures e USING(attempt_id)""").fetchone()
+            row = attempt_observation(
+                campaign.manifest["study_id"], campaign.jobs[record["job_id"]], record,
+                json.loads(record["observation"]), json.loads(record["outcome"]),
+                json.loads(record["accounting"]), record["cost_usd"], mode=campaign.manifest["transport_mode"],
+                exposure=record["exposure"], pricing_revision=record["pricing_revision"],
+            )
+        self.assertEqual(ledger.append([row]), 1)
+        self.assertEqual(ledger.read_attempts()[0]["receipt"], receipt["attempt_id"])
         resume(self.path, fake_transport, silent, dispatch=send)
         send.assert_called_once()
 

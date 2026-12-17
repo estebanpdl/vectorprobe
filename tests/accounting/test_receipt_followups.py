@@ -2,11 +2,14 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 from decimal import Decimal
 import io
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
 from vectorprobe.execution.journal import connect
+from vectorprobe.knowledge import ledger
+from vectorprobe.knowledge.observations import attempt_observation, canonical
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.accounting.pricing import BUILTIN, load_catalog, quote, snapshot
 from vectorprobe.evidence.evidence import successful
@@ -16,15 +19,179 @@ from vectorprobe.execution.runner import publish
 from vectorprobe.configuration.schema import StudyError
 from vectorprobe.accounting.usage import account
 from tests.support import StudyCase
+from tests.support.blueprint_models import MODELS as SAMPLE_MODELS
 from tests.support.campaigns import original_records, records, silent
-from tests.support.openrouter import BEAM, NEBIUS, SKY
-from tests.support.providers import KEYS, MODELS, http_body, target
+from tests.support.openrouter import BEAM, NEBIUS, SKY, endpoint
+from tests.support.providers import BODIES, KEYS, MODELS, PROMPT, SYSTEM, http_body, request, target
 from tests.support.studies import MATRIX
 
 
 BEAM_MATRIX = MATRIX.replace(MODELS["openrouter"], BEAM).replace("mistral/zdr", NEBIUS).replace(
     "[providers.openrouter]", "[providers.openrouter]\nzdr=true")
 ALIAS = BEAM + "-20261016"
+
+
+class AttemptMeasurementTests(StudyCase):
+    def project(self, provider, body, *, req=None, **overrides):
+        if req is None:
+            if provider in ("xai", "mistral"):
+                req = target(provider, True, model=SAMPLE_MODELS[provider], route=None)
+            else:
+                req = request(provider, web_search=True, wire={})
+        admission = SimpleNamespace(run_id="a" * 64, language="es",
+                                    coordinate=SimpleNamespace(query_id="private-id", repetition_index=1))
+        job = SimpleNamespace(cell=SimpleNamespace(request=req, admission=admission))
+        marker = dict(attempt_id="b" * 64, job_id="c" * 64, adapter=provider + "-direct/1", ordinal=1,
+                      reason="initial", resend_of_attempt_id=None, active_revision=2, state="finished",
+                      dispatched_at=100, transport_started_at=101, observed_at=101.125, latency_seconds=0.125,
+                      wait_seconds=0.125)
+        observed = dict(delivery="received", sdk_receipt={"transport_mode": "direct", "raw_request": req["wire"]},
+                        body=body, reported_charge=reported_charge(provider, body))
+        result = successful(provider, body, True, request=req)
+        state, cost, accounting = account(req, {}, observed, result, **overrides)
+        row = attempt_observation("sample", job, marker, observed, result, accounting, cost,
+                                  mode="direct", exposure=state, pricing_revision=3)
+        ledger._validate(row)
+        for private in (PROMPT.strip(), SYSTEM.strip(), "private-id", "hidden-query", "onetwo", "raw_request"):
+            self.assertNotIn(private, canonical(row))
+        item = row["attempt"]
+        self.assertEqual((item["prompt_bytes"], item["system_bytes"]), (len(PROMPT.encode()), len(SYSTEM.encode())))
+        self.assertEqual((item["active_revision"], item["pricing_revision"], item["latency_seconds"]), (2, 3, 0.125))
+        return row
+
+    def test_attempt_observation_preserves_missingness_and_units(self):
+        usage = dict(input_tokens=9, output_tokens=12, cache_creation_input_tokens=10,
+                     cache_creation={"ephemeral_5m_input_tokens": 7, "ephemeral_1h_input_tokens": 3},
+                     cache_read_input_tokens=11, output_tokens_details={"thinking_tokens": 4})
+        body = BODIES["anthropic"] | {"usage": usage}
+        item = self.project("anthropic", body)["attempt"]
+        tokens = item["tokens"]
+        self.assertEqual([tokens[k] for k in ("input", "billable_input", "cached_input", "write_short", "write_long")],
+                         [30, 9, 11, 7, 3])
+        self.assertEqual((tokens["output"], tokens["reasoning"], tokens["non_reasoning_output"]), (12, 4, 8))
+        self.assertEqual((item["search"]["basis"], item["search"]["count"]), ("non_use", 0))
+        body["stop_reason"] = "max_tokens"
+        search = self.project("anthropic", body)["attempt"]["search"]
+        self.assertEqual((search["basis"], search["count"]), ("unknown", None))
+        usage["server_tool_use"] = {"web_search_requests": 0}
+        search = self.project("anthropic", body)["attempt"]["search"]
+        self.assertEqual((search["basis"], search["count"]), ("reported", 0))
+        self.assertEqual(search["paths"], ["$.usage.server_tool_use.web_search_requests"])
+        body["content"] = [{"type": "server_tool_use", "name": "web_search", "input": {"query": "hidden-query"}}]
+        search = self.project("anthropic", body)["attempt"]["search"]
+        self.assertEqual((search["basis"], search["reported_count"], search["count"]), ("conflict", 0, None))
+        body["content"].append({"type": "web_search_tool_result",
+                                "content": {"type": "web_search_tool_result_error"}})
+        search = self.project("anthropic", body)["attempt"]["search"]
+        self.assertEqual((search["observed"], search["basis"], search["count"]), ("failed", "reported", 0))
+
+    def test_completed_search_actions_and_partial_evidence(self):
+        def action(key, kind, status="completed"):
+            return dict(type="web_search_call", id=key, status=status, action={"type": kind, "query": "hidden-query"})
+        actions = [action("s", "search"), action("s", "search"), action("p", "open_page"), action("f", "find_in_page")]
+        body = BODIES["openai"] | {"output": actions}
+        item = self.project("openai", body)["attempt"]
+        self.assertEqual(item["served_model"], "returned-alias")
+        self.assertEqual((item["search"]["basis"], item["search"]["count"]), ("actions", 1))
+        actions.append(action("x", "search", "in_progress"))
+        partial = self.project("openai", body)["attempt"]["search"]
+        self.assertEqual((partial["basis"], partial["count"], partial["partial_count"]), ("partial", None, 1))
+        cite = {"type": "message", "content": [{"type": "output_text", "text": "answer",
+                                               "annotations": [{"type": "url_citation", "url": "https://example.org"}]}]}
+        for output in ([cite], actions[2:4], actions[-1:], [action(None, "search")]):
+            with self.subTest(output=output):
+                search = self.project("openai", body | {"output": output})["attempt"]["search"]
+                self.assertIsNone(search["count"])
+
+    def test_cache_defaults_are_not_reported_counters(self):
+        body = BODIES["openai"]
+        tokens = self.project("openai", body)["attempt"]["tokens"]
+        self.assertIsNone(tokens["cached_input"])
+        self.assertIsNone(tokens["cache_write"])
+        split = dict(cached_tokens=0, cache_write_tokens=6,
+                     cache_write_tokens_details=dict(ttl_30m_tokens=2, ttl_12h_tokens=4))
+        usage = body["usage"] | {"input_tokens_details": split}
+        tokens = self.project("openai", body | {"usage": usage})["attempt"]["tokens"]
+        self.assertEqual([tokens[k] for k in ("input", "billable_input", "cached_input", "cache_write",
+                                              "write_short", "write_long")], [10, 4, 0, 6, 2, 4])
+
+    def test_grounding_proxy_excludes_images_and_preserves_token_parts(self):
+        usage = dict(promptTokenCount=12, toolUsePromptTokenCount=4, candidatesTokenCount=6,
+                     thoughtsTokenCount=8, totalTokenCount=30)
+        meta = {"webSearchQueries": ["one", "one", "hidden-query", " "], "imageSearchQueries": ["two"]}
+        body = BODIES["gemini"] | {"usageMetadata": usage, "candidates": [{"groundingMetadata": meta}]}
+        item = self.project("gemini", body)["attempt"]
+        self.assertEqual(item["served_version"], "returned-revision")
+        self.assertEqual([item["tokens"][k] for k in ("input", "prompt", "tool_prompt", "candidates", "thoughts",
+                                                     "output", "reasoning", "non_reasoning_output")],
+                         [16, 12, 4, 6, 8, 14, 8, 6])
+        search = item["search"]
+        self.assertEqual((search["basis"], search["proxy_count"], search["count"]), ("proxy", 2, None))
+        self.assertEqual(search["paths"][0], "$.candidates[0].groundingMetadata.webSearchQueries[0]")
+        del meta["webSearchQueries"]
+        self.assertIsNone(self.project("gemini", body)["attempt"]["search"]["proxy_count"])
+
+    def test_web_tool_category_is_separate_from_completion_and_reported_charge(self):
+        tool = "SERVER_SIDE_TOOL_WEB_SEARCH"
+        usage = dict(prompt_tokens=10, completion_tokens=5, reasoning_tokens=3, cost_in_usd_ticks="1234567",
+                     server_side_tools_used=[tool, "SERVER_SIDE_TOOL_X_SEARCH", tool])
+        for total, expected in ((18, (8, 3, 5)), (15, (5, 3, 2)), (14, (None, None, None)), (None, (None, None, None))):
+            with self.subTest(total=total):
+                item = self.project("xai", {"usage": usage | {"total_tokens": total}})["attempt"]
+                tokens, search = item["tokens"], item["search"]
+                self.assertEqual((tokens["output"], tokens["reasoning"], tokens["non_reasoning_output"]), expected)
+                self.assertEqual((search["unit"], search["count"]), (tool, 2))
+                self.assertEqual((item["charge_kind"], item["settled_usd"]), ("provider_reported", "0.0001234567"))
+        del usage["server_side_tools_used"]
+        self.assertIsNone(self.project("xai", {"usage": usage})["attempt"]["search"]["count"])
+        for tools, expected in (([], 0), ([None], None)):
+            usage["server_side_tools_used"] = tools
+            self.assertEqual(self.project("xai", {"usage": usage})["attempt"]["search"]["count"], expected)
+
+    def test_mistral_cache_and_connector_are_independently_nullable(self):
+        body = http_body("mistral")
+        body["outputs"][-1]["model"] = SAMPLE_MODELS["mistral"]
+        item = self.project("mistral", body)["attempt"]
+        self.assertEqual((item["tokens"]["input"], item["tokens"]["cached_input"]), (20, None))
+        self.assertEqual((item["search"]["count"], item["search"]["tool_charge_usd"]), (1, None))
+        self.assertEqual((item["charge_kind"], item["settled_usd"]), ("unpriced", None))
+        self.assertIsNotNone(item["known_subtotal_usd"])
+        del body["usage"]["connectors"]
+        evidence = {"connector_charge_usd": {"value": "0.0010"}, "cached_input_tokens": {"value": 0}}
+        item = self.project("mistral", body, mistral_billing=evidence)["attempt"]
+        self.assertEqual((item["tokens"]["cached_input"], item["tokens"]["billable_input"]), (0, 20))
+        self.assertEqual((item["search"]["count"], item["search"]["tool_charge_usd"]), (None, "0.0010"))
+
+    def test_gateway_counter_engine_and_tool_charge_need_separate_evidence(self):
+        facts = endpoint("willow/primary", "Willow", model=SAMPLE_MODELS["openrouter"])
+        req = target("openrouter", True, model=facts["model"], route=facts["tag"],
+                     gateway_endpoint=facts, search_options={"max_results": 20})
+        body = http_body("openrouter", model=req["model"], upstream="Willow")
+        body["openrouter_metadata"]["endpoints"]["available"][0]["tag"] = req["route"]
+        for engine in ("exa", "native", None):
+            with self.subTest(engine=engine):
+                data = {"executed_engines": {"openrouter:web_search": [engine]}}
+                body["openrouter_metadata"]["pipeline"] = [{"data": data}]
+                row = self.project("openrouter", body, req=req)
+                self.assertEqual(row["served_route"], req["route"])
+                search = row["attempt"]["search"]
+                self.assertEqual((search["count"], search["engine"]), (1, engine))
+                self.assertEqual(search["exa_invocations"], 1 if engine == "exa" else None)
+                self.assertEqual(search["native_units"], 1 if engine == "native" else None)
+                self.assertIsNone(search["billed_extra_results"])
+        del body["usage"]["server_tool_use_details"]
+        item = self.project("openrouter", body, req=req)["attempt"]
+        self.assertEqual((item["charge_kind"], item["settled_usd"]), ("provider_reported", "0.007005"))
+        self.assertEqual((item["search"]["count"], item["search"]["tool_charge_usd"]), (None, None))
+        body["usage"]["server_tool_use_details"] = {"web_search_requests": 0}
+        search = self.project("openrouter", body, req=req)["attempt"]["search"]
+        self.assertEqual((search["basis"], search["count"]), ("conflict", None))
+        body["usage"]["server_tool_use_details"]["web_search_requests"] = 1
+        body["usage"]["cost_details"] = {"server_tool_cost": "0.0070"}
+        body["openrouter_metadata"]["pipeline"][0]["data"]["executed_engines"]["openrouter:web_search"] = ["exa", "native"]
+        search = self.project("openrouter", body, req=req)["attempt"]["search"]
+        self.assertEqual((search["basis"], search["engine"], search["count"]), ("conflict", None, None))
+        self.assertEqual((search["reported_count"], search["tool_charge_usd"]), (1, "0.0070"))
 
 
 class ReceiptTests(StudyCase):

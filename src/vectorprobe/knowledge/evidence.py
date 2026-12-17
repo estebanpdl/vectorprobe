@@ -59,7 +59,7 @@ def _group(rows):
 def rebuild(rows):
     groups = defaultdict(list)
     for row in rows:
-        if row["kind"] != "api":
+        if row["kind"] != "api" or row["outcome"] is None:
             continue
         key = {name: row[name] for name in _SCOPE}
         if row["provider"] == "openrouter" and row["outcome"] == "accepted":
