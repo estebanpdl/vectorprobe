@@ -337,6 +337,41 @@ component in the eligible population suppresses the full estimate and
 interval, even if a particular seed misses the affected receipt. The quote's
 limit diagnostics and spending ceiling remain independent of these draws.
 
+### Historical reconstruction
+
+The offline backtest uses in-memory copies of marked dispatches. It does
+not read or update the knowledge store, campaigns or frozen forecasts.
+Its results are labelled `historical_reconstruction`.
+
+1. Wrap each private observation in `accounting.backtest_folds.Observation`.
+   Include the time a corrected version became available and a prompt family
+   key if related prompts have different digests. Keep earlier versions.
+   Call `split` with the held campaign and any related campaign IDs. The
+   cutoff is its first dispatch in UTC. Training requires both the dispatch
+   and its evidence strictly before that instant. Copies count once.
+   Set `exclude_families=True` to remove the held prompt families as well.
+2. Pass the split, the launch catalog and a mapping from first receipt ID to
+   `Launch(request, prices)` to `accounting.forecast_backtest.compare`. Use
+   the saved price snapshot. A missing first selection or snapshot stays
+   unavailable. Supply a `SampleSource` only with verified provenance for
+   the dated search sample. An excluded sample is removed for all methods.
+3. The baseline uses the exact-control output median and the original quote.
+   The other methods draw the same whole receipts. One uses measured input
+   directly and the other applies the calibrated base and search residual.
+   Both keep the same fallback when a joint pool cannot qualify.
+4. Use `accounting.backtest_metrics.report` for run, provider, evidence and
+   search-arm scores. Use `common_scores` to restrict threshold comparisons
+   to jobs with complete prices across all variants. Add retries to their
+   original job. An unknown charge keeps the entire job out of cost scores.
+   A measured input can still contribute to the input error.
+
+Signed error is forecast minus settled USD. Relative error requires a
+positive denominator. Each measured interval contributes one inclusion
+test per matched job. Points do not supply intervals. A zero denominator
+gives a null percentage. The separate matched-total interval sums the
+same draw index across jobs and labels any fixed points. Shared prompts
+and repeated cells do not establish independent campaign coverage.
+
 ## Share or remove observations
 
 ```sh
