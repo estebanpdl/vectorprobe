@@ -261,6 +261,10 @@ in `reasoning_text` on the off arm, separate from the answer. The reader
 labels them **Updates between tool calls**. For older exports, check
 `reasoning_controls_sent` because these blocks could be labeled `summary`.
 
+On Sonnet 5.5 off rows with `reasoning_kind = between_tools`, the export
+flag `reasoning_off_condition_evidence = true` records these updates
+without implying that reasoning was enabled.
+
 The aggregate kind `none` means a parseable response contained no qualifying block. A null kind can also accompany readable text of undetermined completeness. An opaque-only receipt can have a block, a null token count and no readable text. A historical receipt without a reasoning projection has null reasoning measurements. Use only `answer` for final-answer narrative analysis. Trace text and URLs belong to the reasoning evidence.
 
 **Examples of receipt shapes**
