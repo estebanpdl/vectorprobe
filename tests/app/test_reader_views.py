@@ -179,6 +179,26 @@ class ReaderViewTests(TestCase):
         self.assertEqual(app.dataframe[0].value["URL"].tolist(), ["https://example.org/17"])
         self.assertNotIn("Readable reasoning.", [item.value for item in app.markdown])
 
+    def test_take_pills_keep_campaign_punctuation_and_switch_takes(self):
+        from vectorprobe.app.coordinates import take_picker_key
+        from vectorprobe.app.data import coordinate
+
+        trial = self._question_cell("en", "trial", answer="Trial answer.")
+        stable = self._question_cell("en", "stable", hour=1, answer="Stable answer.")
+        write_pair(self.study, "sample-canopy-__trial__", [trial])
+        write_pair(self.study, "sample-stable", [stable])
+
+        app = self._read([str(self.study)])
+        picker = app.pills(key=take_picker_key(coordinate(stable)))
+        self.assertEqual(picker.options, [":green[●] stable", r":green[●] canopy-\_\_trial\_\_"])
+        self.assertIn("Stable answer.", [item.value for item in app.markdown])
+
+        picker.set_value(1)
+        self._run_reader(app)
+        answers = [item.value for item in app.markdown]
+        self.assertIn("Trial answer.", answers)
+        self.assertNotIn("Stable answer.", answers)
+
     def test_link_focuses_exact_route_and_selected_repetition(self):
         from vectorprobe.app.coordinates import cell_link, study_questions
         from vectorprobe.app.data import coordinate, load_study

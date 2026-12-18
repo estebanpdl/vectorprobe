@@ -291,7 +291,7 @@ def _select_take(study_id, coordinate, takes):
         if name_counts[name] > 1:
             name += f" · {index}"
         outcome = OUTCOMES.get(outcome_key(take.cell), OTHER_OUTCOME)
-        labels.append(f"{outcome_mark(outcome)} {name}")
+        labels.append(f"{outcome_mark(outcome)} {inline_text(name)}")
     help_text = "\n\n".join(f"Take {i} · {inline_text(take.campaign)}" for i, take in enumerate(takes, 1))
     index = st.pills("Take", range(len(takes)), default=0, required=True, format_func=labels.__getitem__,
                      key=take_picker_key(coordinate), wrap=True, help=help_text, persist_state="session")
