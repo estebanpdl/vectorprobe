@@ -288,7 +288,7 @@ Schema 15 appends two lists to each cell. `steps` follows the provider's output 
 
 Both lists are null for manual rows and receipts without step evidence. When a receipt has evidence, an empty list means that group is empty. Parquet stores typed lists of records. CSV and XLSX store JSON arrays with the usual [overflow handling](#excel-workbooks). Current `attempts.jsonl` projections carry each attempt's own lists. The cell and `results.jsonl` use only the selected attempt. The nested `attempts` column retains its earlier layout.
 
-Run `vectorprobe export CAMPAIGN_DIRECTORY cells.parquet --latest-schema` to derive both lists from saved responses without sending a request or changing the campaign. The [reader interface](../app/README.md#export-interface) supplies null for these fields in older exports.
+From the study directory, run `vectorprobe export CAMPAIGN_DIRECTORY exports/cells.parquet --latest-schema` to derive both lists from saved responses without sending a request or changing the campaign. The [reader interface](../app/README.md#export-interface) supplies null for these fields in older exports.
 
 | Step field | Meaning |
 | --- | --- |
