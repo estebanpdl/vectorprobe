@@ -17,10 +17,11 @@ class Outcome(NamedTuple):
     label: str
     color: str | None
     severity: int
+    fill: bool = True
 
 
 OUTCOMES = {
-    "answered": Outcome("●", "Supported (answered)", None, 0),
+    "answered": Outcome("●", "Answer returned", "green", 0, fill=False),
     "rejected": Outcome("R", "Rejected", "red", 3),
     "held": Outcome("H", "Held in campaign", "orange", 1),
     "incomplete": Outcome("◐", "Incomplete", "orange", 2),
@@ -58,6 +59,11 @@ def outcome_key(cell: dict) -> str:
     if status == "received_error" and cell.get("rejected_control"):
         return "rejected"
     return status
+
+
+def outcome_mark(outcome: Outcome) -> str:
+    """Render the glyph in its outcome colour beside a label."""
+    return f":{outcome.color}[{outcome.glyph}]" if outcome.color else outcome.glyph
 
 
 def secondary_text(body: str) -> None:

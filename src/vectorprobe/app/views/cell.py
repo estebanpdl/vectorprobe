@@ -1,6 +1,7 @@
 """Render one selected take and the evidence attached to it."""
 
 from collections import Counter
+from collections.abc import Sequence
 from decimal import Decimal
 import json
 from pathlib import PurePosixPath
@@ -11,8 +12,8 @@ import streamlit as st
 from ..coordinates import ModelRoute, take_picker_key
 from ..data import Coordinate, StudyData, Take
 from ..presentation import (
-    NOT_SENT, OTHER_OUTCOME, OUTCOMES, SOURCE_CAVEAT, SOURCE_MARKS, is_visible, outcome_key, recorded_prompt,
-    secondary_text,
+    NOT_SENT, OTHER_OUTCOME, OUTCOMES, SOURCE_CAVEAT, SOURCE_MARKS, is_visible, outcome_key, outcome_mark,
+    recorded_prompt, secondary_text,
 )
 from ..question_source import show_question_source
 from ..text import inline_text, neutralize_markdown
@@ -93,6 +94,18 @@ def _search_link(url: str, *, label: str | None = None) -> str:
     return f"[{literal}](<{destination}>)"
 
 
+def _show_queries(queries: Sequence[str]) -> None:
+    if not queries:
+        return
+    # Keep Streamlit's list indentation handling outside the continued code span.
+    hard_break = "\\\n  &#8203;"
+    items = []
+    for query in queries:
+        lines = re.split(r"\r\n?|\n", query)
+        items.append("- " + hard_break.join(inline_text(line, verbatim=True) for line in lines))
+    st.markdown("\n".join(items))
+
+
 def _search_queries(cell, key):
     queries = []
     links = []
@@ -100,7 +113,7 @@ def _search_queries(cell, key):
         if not isinstance(record, dict):
             continue
         text = record.get("query")
-        if isinstance(text, str) and text.strip():
+        if isinstance(text, str):
             queries.append(text)
         url = record.get("url")
         if isinstance(url, str) and url.strip():
@@ -108,8 +121,7 @@ def _search_queries(cell, key):
     if queries:
         with st.container(key=f"search-queries-{key}"):
             st.markdown("**Searched for**")
-            # st.text dedents and strips the provider's original whitespace.
-            st.code("\n".join(queries), language=None, wrap_lines=True)
+            _show_queries(queries)
             if links:
                 st.markdown("**Search links**")
                 st.markdown("\n".join(f"- {_search_link(url)}" for url in links))
@@ -241,7 +253,7 @@ def show_error(cell: dict, *, key: str) -> None:
 
 
 def _gap(cell, label, key):
-    st.markdown(f"**{inline_text(label)}**")
+    st.markdown(f"**{label}**")
     status = cell["status"]
     if status == "received_error":
         show_error(cell, key=key)
@@ -278,8 +290,8 @@ def _select_take(study_id, coordinate, takes):
     for index, (take, name) in enumerate(zip(takes, names), 1):
         if name_counts[name] > 1:
             name += f" · {index}"
-        glyph = OUTCOMES.get(outcome_key(take.cell), OTHER_OUTCOME).glyph
-        labels.append(f"{glyph} {name}")
+        outcome = OUTCOMES.get(outcome_key(take.cell), OTHER_OUTCOME)
+        labels.append(f"{outcome_mark(outcome)} {name}")
     help_text = "\n\n".join(f"Take {i} · {inline_text(take.campaign)}" for i, take in enumerate(takes, 1))
     index = st.pills("Take", range(len(takes)), default=0, required=True, format_func=labels.__getitem__,
                      key=take_picker_key(coordinate), wrap=True, help=help_text, persist_state="session")
@@ -321,7 +333,9 @@ def show_cell(
 
     status = outcome_key(cell)
     outcome = OUTCOMES.get(status, OTHER_OUTCOME)
-    label = f"{outcome.glyph} {outcome.label}" + (f" · {status}" if status not in OUTCOMES else "")
+    label = f"{outcome_mark(outcome)} {inline_text(outcome.label)}"
+    if status not in OUTCOMES:
+        label += f" · {inline_text(status)}"
     if status == "answered" and (answer := cell.get("answer")):
         with st.container(border=True, key=f"answer-{key}"):
             st.markdown(neutralize_markdown(answer))

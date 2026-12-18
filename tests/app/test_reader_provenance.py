@@ -86,7 +86,7 @@ class ReaderProvenanceTests(TestCase):
     def test_pending_cell_shows_source_details(self):
         app = self._read("pending", question=f"neutral · EN {self.edited}")
         markdown = _markdown(app)
-        self.assertIn("**○ Other outcome · pending**", markdown)
+        self.assertIn("**:gray[○] Other outcome · pending**", markdown)
         self.assertIn(f"Drafting model · openai / {DRAFTER}", markdown)
         self.assertEqual(len(_source_cards(app)), 1)
 

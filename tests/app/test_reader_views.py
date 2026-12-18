@@ -422,7 +422,7 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         write_pair(self.study, "study-excluded", [row])
         app = self._read([str(self.study)])
         self.assertIn("1 skipped by study", self._count_line(app))
-        self.assertIn("**– Skipped by study**", [item.value for item in app.markdown])
+        self.assertIn("**:gray[–] Skipped by study**", [item.value for item in app.markdown])
         self.assertIn("Attempts · 0", [item.value for item in app.text])
 
     def test_first_admission_sets_question_language_and_route_defaults(self):
@@ -437,7 +437,7 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         self.assertTrue(app.selectbox(key="question").value.startswith("study-topic"))
         self.assertEqual(app.selectbox(key="model").value, "openrouter:z/model@sample/fp8")
         self.assertEqual(self._headings(app), ["Spanish", "English"])
-        self.assertTrue(any(item.value == "**– Not sent · unsupported**" for item in app.markdown))
+        self.assertTrue(any(item.value == "**:gray[–] Not sent · unsupported**" for item in app.markdown))
 
     def test_deep_link_overrides_defaults_and_invalid_values_fall_back(self):
         from vectorprobe.app.coordinates import study_questions
