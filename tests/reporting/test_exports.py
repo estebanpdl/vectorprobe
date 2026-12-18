@@ -166,15 +166,19 @@ class SearchQueryExportTests(StudyCase):
         self.assertEqual(raw["$.output[0]"], attempt["raw_response"]["output"][0])
         original = image(directory)
         default, latest, study = [self.root / f"{name}.parquet" for name in ("default", "latest", "study")]
+        toml, upgraded = self.root / "toml.parquet", self.root / "upgraded.parquet"
         with forbid_provider_key_reads(), redirect_stdout(io.StringIO()):
             export_campaign(directory, default)
             self.assertEqual(main(["export", str(directory), str(latest), "--latest-schema"]), 0)
+            self.assertEqual(main(["export", str(self.path), str(toml)]), 0)
+            self.assertEqual(main(["export", str(self.path), str(upgraded), "--latest-schema"]), 0)
             export_campaign(self.root, study)
         self.assertEqual(image(directory), original)
         saved = pq.read_table(default)
+        self.assertEqual(pq.read_table(toml), saved)
         self.assertEqual(saved.column_names, GOLDEN_HEADER[:-2])
         self.assertEqual(saved["schema_version"].to_pylist(), [12])
-        for path in (latest, study):
+        for path in (latest, upgraded, study):
             current = pq.read_table(path)
             self.assertEqual(current.column_names, GOLDEN_HEADER)
             self.assertEqual(current["schema_version"].to_pylist(), [14])

@@ -57,7 +57,9 @@ In Read, **Searched for** lists every [recorded web query](../docs/export-data-d
 
 Schema 14 shows **Search links** below the queries when Gemini returned matching links. The URLs are plain text. For search-on answers, expand **Raw search data** to inspect formatted JSON by response path. The section starts collapsed and says when the provider reported no search data. The reader treats embedded HTML and URLs as literal text.
 
-New campaigns automatically use the latest export schema, and earlier campaigns keep their saved schema unless you pass `--latest-schema`. The legacy schema 10 migration still exports schema 12 by default. To read the new fields from an earlier campaign, run `vectorprobe export CAMPAIGN_DIRECTORY cells.parquet --latest-schema` and open the resulting pair.
+New campaigns automatically use the latest export schema, and earlier campaigns keep their saved schema unless you pass `--latest-schema`. The legacy schema 10 migration still exports schema 12 by default. A study TOML file selects one dispatch campaign. Passing the study directory combines its campaigns at the latest schema.
+
+To read an older campaign with the new fields, start in the study directory and create `exports/` if needed. Run `vectorprobe export study.toml exports/cells.parquet --latest-schema`, then open the study with `vectorprobe app .`.
 
 For questions from reviewed drafts, expand **Question source** in Read to see the passage, original wording, drafting provider and model. The reader accepts the additional comparison fields in schema 10 and leaves them out of the display. Schema 11 keeps the identifiers for analysis.
 

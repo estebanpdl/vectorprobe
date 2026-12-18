@@ -1,9 +1,21 @@
 import json
 from unittest import TestCase
 
+from google.protobuf.json_format import MessageToDict
+from xai_sdk.proto import chat_pb2
+
+from vectorprobe.evidence.redaction import MASK
 from vectorprobe.evidence.search_audit import reported_search_raw
 from vectorprobe.evidence.search_evidence import reported_search_queries
 from tests.support.search import anthropic_response, gemini_response, openai_response
+
+
+def _xai_receipt(calls, *results):
+    outputs = [{"message": {"role": "ROLE_ASSISTANT", "tool_calls": calls}}]
+    for refs, content in results:
+        outputs.append({"message": {"role": "ROLE_TOOL", "tool_calls": refs, "content": content}})
+    receipt = chat_pb2.GetChatCompletionResponse(outputs=outputs)
+    return MessageToDict(receipt, preserving_proto_field_name=True)
 
 
 class SearchAuditTests(TestCase):
@@ -80,6 +92,37 @@ class SearchAuditTests(TestCase):
             **{f"$.output[1].content[{i}].annotations[{j}]": cite
                for i, part in enumerate(output[1]["content"]) for j, cite in enumerate(part["annotations"])},
         })
+
+    def test_xai_only_includes_content_linked_to_web_search(self):
+        search = {"id": "orchard", "type": "TOOL_CALL_TYPE_WEB_SEARCH_TOOL", "function": {"name": "web_search"}}
+        calculator = {"id": "sum", "type": "TOOL_CALL_TYPE_CLIENT_SIDE_TOOL", "function": {"name": "calculator"}}
+        body = _xai_receipt([search, calculator], ([calculator], "four"), ([], "unlinked"), ([search], "tree data"))
+        self.assertEqual(reported_search_raw("xai", body), {
+            "$.outputs[0].message.tool_calls[0]": search,
+            "$.outputs[3].message.tool_calls[0]": search,
+            "$.outputs[3].message.content": "tree data",
+        })
+        by_id = _xai_receipt([search, calculator], ([{"id": "orchard"}], "tree data"))
+        self.assertEqual(reported_search_raw("xai", by_id)["$.outputs[1].message.content"], "tree data")
+
+    def test_xai_calculator_only_has_no_search_data(self):
+        calculator = {"id": "sum", "type": "TOOL_CALL_TYPE_CLIENT_SIDE_TOOL", "function": {"name": "calculator"}}
+        self.assertIsNone(reported_search_raw("xai", _xai_receipt([calculator], ([calculator], "four"))))
+
+    def test_xai_omits_unresolved_and_ambiguous_tool_content(self):
+        search = {"id": "orchard", "type": "TOOL_CALL_TYPE_WEB_SEARCH_TOOL"}
+        other = {"id": "sum", "type": "TOOL_CALL_TYPE_CLIENT_SIDE_TOOL"}
+        for calls, refs in (
+            ([search], [search | {"id": "unknown"}]),
+            ([search], [other | {"id": "orchard"}]),
+            ([search, other], [search, other]),
+            ([search, other | {"id": "orchard"}], [search]),
+            ([search | {"id": ""}], [search | {"id": ""}]),
+            ([search | {"id": MASK}], [search | {"id": MASK}]),
+        ):
+            with self.subTest(calls=calls, refs=refs):
+                raw = reported_search_raw("xai", _xai_receipt(calls, (refs, "ambiguous")))
+                self.assertNotIn("$.outputs[1].message.content", raw)
 
     def test_route_specific_search_evidence_is_path_scoped(self):
         call = {"type": "TOOL_CALL_TYPE_WEB_SEARCH_TOOL", "function": {"arguments": '{"query":"trees"}'}}

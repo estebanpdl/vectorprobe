@@ -6,7 +6,7 @@ Run `vectorprobe export INPUT OUTPUT` with an existing destination directory. Th
 
 | Input | What the export contains |
 | --- | --- |
-| Study TOML **file**, e.g. `study.toml` | One dispatch campaign, located by study ID, run key and output directory. |
+| Study TOML **file**, e.g. `study.toml` | One dispatch campaign, located by study ID, run key and output directory. Pass `--latest-schema` to export an older campaign with the current columns. |
 | Dispatch campaign directory | One API campaign in original admission order. Both dispatch locators keep the saved schema by default, except for the migration from 10 to 12. Use `--latest-schema` for current columns. |
 | Published manual campaign directory under `<output.directory>/manual/<study-digest>/<campaign-id>/` | The batch’s observation revisions and sources, with study-wide manual history used to identify the current revision and calculate coverage. |
 | Study **directory** containing `study.toml` or a single study TOML | All published campaigns for that study ID in its configured output. The current study queries define the manual coverage coordinates and prompt hashes. |
@@ -91,7 +91,7 @@ Later schema 4 writers append `listed_route_precision` after `attempts`. It reco
 
 Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. Schema 8 adds manual observations and coverage. Schema 9 adds instructed GUI settings. Schema 10 appends approved query provenance. Schema 11 retains that provenance and drops the two model comparison flags. Schema 12 adds the runner's rejection and hold references.
 
-Schema 13 appends [recorded web queries](#recorded-web-queries). Schema 14 adds query links and [raw search data](#raw-search-data). New campaigns automatically export at the latest schema, and earlier campaigns keep their saved schema unless you pass `--latest-schema`. The legacy schema 10 migration still exports schema 12 by default. Manual and combined study exports use the latest schema. Admitting a new sourced cell advances an older campaign to the current schema. A compatible addition with search location advances it to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
+Schema 13 appends [recorded web queries](#recorded-web-queries). Schema 14 adds query links and [raw search data](#raw-search-data). New campaigns automatically export at the latest schema, and earlier campaigns keep their saved schema unless you pass `--latest-schema`. The legacy schema 10 migration still exports schema 12 by default. Manual exports and combined study-directory exports use the latest schema. Admitting a new sourced cell advances an older campaign to the current schema. A compatible addition with search location advances it to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
 
 | Schema 6 column | Interpretation |
 | --- | --- |
@@ -276,7 +276,7 @@ Schema 14 appends `search_raw` after `search_queries`. It is JSON text in Parque
 | Anthropic | Web search tool calls, tool results, web citations and `usage.server_tool_use`. |
 | OpenAI | Web search calls, URL citations, returned search tool settings and search usage. |
 | Gemini | Each candidate's `groundingMetadata`, including `searchEntryPoint.renderedContent` as a string. Unmatched chips remain in that string. Support offsets and chunk indices remain, while `groundingSupports[].segment.text` is omitted because it repeats the answer. |
-| xAI | Web search settings and calls, tool output, server-side tool usage and citations. |
+| xAI | Web search settings and calls, server-side search usage and citations. Tool content is included only when its single call ID uniquely matches an assistant web search call in the same response. |
 | Mistral | Search executions, tool references and the web search connector count. |
 | OpenRouter | Search actions and results, URL annotations, search tool and engine entries and the web search count. |
 
