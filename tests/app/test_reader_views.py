@@ -217,6 +217,32 @@ class ReaderViewTests(TestCase):
         self.assertTrue(any(note.startswith("Repetition 3") for note in notes))
         self.assertIn(gap["reason"], [item.value for item in app.text])
 
+    def test_read_resolves_repetition_query_values(self):
+        write_pair(self.study, "study-repetitions", [
+            cell(job="first", repetition_index=1),
+            cell(job="second", repetition_index=2),
+        ])
+        for query_value, expected in (
+            ("2", [2]), ("99", [1]), ("unknown", [1]), (["1", "2"], [1, 2]), ("", []),
+        ):
+            with self.subTest(query_value=query_value):
+                app = self._read([str(self.study)], {"rep": query_value})
+                self.assertEqual(app.pills(key="rep").value, expected)
+
+    def test_read_resets_stale_repetition_state_before_binding(self):
+        from streamlit.testing.v1 import AppTest
+
+        write_pair(self.study, "study-repetitions", [
+            cell(job="first", repetition_index=1),
+            cell(job="second", repetition_index=2),
+        ])
+        for stale_value, expected in ((2, [1]), ("2", [1]), ([99], [1]), ([2, 99], [2])):
+            with self.subTest(stale_value=stale_value):
+                app = AppTest.from_file(str(APP / "reader.py"))
+                app.session_state["rep"] = stale_value
+                self._run_reader(app)
+                self.assertEqual(app.pills(key="rep").value, expected)
+
     def test_read_shows_reported_error_shapes_and_field_sources(self):
         from vectorprobe.evidence.provider_errors import ERROR_FIELDS
 

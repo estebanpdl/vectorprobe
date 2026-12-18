@@ -15,6 +15,7 @@ from urllib.request import ProxyHandler, build_opener
 from zipfile import ZipFile
 
 from tests.network_guard import sitecustomize
+from tests.support import ROOT
 from tests.support.packaging import build_wheel, copy_project_source
 from tests.support.reader import cell, write_pair
 
@@ -93,14 +94,21 @@ def _reader_session(port: int):
         yield session
 
 
-def _visit(session, link: str):
+def _visit(session, link: str, *, page_hash: str = "", selection: tuple[str, list[str]] | None = None):
     from streamlit.proto.BackMsg_pb2 import BackMsg
     from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 
     target = urlsplit(link)
     request = BackMsg()
-    request.rerun_script.page_name = target.path.lstrip("/")
+    if page_hash:
+        request.rerun_script.page_script_hash = page_hash
+    else:
+        request.rerun_script.page_name = target.path.lstrip("/")
     request.rerun_script.query_string = target.query
+    if selection is not None:
+        widget_id, values = selection
+        state = request.rerun_script.widget_states.widgets.add(id=widget_id)
+        state.string_array_value.data.extend(values)
     session.send(request.SerializeToString())
     deadline = monotonic() + 20
     elements = []
@@ -210,3 +218,52 @@ class ReaderRouteTests(TestCase):
                 answers = [item.markdown.body for item in elements if item.HasField("markdown")]
                 self.assertIn("The linked Spanish answer.", answers)
                 self.assertIn("The linked English answer.", answers)
+
+
+@skipUnless(find_spec("streamlit"), "requires the reader extra")
+class ReaderRepetitionNavigationTests(TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.study = Path(folder.name)
+        write_pair(self.study, "study-repetitions", [
+            cell(job="first", repetition_index=1, answer="First repetition answer."),
+            cell(job="second", repetition_index=2, answer="Second repetition answer."),
+        ])
+
+    def test_switches_between_anatomy_and_read_in_one_session(self):
+        with sitecustomize.loopback_tcp(), _serve_reader(ROOT / "src", self.study) as (_, _, port):
+            with _reader_session(port) as session:
+                anatomy = _visit(session, "/anatomy")
+                page_hashes = {
+                    element.page_link.label: element.page_link.page_script_hash
+                    for element in anatomy if element.HasField("page_link")
+                }
+                picker = next(element.button_group for element in anatomy if element.HasField("button_group"))
+                # Include the bound parameter that the browser sends on a pill click and a sidebar link.
+                rep_key = picker.id.split("-", 2)[-1]
+                query = urlencode({rep_key: "2"})
+                anatomy = _visit(session, "/anatomy?" + query, page_hash=page_hashes["Anatomy"],
+                                 selection=(picker.id, ["2"]))
+                self.assertTrue(any("Repetition 2 ·" in element.markdown.body for element in anatomy))
+
+                read = _visit(session, "/?" + query, page_hash=page_hashes["Read"])
+                self.assertIn("First repetition answer.", [element.markdown.body for element in read])
+                read_picker = next(element.button_group for element in read
+                                   if element.HasField("button_group") and element.button_group.label == "Repetitions")
+                read_query = "rep=1&rep=2"
+                read = _visit(session, "/?" + read_query, page_hash=page_hashes["Read"],
+                              selection=(read_picker.id, ["1", "2"]))
+                answers = [element.markdown.body for element in read]
+                self.assertIn("First repetition answer.", answers)
+                self.assertIn("Second repetition answer.", answers)
+
+                anatomy = _visit(session, "/anatomy?" + read_query, page_hash=page_hashes["Anatomy"])
+                self.assertTrue(any("Repetition 2 ·" in element.markdown.body for element in anatomy))
+
+    def test_old_and_current_anatomy_links_select_the_repetition(self):
+        with sitecustomize.loopback_tcp(), _serve_reader(ROOT / "src", self.study) as (_, _, port):
+            for query in ("rep=2", "anatomy-rep=2", "rep=1&anatomy-rep=2"):
+                with self.subTest(query=query), _reader_session(port) as session:
+                    anatomy = _visit(session, "/anatomy?" + query)
+                    self.assertTrue(any("Repetition 2 ·" in element.markdown.body for element in anatomy))

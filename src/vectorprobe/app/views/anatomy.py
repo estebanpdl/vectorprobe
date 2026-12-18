@@ -23,6 +23,7 @@ _PREVIEW_LIMIT = 280
 _ONLY_LINK = re.compile(r"\s*\(?\[[^\]]+\]\(.+\)\)?[.!?]?\s*", re.DOTALL)
 _ENCRYPTED = "The provider returned this reasoning encrypted, without readable text."
 _BIND = {"bind": "query-params"}
+_REPETITION_KEY = "anatomy-rep"
 
 
 def _static_choice(label: str, value: str) -> None:
@@ -53,7 +54,7 @@ def _select_coordinate(question: Question) -> Coordinate:
     with reasoning_column:
         reasoning = _choice("Reasoning", "reasoning", question.reasoning_arms(), display=reasoning_name)
     with rep_column:
-        rep = _choice("Repetition", "rep", question.repetitions())
+        rep = _choice("Repetition", _REPETITION_KEY, question.repetitions())
     return question.coordinate(query, route, search == "on", reasoning, rep)
 
 
@@ -400,6 +401,12 @@ def _show_trace(trace: Trace, coordinate: Coordinate) -> None:
 
 
 def show(study: StudyData, link_to_read) -> None:
+    # Older Anatomy links used the same URL key as Read's multi-select.
+    legacy_rep = st.query_params.pop("rep", None)
+    if legacy_rep is not None and _REPETITION_KEY not in st.query_params:
+        st.query_params[_REPETITION_KEY] = legacy_rep
+        st.rerun()
+
     with st.container(key="anatomy-page", gap="small"):
         st.title("Anatomy")
         secondary_text(

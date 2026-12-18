@@ -127,6 +127,14 @@ def _controls(question: Question, manual_available: bool, manual_linked: bool):
         st.session_state["read-compared-axis"] = axis
         with rep_col:
             repetitions = question.repetitions()
+            # Reject stale state before Streamlit processes it as a multi-select value.
+            selected = st.session_state.get("rep", [])
+            if (
+                not isinstance(selected, list)
+                or any(type(rep) is not int for rep in selected)
+                or (selected and not any(rep in repetitions for rep in selected))
+            ):
+                st.session_state.pop("rep", None)
             label = "API repetitions" if axis == "manual" else "Repetitions"
             reps = st.pills(label, repetitions, default=[repetitions[0]], selection_mode="multi",
                             key="rep", **BIND)
