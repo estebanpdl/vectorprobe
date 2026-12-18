@@ -11,9 +11,20 @@ from ..evidence.evidence import response_metadata
 from ..evidence.location_evidence import location_record
 from ..evidence.provider_errors import ERROR_FIELDS, embedded_policy_rejection, reported_error_fields
 from ..evidence.route_evidence import executed_engines, gateway_mismatches, gateway_route, serving_evidence
+from ..evidence.search_audit import reported_search_raw
 from ..evidence.search_evidence import reported_search_queries, search_evidence, search_record
 from ..evidence.reasoning_evidence import reasoning_record
 from ..accounting.spend import outstanding
+
+
+def search_fields(provider, body, version):
+    """Apply the same receipt projection to journal attempts and older JSONL pairs."""
+    if version < 13:
+        return {}
+    fields = {"search_queries": reported_search_queries(provider, body, include_urls=version >= 14)}
+    if version >= 14:
+        fields["search_raw"] = reported_search_raw(provider, body)
+    return fields
 
 
 def results_path(plan):
@@ -121,7 +132,7 @@ def _attempt_record(row, job, mode, dispatch_order=None, *, version, legacy_loca
         "price_snapshot": json.loads(row["price_snapshot"]) if row["price_snapshot"] else None,
         "accounting": accounting, "cost_kind": cost_kind,
         "search": search,
-        **({"search_queries": reported_search_queries(job.provider, body)} if version >= 13 else {}),
+        **search_fields(job.provider, body, version),
         **(location_record(request, raw_request, body, observation.get("delivery"), search,
                            dispatch_marked=row["dispatched_at"] is not None, legacy_campaign=legacy_location)
            if version >= 6 else {}),
@@ -196,6 +207,7 @@ def _result(campaign, job, attempts, revisions, exposures, version):
         "response_id": metadata.get("response_id"),
         "search": search, **location,
         **({"search_queries": selected.get("search_queries")} if version >= 13 else {}),
+        **({"search_raw": selected.get("search_raw")} if version >= 14 else {}),
         "scheduled_at": timestamp(job.scheduled_at), "started_at": selected.get("transport_started_at"),
         "ended_at": selected.get("ended_at"), "latency_seconds": selected.get("latency_seconds"),
         "provider_created_at": metadata.get("provider_created_at"), "provider_status": metadata.get("finish_reason"),

@@ -170,9 +170,9 @@ The API export keeps one row per admitted cell, including unfinished work and un
 
 In a study export, each manual observation revision has its own row. Schema 9 records the instructed search and reasoning settings alongside the displayed controls. Join sources by `observation_revision_id` and read them in `rank` order. Use the `manual_coverage` rows to count observed queries per surface. [Manual fields and coverage](docs/export-data-dictionary.md#manual-observations-and-coverage)
 
-New campaigns and study exports use schema 13. The last column, `search_queries`, holds the selected attempt's recorded web queries and their paths in the response. A null means the receipt had no readable query text. Manual rows also leave this field null. See the [export data dictionary](docs/export-data-dictionary.md#recorded-web-queries).
+New campaigns automatically export at the latest schema, and earlier campaigns keep their saved schema unless you pass `--latest-schema`. Schema 14 adds provider-supplied links to `search_queries` and records search evidence by response path in `search_raw`. Manual rows leave both fields null. See the [export data dictionary](docs/export-data-dictionary.md#recorded-web-queries).
 
-For a saved dispatch campaign, `vectorprobe export CAMPAIGN_DIRECTORY summary.parquet --latest-schema` reads the journal and emits the current columns. By default schemas 4–9, 11 and 12 retain their saved columns, and schema 10 journals export as schema 12. To refresh `attempts.jsonl` and `results.jsonl` with the current fields from the same receipts, run `vectorprobe reproject CAMPAIGN_DIRECTORY`. Both commands open the journal read-only.
+For a saved dispatch campaign, `vectorprobe export CAMPAIGN_DIRECTORY summary.parquet --latest-schema` reads the journal and emits the current columns. The legacy schema 10 migration still produces schema 12 by default. Study exports always use the latest schema. To refresh `attempts.jsonl` and `results.jsonl` with the current fields from the same receipts, run `vectorprobe reproject CAMPAIGN_DIRECTORY`. Both commands open the journal read-only.
 
 Each dispatch campaign writes UTF-8 `results.jsonl` below `output.directory/<run_id>/`. Each line holds one cell with its assignment, effective request, receipt and outcome. Compare `search.requested` with `search.observed`. Inspect `search.signals` for tool calls, counts and errors, and `search.occurrences` for answer URLs, structured citations and returned sources in provider order. Repeated citations and redirect URIs are preserved. Offline attempts carry `cost_kind = "fixture"`.
 
@@ -181,10 +181,10 @@ To inspect the model's recorded web queries in Python, read a result's original 
 ```python
 from vectorprobe.evidence.search_evidence import reported_search_queries
 
-queries = reported_search_queries(result["provider"], result["raw_response"])
+queries = reported_search_queries(result["provider"], result["raw_response"], include_urls=True)
 ```
 
-Each record contains `provider`, `query` and `path`. In xAI and Mistral paths, `arguments -> $.query` points inside the JSON string stored in `arguments`. The list preserves the original text and order, including repetitions across separate calls. Replayed copies of one action ID contribute once. A failed search can still reveal its query. `None` means the receipt had no readable query text. Use the receipt's engine signals and billing evidence separately from the query list.
+Each record contains `provider`, `query` and `path`. With `include_urls=True`, `url` holds a matching Gemini search link or `None`. In xAI and Mistral paths, `arguments -> $.query` points inside the JSON string stored in `arguments`. The list preserves the original text and order, including repetitions across separate calls. Replayed copies of one action ID contribute once. A failed search can still reveal its query. `None` in place of the list means the receipt had no readable query text. Use the receipt's engine signals and billing evidence separately from the query list.
 
 For direct campaigns, `run`, `resume` and `estimate` show settled spend, any outstanding exposure and the known subtotal when it differs from settled spend. The known subtotal includes the priced portions of open receipts. A Gemini search-on receipt can leave an unbounded charge even when it contains usage and zero visible queries.
 

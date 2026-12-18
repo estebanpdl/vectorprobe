@@ -66,6 +66,7 @@
   text-transform: uppercase;
 }
 
+[class*="st-key-search-queries-"] :is(pre, code, code span, [data-testid="stText"] span),
 [class*="st-key-question-source-"] :is(code, [data-testid="stText"] span) {
   white-space: break-spaces;
   overflow-wrap: anywhere;

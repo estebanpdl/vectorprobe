@@ -17,11 +17,11 @@ from vectorprobe.cli import main
 from vectorprobe.execution.runner import publish
 from vectorprobe.planning.planner import compile_plan
 from vectorprobe.reporting.exports import export_campaign, summary_row
-from tests.support import ROW, StudyCase
-from tests.support.blueprint_models import DRAFT_STUDY, write_draft_prices
+from tests.support import ROW, STUDY_HEADER, StudyCase
+from tests.support.blueprint_models import DRAFT_STUDY, MODELS, write_draft_prices
 from tests.support.campaigns import silent
 from tests.support.reader import APP, SOURCE_SCHEMA, cell, source, write_pair
-from tests.support.search import openai_response
+from tests.support.search import gemini_response, openai_response
 
 
 class ReaderLauncherTests(TestCase):
@@ -59,16 +59,23 @@ class ReaderLauncherTests(TestCase):
 
 @skipUnless(find_spec("streamlit"), "requires the app extra")
 class ReaderQueryTests(StudyCase):
-    def test_reader_shows_recorded_search_queries(self):
+    def reader(self):
         from streamlit.testing.v1 import AppTest
+
+        with sitecustomize.loopback_tcp(), patch.object(sys, "argv", [str(APP / "reader.py"), str(self.root)]):
+            app = AppTest.from_file(str(APP / "reader.py")).run()
+        self.assertFalse(app.exception)
+        return app
+
+    def test_reader_shows_recorded_search_queries(self):
         from vectorprobe.app.data import load_study
 
         literal = '![link](https://example.org/image) <b>¿Árbol?</b>'
-        values = [literal, "luz\n de día", "東京" * 200]
+        values = ["  " + literal, "luz\n de día", "東京" * 200 + "  "]
         body = openai_response()
-        body["output"][0]["action"].update(query=literal, queries=values)
+        body["output"][0]["action"].update(query=values[0], queries=values)
         write_draft_prices(self.root)
-        study = DRAFT_STUDY + ROW + '\n[budget]\nprice_catalog="prices.json"\n'
+        study = DRAFT_STUDY + ROW + '\n[run]\nweb_search=[true]\n[budget]\nprice_catalog="prices.json"\n'
         plan = compile_plan(self.study(study))
         with patch("vectorprobe.execution.campaign.EXPORT_SCHEMA_VERSION", 12):
             publish(plan, lambda wire: body, silent)
@@ -78,27 +85,88 @@ class ReaderQueryTests(StudyCase):
         export_campaign(directory, folder / "previous.parquet")
         current = folder / "current.parquet"
 
-        def displayed():
-            with sitecustomize.loopback_tcp(), patch.object(sys, "argv", [str(APP / "reader.py"), str(self.root)]):
-                app = AppTest.from_file(str(APP / "reader.py")).run()
-            self.assertFalse(app.exception)
-            self.assertFalse(any(literal in item.value for item in app.markdown))
-            return [item.value for item in app.text if item.value.startswith("Searched for")]
-
-        self.assertEqual(displayed(), [])
+        previous = self.reader()
+        self.assertNotIn("**Searched for**", [item.value for item in previous.markdown])
+        self.assertNotIn("Raw search data", [item.label for item in previous.expander])
         export_campaign(directory, current, latest_schema=True)
-        line, = displayed()
-        self.assertTrue(line.startswith(f"Searched for · {literal} · luz de día · 東京"))
-        self.assertTrue(line.endswith("…"))
-        self.assertLessEqual(len(line), len("Searched for · ") + 160)
+        app = self.reader()
+        self.assertFalse(any(literal in item.value for item in app.markdown))
+        self.assertIn("**Searched for**", [item.value for item in app.markdown])
+        self.assertNotIn("**Search links**", [item.value for item in app.markdown])
+        self.assertIn("\n".join(values), [item.value for item in app.code])
+        raw, = [item for item in app.expander if item.label == "Raw search data"]
+        self.assertFalse(raw.proto.expanded)
+        self.assertEqual(json.loads(raw.code[0].value)["$.output[0]"]["action"]["queries"], values)
         take, = next(iter(load_study(self.root).takes.values()))
-        self.assertEqual(take.cell["schema_version"], 13)
+        self.assertEqual(take.cell["schema_version"], 14)
         self.assertEqual([q["query"] for q in take.cell["search_queries"]], values)
         table = pq.read_table(current)
         field = table.schema.field("search_queries")
         empty = table.set_column(table.schema.get_field_index(field.name), field, pa.array([None], type=field.type))
         pq.write_table(empty, current)
-        self.assertEqual(displayed(), [])
+        self.assertNotIn("**Searched for**", [item.value for item in self.reader().markdown])
+
+    def test_gemini_links_and_raw_html_are_inert_across_schema_upgrade(self):
+        body = gemini_response()
+        url = "https://search.test/?q=trees&v=2"
+        html = f'<a href="{url}" class="chip">trees</a><img src="https://untrusted.test/unsafe">'
+        body["candidates"][0]["groundingMetadata"]["searchEntryPoint"] = {"renderedContent": html}
+        write_draft_prices(self.root)
+        provider = f'[providers.gemini]\nmodels=["{MODELS["gemini"]}"]\n'
+        config = STUDY_HEADER + provider + ROW + '\n[run]\nweb_search=[true]\n[budget]\nprice_catalog="prices.json"\n'
+        plan = compile_plan(self.study(config))
+        with patch("vectorprobe.execution.campaign.EXPORT_SCHEMA_VERSION", 13):
+            publish(plan, lambda wire: body, silent)
+        directory = plan.study.output / plan.run_id
+        folder = self.root / "exports"
+        folder.mkdir()
+        old = folder / "saved.parquet"
+        export_campaign(directory, old)
+        saved = pq.read_table(old)
+        self.assertEqual(saved["schema_version"].to_pylist(), [13])
+        self.assertEqual(saved.schema.field("search_queries").type.value_type.names, ["provider", "query", "path"])
+        self.assertNotIn("search_raw", saved.column_names)
+        previous = self.reader()
+        self.assertIn("trees\ntrees\nbuds", [item.value for item in previous.code])
+        self.assertNotIn("**Search links**", [item.value for item in previous.markdown])
+        self.assertNotIn("Raw search data", [item.label for item in previous.expander])
+
+        current = folder / "current.parquet"
+        export_campaign(directory, current, latest_schema=True)
+        data, = pq.read_table(current).to_pylist()
+        self.assertEqual([q["url"] for q in data["search_queries"]], [url, None, None])
+        app = self.reader()
+        self.assertIn("**Search links**", [item.value for item in app.markdown])
+        self.assertIn(url, [item.value for item in app.text])
+        for item in [*app.markdown, *app.get("html")]:
+            self.assertNotIn("untrusted.test", str(item.proto))
+            self.assertNotIn(url, str(item.proto))
+        raw, = [item for item in app.expander if item.label == "Raw search data"]
+        self.assertFalse(raw.proto.expanded)
+        self.assertEqual(json.loads(raw.code[0].value), json.loads(data["search_raw"]))
+        metadata = json.loads(raw.code[0].value)["$.candidates[0].groundingMetadata"]
+        self.assertEqual(metadata["searchEntryPoint"]["renderedContent"], html)
+        self.assertNotIn("text", metadata["groundingSupports"][0]["segment"])
+        export_campaign(directory, old)
+        self.assertEqual(pq.read_table(old), saved)
+
+    def test_search_on_answer_without_evidence_has_an_empty_raw_section(self):
+        write_draft_prices(self.root)
+        config = DRAFT_STUDY + ROW + '\n[run]\nweb_search=[true,false]\n[budget]\nprice_catalog="prices.json"\n'
+        plan = compile_plan(self.study(config))
+        response = {"status": "completed", "output": [
+            {"type": "message", "content": [{"type": "output_text", "text": "Just an answer."}]}]}
+        publish(plan, lambda wire: response, silent)
+        folder = self.root / "exports"
+        folder.mkdir()
+        path = folder / "current.parquet"
+        export_campaign(plan.study.output / plan.run_id, path)
+        self.assertEqual(pq.read_table(path)["search_raw"].null_count, 2)
+        app = self.reader()
+        raw, = [item for item in app.expander if item.label == "Raw search data"]
+        self.assertFalse(raw.proto.expanded)
+        self.assertIn("No search data", raw.text[0].value)
+        self.assertNotIn("**Searched for**", [item.value for item in app.markdown])
 
 
 @skipUnless(find_spec("streamlit"), "requires the app extra")

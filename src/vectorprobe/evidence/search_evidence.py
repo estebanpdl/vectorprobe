@@ -11,6 +11,7 @@ from . import route_search
 from .redaction import MASK
 from .route_evidence import executed_engines, obj
 from .route_search import indexed_objects as _objects
+from .search_audit import gemini_links
 
 
 def _recorded_text(value):
@@ -55,11 +56,6 @@ def _query_actions(provider, body):
         for block, path in _objects(body.get("content"), "$.content"):
             if block.get("type") == "server_tool_use" and block.get("name") == "web_search":
                 yield block.get("id"), [(path + ".input.query", obj(block.get("input")).get("query"))]
-    elif provider == "gemini":
-        for candidate, path in _objects(body.get("candidates"), "$.candidates"):
-            queries = obj(candidate.get("groundingMetadata")).get("webSearchQueries")
-            if isinstance(queries, list):
-                yield None, [(f"{path}.groundingMetadata.webSearchQueries[{i}]", q) for i, q in enumerate(queries)]
     elif provider == "xai":
         for output, path in _objects(body.get("outputs"), "$.outputs"):
             calls = obj(output.get("message")).get("tool_calls")
@@ -74,14 +70,34 @@ def _query_actions(provider, body):
                 yield item.get("id"), [(path + ".arguments -> $.query", _argument_query(item.get("arguments")))]
 
 
-def reported_search_queries(provider: str, body: object) -> list[dict[str, str]] | None:
+def _gemini_queries(body, include_urls):
+    for candidate, path in _objects(body.get("candidates"), "$.candidates"):
+        metadata = obj(candidate.get("groundingMetadata"))
+        queries = metadata.get("webSearchQueries")
+        if not isinstance(queries, list):
+            continue
+        links = gemini_links(metadata) if include_urls else {}
+        for i, query in enumerate(queries):
+            if _recorded_text(query):
+                matches = links.get(query)
+                record = {"provider": "gemini", "query": query,
+                          "path": f"{path}.groundingMetadata.webSearchQueries[{i}]"}
+                if include_urls:
+                    record["url"] = matches.popleft() if matches else None
+                yield record
+
+
+def reported_search_queries(provider: str, body: object, *, include_urls: bool = False) -> list[dict[str, str | None]] | None:
     """Read ordered query fields directly from a new or saved response body.
 
     The first copy with usable text supplies all fields for an action ID.
+    With include_urls, a query can carry its matching Gemini chip href.
     For JSON-encoded arguments, ' -> ' separates the two field paths.
     Gateway engine signals remain scoped to the receipt because pipeline
     entries need not correspond individually to queries or billed units.
     """
+    if provider == "gemini":
+        return list(_gemini_queries(obj(body), include_urls)) or None
     seen = set()
     records = []
     for identity, fields in _query_actions(provider, obj(body)):
@@ -90,7 +106,10 @@ def reported_search_queries(provider: str, body: object) -> list[dict[str, str]]
             continue
         for path, query in fields:
             if _recorded_text(query):
-                records.append({"provider": provider, "query": query, "path": path})
+                record = {"provider": provider, "query": query, "path": path}
+                if include_urls:
+                    record["url"] = None
+                records.append(record)
                 if identified:
                     seen.add(identity)
     return records or None
