@@ -2,6 +2,7 @@
 
 import json
 
+from .redaction import MASK
 from .route_evidence import obj
 from .route_search import indexed_objects
 from .search_evidence import decoded_object
@@ -93,9 +94,14 @@ def xai(body, steps):
                 ref = obj(calls[0])
                 steps.result(ref.get("id"), result, at + ".tool_calls[0].id", ref.get("type"))
         elif message.get("role") == "ROLE_ASSISTANT":
-            if isinstance(message.get("reasoning_content"), str):
-                steps.add("reasoning", at + ".reasoning_content", block=message, text=message["reasoning_content"],
-                          entry_path=at, unknown=bool(calls or message.get("content")))
+            text = string(message.get("reasoning_content"))
+            encrypted = string(message.get("encrypted_content"))
+            unknown = bool(calls or message.get("content"))
+            if encrypted and encrypted.strip() and (text or "").strip() in ("", MASK):
+                steps.add("reasoning", at + ".encrypted_content", block=message, entry_path=at, unknown=unknown)
+            elif text is not None:
+                steps.add("reasoning", at + ".reasoning_content", block=message, text=text,
+                          entry_path=at, unknown=unknown)
             _calls(message, at, steps)
             if isinstance(message.get("content"), str):
                 steps.add("text", at + ".content", text=message["content"], entry_path=at,

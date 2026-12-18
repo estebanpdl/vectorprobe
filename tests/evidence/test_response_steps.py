@@ -189,6 +189,49 @@ class ResponseStepTests(TestCase):
         self.assertEqual(unknown[0]["entry_path"], "$.outputs[0].message")
         self.assertEqual((unknown[1]["result_count"], unknown[1]["summary"]), (1, None))
 
+    def test_xai_encrypted_reasoning_with_calls_excludes_tool_messages(self):
+        call = {"type": "calculator", "id": "a"}
+        body = {"outputs": [
+            {"message": {"role": "ROLE_ASSISTANT", "tool_calls": [call], "encrypted_content": "private-plan"}},
+            {"message": {"role": "ROLE_TOOL", "tool_calls": [call], "encrypted_content": "private-result"}}]}
+        steps, (reason,) = self.groups("xai", body, ["tool_call", "tool_result"], ["reasoning"])
+        self.assertEqual(steps[1]["links"][0]["target_path"], steps[0]["path"])
+        self.assertEqual(reason["entry_path"], "$.outputs[0].message")
+        self.assertEqual(reason["path"], "$.outputs[0].message.encrypted_content")
+        self.assertIs(reason["opaque"], True)
+        self.assertIsNone(reason["text"])
+        self.assertNotIn("private-", str((steps, reason)))
+
+    def test_xai_encrypted_reasoning_with_answer_has_unknown_order(self):
+        message = {"role": "ROLE_ASSISTANT", "content": "Answer", "encrypted_content": "private-plan"}
+        for extra in ({}, {"reasoning_content": "  "}, {"reasoning_content": MASK}):
+            with self.subTest(extra=extra):
+                body = {"outputs": [{"message": message | extra}]}
+                (answer,), (reason,) = self.groups("xai", body, ["text"], ["reasoning"])
+                self.assertEqual(answer["text"], "Answer")
+                self.assertEqual(reason["path"], answer["entry_path"] + ".encrypted_content")
+                self.assertIs(reason["opaque"], True)
+                self.assertIsNone(reason["text"])
+                self.assertNotIn("private-plan", str((answer, reason)))
+
+    def test_xai_encrypted_reasoning_alone_keeps_message_order(self):
+        messages = [{"role": "ROLE_ASSISTANT", "encrypted_content": value}
+                    for value in (None, "  ", "private-plan")]
+        body = {"outputs": [{"message": message} for message in messages]}
+        (reason,), _ = self.groups("xai", body, ["reasoning"])
+        self.assertEqual(reason["path"], "$.outputs[2].message.encrypted_content")
+        self.assertIs(reason["opaque"], True)
+        self.assertIsNone(reason["text"])
+        self.assertNotIn("private-plan", str(reason))
+
+    def test_xai_readable_reasoning_takes_precedence_over_encrypted_content(self):
+        message = {"role": "ROLE_ASSISTANT", "reasoning_content": "Plan", "encrypted_content": "private-plan"}
+        (reason,), _ = self.groups("xai", {"outputs": [{"message": message}]}, ["reasoning"])
+        self.assertEqual(reason["path"], "$.outputs[0].message.reasoning_content")
+        self.assertEqual(reason["text"], "Plan")
+        self.assertIs(reason["opaque"], False)
+        self.assertNotIn("private-plan", str(reason))
+
     def test_missing_masked_mismatched_or_duplicate_ids_do_not_join(self):
         call = {"id": "a", "type": "TOOL_CALL_TYPE_WEB_SEARCH_TOOL",
                 "function": {"name": "web_search", "arguments": '{"query":"buds"}'}}
