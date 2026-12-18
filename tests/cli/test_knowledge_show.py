@@ -15,7 +15,7 @@ from tests.support.forecast_history import make_request, receipt
 from tests.support.search import DEFINITIONS, configured
 from vectorprobe.cli import main
 from vectorprobe.knowledge import catalog, ledger
-from vectorprobe.knowledge.evidence import rebuild
+from vectorprobe.knowledge.evidence import lookup, rebuild
 from vectorprobe.knowledge.observations import scope
 from vectorprobe.knowledge.reliability import summarize
 from vectorprobe.knowledge.setups import model_setups, rejected_setting, rejection_rows
@@ -158,8 +158,8 @@ class KnowledgeShowTests(StudyCase):
         self.assertLess(text.index("alpha"), text.index("beta"))
         self.assertLess(text.index("beta"), text.index("openrouter"))
         self.assertRegex(text, r"alpha +✓ 1 +· +· +·")
-        self.assertRegex(text, r"via alternate +· +· +· +✓ 1")
-        self.assertRegex(text, r"via pool +\? 2 +· +· +·")
+        self.assertRegex(text, r"served by alternate +· +· +· +✓ 1")
+        self.assertRegex(text, r"pinned pool +\? 2 +· +· +·")
         self.assertNotIn("Rejected settings", text)
         self.assertNotIn("tokens", text)
         self.assertNotIn(".json", text)
@@ -195,17 +195,72 @@ class KnowledgeShowTests(StudyCase):
         self.assertRegex(text, r"sample +✓ 1 +✓ 1 +· +✓ 1")
         self.assertRegex(text, r"thinking.type \w+ +· +✓ 1 +· +·")
 
-    def test_same_route_preserves_different_pools_and_search_options(self):
-        common = dict(provider="openrouter", route="first", served="first", search=True)
-        ledger.append([record(1, **common, allowed_routes=["first", "other"]),
-                       record(2, **common, allowed_routes=["first"]),
-                       record(3, **common, allowed_routes=["first"], search_options={"engine": "exa"})])
+    def test_pool_changes_merge_but_serving_routes_and_search_options_stay_distinct(self):
+        pool = ["first", "willow/served", *(f"other/{i}" for i in range(21))]
+        common = dict(provider="openrouter", route="first", search=True, allow_fallbacks=True)
+        rows = [record(1, **common, served="first", allowed_routes=pool[:-1]),
+                record(2, **common, served="first", allowed_routes=pool),
+                record(3, **common, served="first", allowed_routes=pool, search_options={"engine": "exa"}),
+                record(4, **common, served="willow/served", allowed_routes=pool)]
+        ledger.append(reversed(rows))
         text = self.show()
         self.assertIn("3 model setups", text)
-        self.assertIn("via first", text)
-        self.assertIn("routes first", text)
+        self.assertIn("fallbacks on (23 endpoints)", text)
+        self.assertIn("served by willow/served", text)
         self.assertIn("engine exa", text)
-        self.assertEqual(text.count("✓ 1"), 3)
+        self.assertEqual((text.count("✓ 2"), text.count("✓ 1")), (1, 2))
+        for view in text, self.show("--provider", "openrouter"):
+            self.assertNotIn("other/", view)
+            self.assertNotIn("via ", view)
+        details = self.show("--model", "sample")
+        self.assertIn("preferred first", details)
+        self.assertIn("served by willow/served", details)
+        self.assertIn("other/20", details)
+        self.assertIn("22 endpoints", details)
+        self.assertIn("23 endpoints", details)
+        report = json.loads(self.show("--json"))
+        group, = [g for g in report["capabilities"] if g["count"] == 2]
+        self.assertEqual(group["condition"]["allowed_routes"], pool)
+        self.assertEqual(group["tokens"]["output"]["count"], 2)
+        self.assertEqual([p["allowed_routes"] for p in group["routing"]], [pool[:-1], pool])
+        self.assertEqual(ledger.read(), rows[::-1])
+
+    def test_untagged_pool_answers_never_teach_a_preference_or_split_by_pool_size(self):
+        def untagged(i, preferred, *others):
+            return record(i, provider="openrouter", route=preferred, allow_fallbacks=True,
+                          allowed_routes=[preferred, *others])
+        data = [untagged(1, "a"), untagged(2, "a", "b"), untagged(3, "b", "a")]
+        history = rebuild(data)
+        self.assertEqual(sorted(g["count"] for g in history.values()), [1, 2])
+        self.assertTrue(all(g["route"] is None for g in history.values()))
+        self.assertEqual(len(model_setups(history.values())), 2)
+        req = make_request("openrouter", "sample", route="a", endpoint="example", api_version="v1",
+                           generation={}, reasoning={"requested": "off", "effective_enabled": False},
+                           wire={"provider": {"only": ["a"], "allow_fallbacks": True}})
+        self.assertIsNone(lookup(history, req))
+
+    def test_grid_truncates_long_labels_only_in_the_overview(self):
+        tag = "provider/" + "x" * 70
+        ledger.append([record(1, model="sample", provider="openrouter", route=tag,
+                              served=tag, allowed_routes=[tag])])
+        for width in (80, 120, 200):
+            with self.subTest(width=width), patch("vectorprobe.knowledge.display.console",
+                                                  return_value=Console(width=width, color_system=None)):
+                text = self.show()
+                row, = [s for s in text.splitlines() if "✓ 1" in s]
+                self.assertIn("…", row)
+                self.assertLessEqual(len(row.partition("✓")[0].strip().removeprefix("openrouter").strip()), 40)
+                self.assertRegex(row, r"✓ 1 +· +· +·")
+                self.assertLessEqual(len(row), min(width, 110))
+        self.assertIn(tag, self.show("--model", "sample"))
+
+    def test_arm_label_does_not_repeat_the_rejected_control(self):
+        ledger.append([record(1, search=True, reasoning_controls={"thinking.type": "between_tools"}),
+                       record(2, search=True, outcome="rejected", control="thinking.type",
+                              reasoning_controls={"thinking.type": "disabled"})])
+        rejected = self.show().split("Rejected settings")[1]
+        self.assertEqual(rejected.count("thinking.type"), 1)
+        self.assertRegex(rejected, r"reasoning off \+ search on +thinking.type = disabled")
 
     def test_terminal_widths_keep_identifiers_and_show_colored_outcomes(self):
         model = "sample-reasoner-01"

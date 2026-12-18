@@ -1,5 +1,6 @@
 """Project direct dispatches and expose the received-evidence subset separately."""
 
+from collections import Counter
 from datetime import datetime, timezone
 import json
 import re
@@ -55,6 +56,45 @@ def scope(request):
                 route=request.get("route"), condition=condition(request))
 
 
+def setup_condition(record):
+    """Catalog membership is receipt evidence. Only routing policy identifies a setup."""
+    controls = record["condition"]
+    if record.get("provider") == "openrouter":
+        return {k: v for k, v in controls.items() if k != "allowed_routes"}
+    return controls
+
+
+def recorded_scope(record):
+    fields = ("provider", "model", "route", "endpoint", "api_version", "adapter", "condition")
+    return {k: record[k] for k in fields}
+
+
+def setup_scope(record):
+    """Match a request or a stored observation without changing its wire evidence."""
+    return recorded_scope(record) | {"condition": setup_condition(record)}
+
+
+def single_fallback(record):
+    """Whether routing permits fallbacks but only one endpoint was available."""
+    controls = record["condition"]
+    return (record["provider"] == "openrouter" and controls["allow_fallbacks"]
+            and len(controls["allowed_routes"]) == 1)
+
+
+def group_scope(rows):
+    """Keep the latest condition and every distinct routing path in chronological order."""
+    last = rows[-1]
+    result = recorded_scope(last)
+    if last["provider"] == "openrouter":
+        result["last_seen"] = last["observed_at"]
+        paths = Counter((r["route"], tuple(r["condition"]["allowed_routes"]), r["served_route"]) for r in rows)
+        result["routing"] = [
+            dict(preferred_route=preferred, allowed_routes=list(pool), served_route=served, count=n)
+            for (preferred, pool, served), n in paths.items()
+        ]
+    return result
+
+
 def _echoed(value, texts):
     message = " ".join(value.split()).casefold()
     width = 30
@@ -92,11 +132,14 @@ def without_diagnostics(row):
     error = row["error"]
     if error is None:
         return row
-    return row | {"error": _error_fields(error["code"], error["type"])}
+    fields = _error_fields(error["code"], error["type"])
+    if error.get("gateway_wide") is True:
+        fields["gateway_wide"] = True
+    return row | {"error": fields}
 
 
 def received(study_id, job, attempt, observed, outcome, accounting, cost):
-    from ..execution.rejections import rejected_control
+    from ..execution.rejections import gateway_rejection, rejected_control
 
     sdk = observed.get("sdk_receipt") or {}
     if observed["delivery"] != "received" or sdk.get("transport_mode") != "direct":
@@ -119,6 +162,9 @@ def received(study_id, job, attempt, observed, outcome, accounting, cost):
     if is_error:
         fields = reported_error_fields(provider, body, sdk)
         error = _error_fields(fields["provider_error_code"], fields["provider_error_type"])
+        # With one possible upstream, the control alone proves nothing about a larger pool.
+        if control and single_fallback(metadata) and gateway_rejection(body, observed, outcome):
+            error["gateway_wide"] = True
     # A received error without a verified control carries no capability decision.
     result = "accepted" if status == "answered" else "rejected" if control else status
     return dict(

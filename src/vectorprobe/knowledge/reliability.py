@@ -5,7 +5,7 @@ from datetime import datetime
 from math import ceil, isfinite
 from statistics import median
 
-from .observations import canonical
+from .observations import canonical, group_scope, setup_scope
 
 
 # Only these adapters currently normalize an explicit refusal signal.
@@ -13,7 +13,6 @@ _REFUSAL_PROVIDERS = {"openai", "anthropic", "openrouter"}
 _OUTCOMES = ("answered", "rejected", "transient", "refused", "filtered", "terminal_error",
              "other_error", "incomplete", "truncated", "parse_error", "tool_error",
              "route_mismatch", "missing", "unsent")
-_SETUP = ("provider", "model", "route", "endpoint", "api_version", "adapter", "condition")
 
 
 def _outcome(row):
@@ -154,7 +153,7 @@ def summarize(rows):
 
 
 def setup_key(row):
-    return canonical({k: row[k] for k in _SETUP})
+    return canonical(setup_scope(row))
 
 
 def _setups(rows):
@@ -163,7 +162,8 @@ def _setups(rows):
         # Reliability follows the requested setup, including unsuccessful
         # attempts with no serving route. Capability attribution is separate.
         groups[setup_key(row)].append(row)
-    return [{k: group[0][k] for k in _SETUP} | _summary(group) for _, group in sorted(groups.items())]
+    return [group_scope(sorted(group, key=lambda r: datetime.fromisoformat(r["observed_at"]))) | _summary(group)
+            for _, group in sorted(groups.items())]
 
 
 def report(rows):

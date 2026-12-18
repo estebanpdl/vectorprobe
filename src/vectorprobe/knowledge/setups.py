@@ -2,11 +2,12 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime
 
-from .observations import canonical
+from .observations import canonical, setup_condition
 from ..configuration.settings import GENERATION_KEYS
 from ..execution.rejections import control_names
-from ..terminal_display import provider_quote
+from ..terminal_display import count, provider_quote
 
 
 def _text(value):
@@ -63,9 +64,10 @@ def _controls(group):
         if generation.get("thinking_budget") == 0:
             del generation["thinking_budget"]
     return {
-        "via": group.get("route"), "effort": effort, "location": cond.get("location", "none"),
+        "route": group.get("route"), "preferred": group.get("preferred_route"),
+        "effort": effort, "location": cond.get("location", "none"),
         "location fields": cond.get("location_fields", {}), **generation,
-        "routes": cond.get("allowed_routes", []), "fallbacks": cond.get("allow_fallbacks", False),
+        "fallbacks": cond.get("allow_fallbacks", False),
         "zdr": cond.get("zdr", False), "endpoint": group.get("endpoint"),
         "API": group.get("api_version"), "adapter": group.get("adapter"),
     }
@@ -91,25 +93,51 @@ class Setup:
     controls: dict
     cells: dict = field(default_factory=dict)
     label: str = ""
+    pool_label: str = ""
 
 
-def _label(controls, base):
+def fallback_label(pool):
+    return f"fallbacks on ({count(len(pool), 'endpoint')})" if pool else "fallbacks on"
+
+
+def _route_label(setup, route):
+    for group in setup.cells.values():
+        if (group.get("latest") or {}).get("outcome") == "accepted":
+            if any(p["served_route"] == route for p in group.get("routing", ())):
+                return f"served by {route}"
+    return f"preferred {route}" if setup.controls["fallbacks"] else f"pinned {route}"
+
+
+def _labels(setup, base):
+    controls = setup.controls
     parts = []
+    pool_label = ""
     for key in dict.fromkeys([*controls, *base]):
         value = controls.get(key)
         if key in controls and key in base and canonical(value) == canonical(base[key]):
             continue
-        if key == "routes":
-            if value == [controls["via"]] and controls["via"] != base["via"]:
-                continue
-            parts.append("routes " + (", ".join(value) if value else "default"))
+        if key == "route":
+            if value:
+                parts.append(_route_label(setup, value))
+        elif key == "preferred":
+            if value:
+                parts.append(f"preferred {value}")
+        elif key == "fallbacks":
+            if value:
+                latest = max(setup.cells.values(), key=lambda g: datetime.fromisoformat(g["last_seen"])
+                             if "last_seen" in g else datetime.min)
+                pool_label = fallback_label(latest["condition"].get("allowed_routes"))
+            else:
+                parts.append("fallbacks off")
+        elif key == "zdr":
+            parts.append("ZDR on" if value else "ZDR off")
         elif isinstance(value, dict):
             parts.extend(f"{k} {_text(v)}" for k, v in sorted(value.items()))
             if not value:
                 parts.append(f"{key} default")
         else:
             parts.append(f"{key} {_text(value) if value is not None else 'default'}")
-    return ", ".join(parts)
+    return ", ".join(parts), pool_label
 
 
 def model_setups(groups):
@@ -117,7 +145,7 @@ def model_setups(groups):
     if not groups:
         return []
     groups = sorted(groups, key=lambda g: (g["condition"]["reasoning"], g["condition"]["web_search"],
-                                           canonical(_controls(g)), canonical(g["condition"])))
+                                           canonical(_controls(g)), canonical(setup_condition(g))))
     frequencies = defaultdict(Counter)
     for group in groups:
         for key, arm, value in _arm_controls(group):
@@ -136,17 +164,19 @@ def model_setups(groups):
 
     def rank(row):
         c = row.controls
-        return (bool(c["via"]), bool(c["effort"]), c["location"] != "none", len(c), -len(row.cells))
+        return (bool(c["route"]), bool(c["effort"]), c["location"] != "none", len(c), -len(row.cells))
 
     ordered = sorted(setups.values(), key=rank)
     base = ordered[0].controls
-    defaults = base | {"via": None, "effort": None, "location": "none"}
+    defaults = base | {"route": None, "preferred": None, "fallbacks": False, "zdr": False,
+                       "effort": None, "location": "none"}
+    if len({row.controls["preferred"] for row in ordered if row.controls["preferred"]}) == 1:
+        defaults["preferred"] = base["preferred"]
     for key in GENERATION_KEYS.intersection(base):
         if any(row.controls.get(key) != base[key] for row in ordered[1:]):
             del defaults[key]
-    ordered[0].label = _label(base, defaults)
-    for row in ordered[1:]:
-        row.label = _label(row.controls, base)
+    for row in ordered:
+        row.label, row.pool_label = _labels(row, defaults if row is ordered[0] else base)
     return ordered
 
 
@@ -156,6 +186,7 @@ def reasoning_label(mode):
 
 def rejection_rows(setups):
     """Collapse search on and off only for the same setup, arm and rejected setting."""
+    shown = set()
     for setup in setups:
         pairs = defaultdict(set)
         for (mode, search), group in setup.cells.items():
@@ -167,7 +198,6 @@ def rejection_rows(setups):
             arm = reasoning_label(mode)
             if len(searches) == 1:
                 arm += " + search " + ("on" if True in searches else "off")
-            extra = setup.label
-            if extra and setting and extra != "effort " + setting.partition(" = ")[2]:
-                arm += " + " + extra
-            yield arm, setting
+            if (arm, setting) not in shown:
+                shown.add((arm, setting))
+                yield arm, setting

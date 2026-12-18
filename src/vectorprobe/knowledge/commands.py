@@ -37,7 +37,8 @@ def _show(provider, model, *, include_reliability):
     records, recovered, attempts = ledger.read_for_display(include_attempts=True)
     rows = [r for r in records if ledger.matches(r, provider, model)]
     files = catalog.inventory() if provider in (None, "openrouter") else []
-    details = dict(observations=len(rows), capabilities=list(rebuild(rows).values()), snapshots=files,
+    groups = rebuild(rows, for_display=True)
+    details = dict(observations=len(rows), capabilities=list(groups.values()), snapshots=files,
                    snapshot_bytes=sum(item["bytes"] for item in files), recovered_incomplete_record=recovered)
     if include_reliability:
         from .reliability import report
@@ -57,7 +58,8 @@ def run(args):
         if not args.json:
             from .display import show
 
-            show(report, rows, detailed=args.model is not None or args.provider is not None)
+            show(report, rows, detailed=args.model is not None or args.provider is not None,
+                 include_routing=args.model is not None)
             return 0
     elif action == "backfill":
         from .backfill import backfill, lines as backfill_lines

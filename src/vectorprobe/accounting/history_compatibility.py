@@ -8,7 +8,7 @@ import re
 from .gateway_search_prices import search_price
 from ..configuration.settings import ENDPOINTS
 from ..knowledge.metering import SEARCH_UNITS
-from ..knowledge.observations import canonical, scope
+from ..knowledge.observations import canonical, scope, setup_condition
 from ..providers.openrouter.catalog import BUNDLED, read_snapshot
 
 
@@ -60,7 +60,7 @@ def _profile(record, route, engine):
     controls = canonical([enabled if enabled is not None else condition["reasoning"],
                           condition["effort"], condition["reasoning_controls"], material])
     search_keys = ("location", "location_fields", "search_options")
-    base = {k: v for k, v in condition.items() if k not in (*search_keys, "web_search")}
+    base = {k: v for k, v in setup_condition(record).items() if k not in (*search_keys, "web_search")}
     identity = ("provider", "model", "route", "endpoint", "api_version", "adapter")
     setup = canonical([*(record[k] for k in identity), base])
     options = {k: v for k, v in condition["search_options"].items() if k != "engine"}

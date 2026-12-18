@@ -21,6 +21,12 @@ or generation settings. Requests that left reasoning at the provider default
 appear separately. The latest decisive response selects the symbol. The
 number counts all observations of that result for the exact setup.
 
+For OpenRouter, `fallbacks on (23 endpoints)` gives the allowed pool size
+in the latest observation for that row. A catalog refresh can change this
+count without creating a new setup. `preferred` and `pinned` describe the
+request. `served by` identifies an endpoint reported on an answer.
+The grid shortens long labels with an ellipsis.
+
 | Cell | Meaning |
 | --- | --- |
 | `✓ 3` | Three answers. The latest decisive response was an answer. |
@@ -28,7 +34,8 @@ number counts all observations of that result for the exact setup.
 | `? 1` | One response with no decision about control support. |
 | `·` | No observations for that condition. |
 
-Under **Rejected settings**, each line names the field and value the provider refused.
+Under **Rejected settings**, the middle column identifies the reasoning and
+search arm. The final column gives the field and value the provider refused.
 Matching rejections across both search settings share a line. The catalog
 summary gives the snapshot count, combined size and latest UTC timestamp.
 
@@ -38,6 +45,16 @@ and 90th percentile of output and reasoning tokens, rounded to whole tokens.
 For a current rejection, the command identifies the rejected setting, study,
 campaign prefix and receipt. Look up the original provider response in that
 campaign. Check study identifiers and location fields before sharing output.
+
+For an OpenRouter model, the routing section of `--model` lists the pools
+with received responses. If the model has no received responses, it uses
+local dispatch records instead. To see pools with missing deliveries
+alongside pools with responses, check the reliability setups in `--json`.
+Each entry shows the preferred or pinned route, fallback and ZDR settings,
+and counts by serving endpoint. Entries without a serving tag count separately.
+In `--json`, each OpenRouter group keeps the latest `condition.allowed_routes`
+and a `routing` array with the original preferred route, allowed endpoints,
+serving tag and count for each distinct path.
 
 Each knowledge command accepts `--json`. The show report includes the first
 and last dates, accepted, rejected and imported counts, latest decisive
@@ -84,9 +101,11 @@ As `run` and `resume` finalize direct attempts, they record one private row
 per study, campaign and attempt ID. Each retry gets a new ID. Recovering the
 same receipt after an interruption keeps one observation. Rows identify the
 provider, requested model, route, API and adapter version, settings and UTC time.
-Received responses keep their capability outcome. For errors, both knowledge
-formats keep only recognized codes and types. Unknown identifiers become
-null. Provider messages can repeat part or all of a search query, so they
+Received responses keep their capability outcome. Both knowledge formats
+keep recognized error codes and types. Unknown identifiers become null.
+For a one-endpoint OpenRouter fallback pool, `error.gateway_wide` is present
+and true only when the receipt verifies a gateway-wide control rejection.
+Provider messages can repeat part or all of a search query, so they
 stay with the original response in the campaign's `journal.sqlite` and local
 attempt records. The knowledge projection omits prompts, answers, search
 queries, raw requests and credentials.
@@ -189,9 +208,9 @@ vectorprobe knowledge recover-controls path/to/study.toml
 
 You can also pass the campaign directory containing `journal.sqlite`.
 `Verified` counts confirmed control rejections in the journal. `Recovered`
-counts matching ledger rows that gained a control. The command checks
-the saved request, transport status and provider error. It preserves
-receipt dates, costs and import history. It leaves missing or forgotten
+counts matching ledger rows that gained a control or verified gateway-wide
+scope. The command checks the saved request, transport status and provider
+error. It preserves receipt dates, costs and import history. It leaves missing or forgotten
 observations absent and never contacts a provider or edits the campaign.
 Running it again recovers zero rows. A conflict stops the update.
 
@@ -203,12 +222,27 @@ or a knowledge-write warning.
 ### How a new study uses the evidence
 
 Vectorprobe uses capability evidence only when the provider, model, endpoint,
-API version, adapter, route, routing constraints and all reasoning, search,
-location and generation settings match exactly. A rejection counts only
-when Vectorprobe can name the sent field the provider rejected. The
-structured parameter and any field named in the diagnostic must agree.
-An endpoint-specific error cannot reject an entire fallback pool. An answer
-from a fallback endpoint cannot establish support on the preferred one.
+API version, adapter, route and all reasoning, search, location and generation
+settings match. OpenRouter also requires matching fallback and ZDR policies.
+Rebuilding history combines matching observations from earlier catalog
+snapshots even when the allowed endpoints change. Saved requests, campaign
+admission checks and receipts retain their original endpoint lists.
+
+A rejection counts only when Vectorprobe can name the sent field the
+provider rejected. The structured parameter and any field named in the
+diagnostic must agree.
+An endpoint-specific error cannot reject an entire fallback pool. If a
+fallback pool had one endpoint, its rejection applies only to that same
+pool unless the gateway rejected the request before routing. Vectorprobe
+requires the same structured validation evidence as for a larger pool.
+Older one-endpoint rejections stay with their original pool unless
+`recover-controls` verifies wider scope from the saved receipt. The grid
+shows the latest decision applicable to the most recently observed pool.
+
+An answer from a fallback endpoint cannot establish support on the preferred one.
+An answer with a serving tag counts toward that route. A fallback request
+without a serving tag supplies no endpoint-specific evidence, even if the
+catalog listed only one eligible endpoint.
 Study rule overrides take precedence.
 A matching rejection appears under `Unsupported` in the plan with its arm
 and the recorded setting, for example `reasoning on   reasoning_effort = low`.
@@ -506,13 +540,20 @@ outside the application home. When reading older version 1 or 2 rows, Vectorprob
 discards `error.message` and unrecognized error identifiers before display,
 comparison or export. Import applies the same checks and accepts rows without
 `message`. Export leaves the source ledger and earlier exchange files unchanged.
+Older builds that require the original error fields cannot read rows with
+`error.gateway_wide`. Use a current build on both sides of an exchange.
 Review or regenerate earlier files before sharing them.
 
-Private attempt fields stay local. Importing
-that view again preserves any local measurements. Keep the exchange file
-and its parent outside that directory. Use a regular file with no links
-or junctions in its path. Catalog files and
-credentials stay on the source machine. Import only files you trust.
+When two copies of the same receipt differ only in `error.gateway_wide`,
+import keeps the verified scope in either order. Adding the marker to
+an older receipt counts as one update. Importing the older copy again
+leaves the receipt unchanged. Local measurements and the original
+import history stay intact.
+
+Private attempt fields stay local. Keep the exchange file and its parent
+outside the application home. Use a regular file with no links or junctions
+in its path. Catalog files and credentials stay on the source machine.
+Import only files you trust.
 Vectorprobe validates the batch, merges new observations and
 adds the file's SHA-256 digest and import time to their provenance. Repeating
 an import adds no duplicates. Conflicting records for the same study,

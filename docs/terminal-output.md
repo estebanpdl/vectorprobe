@@ -16,7 +16,7 @@ $ vectorprobe validate examples/study.toml
  16 cells = 2 queries × 2 models × 2 conditions × 2 repetitions
  All new · offline fixture
  Estimate  USD 1.57
- Preview (uncalibrated)  USD 1.06 subtotal (partial) · 0% from history · Nov 2026 sample ×8
+ Preview  not enough history yet
 
  Capabilities, from past runs
   · Not tested         2 models  <first model>, <second model>
@@ -98,7 +98,7 @@ total           2      16           1.57                    0 of 16          0
  Can cost more   12 calls with no fixed ceiling — uncapped search, Gemini dynamic thinking
  Rule of thumb   Sample or heuristic output for 16 calls without a matching median.
  Fixture spend   USD 0.00
- Preview (uncalibrated)  USD 1.06 subtotal (partial) · 0% from history · Nov 2026 sample ×8
+ Preview  not enough history yet
 
  Capabilities, from past runs
   · Not tested         2 models  <first model>, <second model>
@@ -122,8 +122,14 @@ amount reserved under a spending cap.
 ### Read the history preview
 
 The main estimate keeps its matching output medians and the selected tariff.
-The separate preview uses comparable records of input, output, cache and
-search usage. As new answers accumulate, the next invocation can use them.
+The preview is a separate estimate based on comparable records of input,
+output, cache and search usage. With no calls selected, the terminal omits
+the preview. If the calculation fails, it shows `History preview unavailable`.
+If the calculation succeeds but none of the selected calls has a fully
+priced history bundle, the terminal shows `Preview  not enough history yet`.
+The JSON report retains the preview subtotal, coverage and fallback sources
+under `history_preview` even at zero coverage.
+
 A preview with sufficient history and complete prices might read
 
 ```text
@@ -140,7 +146,7 @@ The share counts fully priced calls using a qualifying setup, model,
 provider or compatible history bundle, divided by all eligible calls
 selected for this invocation. A matching output median alone does not
 qualify. The November 2026 sample and heuristic points also stay outside
-the numerator. The sample count appears on the line when used.
+the numerator. The numeric preview includes the sample count when used.
 See [how the pools are selected](knowledge-store.md#selecting-comparable-usage-history).
 
 Both planning commands can create the configured output directory. They write

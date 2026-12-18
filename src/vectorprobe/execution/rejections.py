@@ -82,16 +82,21 @@ def same_control(request, left, right):
     return len(paths.get(left, ())) == 1 and paths[left] == paths.get(right)
 
 
-def _covers_route(request, body, upstream, outcome):
+def _upstream(receipt):
+    return receipt.get("returned_upstream") or (receipt.get("sdk_receipt") or {}).get("returned_upstream")
+
+
+def _covers_route(request, body, receipt, outcome):
     if request["provider"] != "openrouter":
         return True
-    if gateway_mismatches(request, body, upstream):
+    if gateway_mismatches(request, body, _upstream(receipt)):
         return False
     only = request["wire"].get("provider", {}).get("only", [])
-    if len(only) == 1:
-        return True
-    # With alternatives, require a structured gateway request validation error.
-    # An anonymous upstream rejection cannot speak for the entire pool.
+    return len(only) == 1 or gateway_rejection(body, receipt, outcome)
+
+
+def gateway_rejection(body, receipt, outcome):
+    """Require structured request validation without evidence of an upstream attempt."""
     error = body.get("error")
     if not isinstance(error, dict) or not error.get("param") or error.get("metadata"):
         return False
@@ -104,7 +109,7 @@ def _covers_route(request, body, upstream, outcome):
     if isinstance(metadata, dict) and (metadata.get("attempts") or metadata.get("attempt")
                                       or metadata.get("strategy") == "fallback"):
         return False
-    hops = gateway_attempts(body, upstream, failed=True)
+    hops = gateway_attempts(body, _upstream(receipt), failed=True)
     return not any(hop.get(field) for hop in hops for field in ("endpoint_tag", "tag", "provider", "provider_name"))
 
 
@@ -150,7 +155,6 @@ def rejected_control(request, outcome, body, *, receipt=None):
     status, grpc = transport.get("http_status"), transport.get("grpc_status")
     if transient_status(status, grpc) or status == 429 or grpc == "RESOURCE_EXHAUSTED":
         return None
-    upstream = transport.get("returned_upstream") or (transport.get("sdk_receipt") or {}).get("returned_upstream")
     error = body.get("error") if isinstance(body.get("error"), dict) else body
     code = outcome.get("error_code")
     if any(value in POLICY_CODES for value in (code, error.get("code"), error.get("type"), body.get("error_type"))):
@@ -160,7 +164,7 @@ def rejected_control(request, outcome, body, *, receipt=None):
     fields, paths = _serialized_controls(request)
     if parameter is not None and (not isinstance(parameter, str) or parameter not in paths):
         return None
-    if not _covers_route(request, body, upstream, outcome):
+    if not _covers_route(request, body, transport, outcome):
         return None
     coded = _coded_field(code, parameter)
     diagnostic = _message_field(request["provider"], message, fields, paths)

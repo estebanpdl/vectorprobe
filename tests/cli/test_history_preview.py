@@ -133,16 +133,16 @@ class HistoryPreviewTests(StudyCase):
             self.assertIsNone(preview["range_usd"])
             self.assertIn("missing catalog entry", preview["missing"])
             text = self.invoke(verb, machine=False)
-            summary, = [s for s in text.splitlines() if "uncalibrated" in s]
-            self.assertIn("subtotal (partial)", summary)
-            self.assertIn("0% from history", summary)
-            self.assertNotIn("–", summary)
+            summary, = [s.strip() for s in text.splitlines() if "Preview" in s]
+            self.assertEqual(summary, "Preview  not enough history yet")
+            self.assertNotIn("uncalibrated", text)
+            self.assertIsNotNone(preview["known_subtotal_usd"])
             self.assertNotIn("estimated_usd", text)
             self.assertFalse(self.directory.exists())
         narrow = StringIO()
         show_history_preview(Console(width=60, file=narrow, force_terminal=True, color_system=None), report)
         self.assertEqual(len(narrow.getvalue().splitlines()), 1)
-        self.assertIn("uncalibrated", narrow.getvalue())
+        self.assertEqual(narrow.getvalue().strip(), "Preview  not enough history yet")
 
     def test_forecast_atomic_with_unbounded_reservation(self):
         self.enterContext(patch.object(CredentialStore, "read", return_value={"openai": "test-only-key"}))
@@ -184,6 +184,9 @@ class HistoryPreviewTests(StudyCase):
         self.assertEqual(coverage["complete_history_by_basis"], {"model": 1})
         self.assertEqual((coverage["eligible_calls"], coverage["history_calls"]), (3, 1))
         self.assertEqual((coverage["exact_setup_pct"], coverage["history_pct"]), (0, 33.3333))
+        out = StringIO()
+        show_history_preview(Console(file=out, width=120), dict(command="estimate", history_preview=result))
+        self.assertIn("subtotal (partial) · 33% from history · Nov 2026 sample ×1", out.getvalue())
         self.assertIsNone(result["range_usd"])
         self.assertIsNotNone(result["targets"][0]["range_usd"])
         self.assertIsNone(result["targets"][1]["range_usd"])
@@ -212,7 +215,9 @@ class HistoryPreviewTests(StudyCase):
         sample, = [g["sample"] for g in preview["groups"] if g["sample"]]
         self.assertEqual(sample["date"], "2026-11-30")
         self.assertEqual(sample["source"], "Synthetic searches")
-        self.assertIn("Nov 2026", self.invoke("estimate", machine=False))
+        text = self.invoke("estimate", machine=False)
+        self.assertIn("Preview  not enough history yet", text)
+        self.assertNotIn("Nov 2026", text)
 
     def test_learned_gemini_output_preserves_observed_thoughts_at_zero_budget(self):
         req = make_request("gemini", MODELS["gemini"],

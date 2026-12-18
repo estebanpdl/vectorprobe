@@ -17,7 +17,7 @@ from ..configuration.search_locations import FIELDS
 from . import exclusions
 from .accuracy import forget_locked
 from .attempt_schema import validate_attempt
-from .observations import attempt_observation, canonical, received_view, timestamp, without_diagnostics
+from .observations import attempt_observation, canonical, received_view, single_fallback, timestamp, without_diagnostics
 from .storage import knowledge_directory, read_private, replace_private, write_new
 
 
@@ -93,8 +93,12 @@ def _validate(row):
     _require(all(v is None or (type(v) is int and 0 <= v < 2**63) for v in row["usage"].values()))
     if row["outcome"] in ("rejected", "received_error"):
         _require(row["outcome"] == "rejected" or row["control"] is None)
-        _scalars(row["error"], {"code", "type", "message"})
+        _scalars(row["error"], {"code", "type", "message", "gateway_wide"})
         _require({"code", "type"} <= row["error"].keys())
+        if "gateway_wide" in row["error"]:
+            _require(row["error"]["gateway_wide"] is True and row["control"] and single_fallback(row)
+                     and row["error"]["code"] in (None, "unsupported_parameter", "unsupported_value")
+                     and not row["served_route"] and not row["served_provider"])
     else:
         _require(row["error"] is None and row["control"] is None)
     if enriched:
@@ -118,6 +122,12 @@ def _combine(prior, row, request=None):
             raise _Conflict("Conflicting knowledge records for one receipt")
     original = left | {"imports": []}
     incoming = right | {"imports": []}
+    if (left["error"] and right["error"]
+            and (left["error"].get("gateway_wide") or right["error"].get("gateway_wide"))):
+        # Older projections lack scope. Keep verified scope from either copy and compare all other fields.
+        original["error"] = left["error"] | {"gateway_wide": True}
+        incoming["error"] = right["error"] | {"gateway_wide": True}
+        prior = prior | {"error": original["error"]}
     same = original == incoming
     if not same and request is not None:
         # Only a verified local receipt can repair an older undecided rejection.
@@ -294,7 +304,7 @@ def _warn():
 
 
 def merge_recovered(records, *, add_missing=False):
-    """Repair verified (observation, request) pairs. Ordinary imports still require exact matches."""
+    """Only verified (observation, request) pairs can repair a missing control."""
     batch = _unique(row for row, _ in records)
     requests = {_identity(row): request for row, request in records}
     return _write(batch, add_missing=add_missing, requests=requests)
