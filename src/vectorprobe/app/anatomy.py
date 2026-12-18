@@ -66,17 +66,26 @@ class Row:
 class Trace:
     rows: tuple[Row, ...]
     unordered: tuple[Step, ...]
+    unordered_rows: tuple[Row, ...]
     by_path: dict[str, Step]
     listed: dict[str, tuple[Link, ...]]
     cited_by: dict[str, tuple[int, ...]]
+    cited_targets: dict[str, tuple[int, ...]]
     references: tuple[Link, ...]
     counts: str
     order: tuple[str, ...]
     searched: bool
 
     @property
-    def unordered_rows(self) -> tuple[Row, ...]:
-        return tuple(Row(kind, members) for kind, members in _row_groups(self.unordered, group_text=False))
+    def has_text(self) -> bool:
+        return any(step["kind"] == "text" for row in self.rows + self.unordered_rows for step in row.steps)
+
+    def result_citations(self, step_path: str, link: Link) -> tuple[int, ...]:
+        by_url = self.cited_by.get(link_url(link), ())
+        # A provider-stated step identifies its result when the step lists just one.
+        if len(self.listed[step_path]) == 1 and (by_target := self.cited_targets.get(step_path)):
+            return tuple(sorted(set(by_url).union(by_target)))
+        return by_url
 
 
 def numbered(count: int, singular: str, plural: str | None = None) -> str:
@@ -87,8 +96,13 @@ def queries(step: Step) -> tuple[str, ...]:
     return tuple(step.get("queries") or ())
 
 
+def link_url(link: Link) -> str | None:
+    url = link.get("url")
+    return url if url and url.strip() else None
+
+
 def _links(step: Step, kind: str) -> tuple[Link, ...]:
-    return tuple(link for link in step.get("links") or () if link["kind"] == kind and link.get("url"))
+    return tuple(link for link in step.get("links") or () if link["kind"] == kind)
 
 
 def _kind(step: Step) -> str:
@@ -120,10 +134,14 @@ def _passage_source(link: Link, by_path: dict[str, Step], listings: dict[str, li
     lines = []
     if target in by_path:
         lines.append(f"The provider links this passage to {step_reference(by_path[target])}")
-    for step, number in listings.get(link.get("url"), ()):
-        if step["path"] != target:
-            lines.append(f"Same URL as result {number} of {step_reference(step)}")
-    return PassageSource(link, tuple(lines) or ("Not among the results listed in the steps.",))
+    url = link_url(link)
+    if url:
+        for step, number in listings.get(url, ()):
+            if step["path"] != target:
+                lines.append(f"Same URL as result {number} of {step_reference(step)}")
+    if not lines:
+        lines.append("Not among the results listed in the steps." if url else "Citation URL unavailable.")
+    return PassageSource(link, tuple(lines))
 
 
 def _text_run(steps: tuple[Step, ...], provider: str | None, first_number: int,
@@ -143,7 +161,7 @@ def _text_run(steps: tuple[Step, ...], provider: str | None, first_number: int,
                 place = (None, offset, step["index"])
             elif start is not None and end is not None and 0 <= start <= end <= len(text):
                 place = (offset + start, offset + end, None)
-            elif provider == "anthropic" and start is None and end is None:
+            elif provider == "anthropic" and step["order"] == "ordered" and start is None and end is None:
                 place = (offset, offset + len(text), None)
             else:
                 place = (None, None, step["index"])
@@ -170,12 +188,14 @@ def _row_groups(steps: tuple[Step, ...], *, group_text: bool) -> Iterator[tuple[
                 yield step["kind"], (step,)
 
 
-def _ordered_rows(steps: tuple[Step, ...], provider: str | None,
-                  by_path: dict[str, Step], listings: dict[str, list]) -> tuple[Row, ...]:
+def _rows(steps: tuple[Step, ...], provider: str | None,
+          by_path: dict[str, Step], listings: dict[str, list], *,
+          group_text: bool, next_number: int = 1) -> tuple[Row, ...]:
     rows = []
-    next_number = 1
-    final_index = next((step["index"] for step in reversed(steps) if _kind(step) == "text"), None)
-    for kind, members in _row_groups(steps, group_text=True):
+    final_index = None
+    if group_text:
+        final_index = next((step["index"] for step in reversed(steps) if _kind(step) == "text"), None)
+    for kind, members in _row_groups(steps, group_text=group_text):
         if kind == "text":
             run = _text_run(members, provider, next_number, by_path, listings)
             rows.append(Row(kind, members, run, members[-1]["index"] == final_index))
@@ -234,24 +254,35 @@ def build_trace(cell: dict) -> Trace | None:
         if links := _links(step, "source"):
             listed[step["path"]] = links
             for number, link in enumerate(links, 1):
-                listings[link["url"]].append((step, number))
+                if url := link_url(link):
+                    listings[url].append((step, number))
 
-    rows = _ordered_rows(steps, cell.get("provider"), by_path, listings)
-    runs = tuple(row.text_run for row in rows if row.text_run is not None)
+    provider = cell.get("provider")
+    rows = _rows(steps, provider, by_path, listings, group_text=True)
+    ordered_passages = sum(len(row.text_run.passages) for row in rows if row.text_run is not None)
+    unordered_rows = _rows(unordered, provider, by_path, listings, group_text=False, next_number=ordered_passages + 1)
+    runs = tuple(row.text_run for row in rows + unordered_rows if row.text_run is not None)
     cited_by = defaultdict(list)
+    cited_targets = defaultdict(list)
     for run in runs:
         for passage in run.passages:
-            # Several citations can name the same result at one passage.
-            urls = dict.fromkeys(source.link["url"] for source in passage.sources)
+            urls = {url for source in passage.sources if (url := link_url(source.link))}
+            targets = {source.link.get("target_path") for source in passage.sources}
             for url in urls:
                 cited_by[url].append(passage.number)
+            for target in targets.intersection(listed):
+                cited_targets[target].append(passage.number)
     references = tuple(
-        link for step in unordered if step["kind"] == "citation" and cell.get("provider") == "xai"
+        link for step in unordered if step["kind"] == "citation" and provider == "xai"
         for link in _links(step, "source")
     )
-    return Trace(rows, unordered, by_path, listed, {url: tuple(nums) for url, nums in cited_by.items()},
-                 references, _counts(steps, unordered, runs, references), _order(steps),
-                 any(step["kind"] in SEARCH_ACTIONS for step in all_steps))
+    return Trace(
+        rows=rows, unordered=unordered, unordered_rows=unordered_rows, by_path=by_path, listed=listed,
+        cited_by={url: tuple(nums) for url, nums in cited_by.items()},
+        cited_targets={path: tuple(nums) for path, nums in cited_targets.items()},
+        references=references, counts=_counts(steps, unordered, runs, references), order=_order(steps),
+        searched=any(step["kind"] in SEARCH_ACTIONS for step in all_steps),
+    )
 
 
 def _code_spans(text: str) -> list[tuple[int, int]]:
@@ -316,18 +347,22 @@ def marked_markdown(run: TextRun) -> tuple[str, bool]:
         return trace_markdown(run.text), True
 
     protected = sorted(_code_spans(run.text) + [match.span() for match in _STRONG.finditer(run.text)])
+    # Keep the sentinel separate from bare URLs that neutralization turns into code.
+    placeholder = f" {_MARKER}"
     parts = []
     start = 0
     for passage in positioned:
         end = _snap_forward(run.text, passage.position, protected)
-        parts.extend((run.text[start:end], _MARKER))
+        parts.extend((run.text[start:end], placeholder))
         start = end
     parts.append(run.text[start:])
     safe = trace_markdown("".join(parts))
-    if safe.count(_MARKER) != len(positioned):
-        # A lost marker makes the remaining positions ambiguous.
+    lost_marker = safe.count(_MARKER) != len(positioned) or safe.count(placeholder) != len(positioned)
+    marker_in_code = any(_MARKER in safe[start:end] for start, end in _code_spans(safe))
+    marker_on_fence = any(_MARKER in line and _FENCE.fullmatch(line) for line in safe.splitlines())
+    if lost_marker or marker_in_code or marker_on_fence:
         return trace_markdown(run.text), False
-    parts = safe.split(_MARKER)
+    parts = safe.split(placeholder)
     return parts[0] + "".join(
         f" :blue-badge[{passage.number}]{tail}" for passage, tail in zip(positioned, parts[1:])
     ), True

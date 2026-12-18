@@ -84,13 +84,13 @@ def _reasoning(cell, key):
         st.markdown(neutralize_markdown(text))
 
 
-def _search_link(url: str) -> str:
-    # Keep malformed multiline values inside a single Markdown list item.
-    label = inline_text(url.replace("\r\n", " ").replace("\r", " ").replace("\n", " "), verbatim=True)
+def _search_link(url: str, *, label: str | None = None) -> str:
     if _HTTP_URL.fullmatch(url) is None:
-        return label
+        # Keep malformed multiline values inside a single Markdown list item.
+        return inline_text(url.replace("\r\n", " ").replace("\r", " ").replace("\n", " "), verbatim=True)
+    literal = inline_text(label or url, verbatim=True)
     destination = url.replace("\\", "\\\\").replace("&", r"\&")
-    return f"[{label}](<{destination}>)"
+    return f"[{literal}](<{destination}>)"
 
 
 def _search_queries(cell, key):

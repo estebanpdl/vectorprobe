@@ -6,8 +6,8 @@ from urllib.parse import urlsplit
 import streamlit as st
 
 from ..anatomy import (
-    Row, TextRun, Trace, build_trace, marked_markdown, numbered, queries, source_number, step_label, step_reference,
-    trace_markdown,
+    Row, TextRun, Trace, build_trace, link_url, marked_markdown, numbered, queries, source_number, step_label,
+    step_reference, trace_markdown,
 )
 from ..coordinates import (
     Question, cell_link, language_name, reasoning_name, search_name, select_question, study_questions,
@@ -15,12 +15,11 @@ from ..coordinates import (
 from ..data import Coordinate, StudyData
 from ..presentation import OTHER_OUTCOME, OUTCOMES, outcome_key, secondary_text
 from ..text import inline_text, neutralize_markdown
-from .cell import _select_take
+from .cell import _HTTP_URL, _search_link, _select_take
 
 
 _FULL_TEXT_LIMIT = 480
 _PREVIEW_LIMIT = 280
-_HTTP_URL = re.compile(r"https?://[^\s<>\x00-\x1f\x7f]+", re.IGNORECASE)
 _ONLY_LINK = re.compile(r"\s*\(?\[[^\]]+\]\(.+\)\)?[.!?]?\s*", re.DOTALL)
 _ENCRYPTED = "The provider returned this reasoning encrypted, without readable text."
 _BIND = {"bind": "query-params"}
@@ -97,24 +96,17 @@ def _missing_steps(cell: dict, status: str, link_to_read, params: dict[str, str]
         )
 
 
-def _url(url: str, *, label: str | None = None) -> str:
-    literal = inline_text(label or " ".join(url.splitlines()), verbatim=True)
-    if _HTTP_URL.fullmatch(url):
-        # Preserve literal escapes and ampersands in the Markdown destination.
-        destination = url.replace("\\", "\\\\").replace("&", r"\&")
-        return f"[{literal}](<{destination}>)"
-    return literal
-
-
 def _source(link, *, host_only: bool = False) -> str:
-    url, title = link["url"], link.get("title")
+    url, title = link_url(link), link.get("title")
+    if not url:
+        return inline_text(title) if title else ":small[:gray[URL not recorded]]"
     host = None
     if host_only and _HTTP_URL.fullmatch(url):
         try:
             host = urlsplit(url).hostname
         except ValueError:
             pass
-    address = _url(url, label=host)
+    address = _search_link(url, label=host)
     return f"{inline_text(title)} · {address}" if title and title != host else address
 
 
@@ -122,18 +114,19 @@ def _badges(numbers) -> str:
     return "".join(f" :blue-badge[{number}]" for number in numbers)
 
 
-def _result_list(links, trace: Trace, reference_urls: set[str]) -> None:
-    urls = {link["url"] for link in links}
-    cited = sum(url in trace.cited_by for url in urls)
+def _result_list(step_path: str, links, trace: Trace, reference_urls: set[str]) -> None:
+    entries = [(link, link_url(link), trace.result_citations(step_path, link)) for link in links]
+    urls = {url for _, url, _ in entries if url}
+    cited_urls = {url for _, url, numbers in entries if url and numbers}
+    cited = len(cited_urls) + sum(url is None and bool(numbers) for _, url, numbers in entries)
     label = numbered(len(links), "result") + " listed"
     label += f" · {cited} cited in the text" if cited else " · none cited in the text"
     if reference_urls:
         label += f" · {len(urls & reference_urls)} in the response's references"
     with st.expander(label):
         lines = []
-        for n, link in enumerate(links, 1):
-            url = link["url"]
-            markers = _badges(trace.cited_by.get(url, ()))
+        for n, (link, url, numbers) in enumerate(entries, 1):
+            markers = _badges(numbers)
             if url in reference_urls:
                 markers += " :gray-badge[ref]"
             lines.append(f"{n}. {_source(link)}{markers}")
@@ -218,7 +211,7 @@ def _show_run(row: Row, key: str) -> None:
     body, positions_shown = marked_markdown(run)
     with st.container(key=f"answer-anatomy-run-{key}"):
         with st.container(key=f"anatomy-text-{key}", gap="xsmall"):
-            _show_text(run.text, body, final=row.final)
+            _show_text(run.text, body, final=row.final or row.steps[0]["order"] == "unknown")
     if not positions_shown:
         secondary_text("Markers are hidden for this text.")
     if run.passages:
@@ -301,7 +294,7 @@ def _show_row(trace: Trace, row: Row, seen: set[str], reference_urls: set[str], 
         _show_entries(row, seen)
         _show_step_body(step, row, str(number))
         if links := trace.listed.get(step["path"]):
-            _result_list(links, trace, reference_urls)
+            _result_list(step["path"], links, trace, reference_urls)
 
 
 def _show_step_body(step, row: Row, key: str) -> None:
@@ -322,7 +315,7 @@ def _show_step_body(step, row: Row, key: str) -> None:
         if row.kind == "find_in_page" and step.get("summary"):
             st.markdown(inline_text(step["summary"], verbatim=True))
         if url := step.get("url"):
-            st.markdown(_url(url))
+            st.markdown(_search_link(url))
     elif row.kind not in {"search_results", "tool_result"} and step.get("summary"):
         st.markdown(inline_text(step["summary"]))
 
@@ -332,11 +325,13 @@ def _show_sources(trace: Trace, sources) -> None:
     full = []
     for step, link in sources:
         n = source_number(step)
-        badges = _badges(trace.cited_by.get(link["url"], ())) or " :small[:gray[not cited]]"
+        badges = _badges(trace.result_citations(step["path"], link)) or " :small[:gray[not cited]]"
         st.markdown(f"{n}\\. {_source(link, host_only=True)}{badges}")
-        full.append(f"{n}\\. {_source(link)}")
-    with st.expander("Full URLs"):
-        st.markdown("\n\n".join(full))
+        if link_url(link):
+            full.append(f"{n}\\. {_source(link)}")
+    if full:
+        with st.expander("Full URLs"):
+            st.markdown("\n\n".join(full))
 
 
 def _show_rail(trace: Trace, provider: str) -> None:
@@ -359,7 +354,8 @@ def _show_rail(trace: Trace, provider: str) -> None:
             _show_sources(trace, sources)
         if trace.references:
             st.markdown(f"**References for the whole response · {len(trace.references):,}**")
-            with st.expander(numbered(len(trace.references), "URL")):
+            item = "URL" if all(link_url(link) for link in trace.references) else "reference"
+            with st.expander(numbered(len(trace.references), item)):
                 st.markdown("\n".join(f"{i}. {_source(link)}" for i, link in enumerate(trace.references, 1)))
         for row in trace.unordered_rows:
             step = row.steps[0]
@@ -370,18 +366,14 @@ def _show_rail(trace: Trace, provider: str) -> None:
             if kind == "citation":
                 st.markdown("**Citation links without a text position**")
                 for link in step.get("links") or ():
-                    if link.get("url"):
+                    if link["kind"] == "citation":
                         st.markdown(_source(link, host_only=True))
                 continue
             label = step_label(step, kind)
             if kind == "encrypted" and (count := _row_meta(trace, row)):
                 label += f" {count}"
             st.markdown(f"**{inline_text(label)}**")
-            if kind == "text" and step.get("text"):
-                with st.container(key=f"answer-anatomy-{key}"):
-                    st.markdown(trace_markdown(step["text"]))
-            else:
-                _show_step_body(step, row, key)
+            _show_step_body(step, row, key)
 
 
 def _show_trace(trace: Trace, coordinate: Coordinate) -> None:
@@ -406,10 +398,10 @@ def _show_trace(trace: Trace, coordinate: Coordinate) -> None:
             st.markdown("### In order")
             with st.container(key="anatomy-spine", gap=None):
                 seen = set()
-                reference_urls = {link["url"] for link in trace.references}
+                reference_urls = {url for link in trace.references if (url := link_url(link))}
                 for index, row in enumerate(trace.rows):
                     _show_row(trace, row, seen, reference_urls, last=index == len(trace.rows) - 1)
-            if not any(row.text_run is not None for row in trace.rows):
+            if not trace.has_text:
                 secondary_text("No text step recorded.")
         with rail:
             _show_rail(trace, coordinate.provider)

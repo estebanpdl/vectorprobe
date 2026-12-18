@@ -85,6 +85,38 @@ class AnatomyModelTests(TestCase):
         self.assertEqual(model.order, ("Text",))
         self.assertTrue(model.searched)
 
+    def test_missing_result_url_preserves_the_slot_and_match_number(self):
+        missing = {"kind": "source", "url": None}
+        named = link("source", "known")
+        citation = link("citation", "known", start_index=0, end_index=5)
+        search = step(0, "search", links=[missing, named, {"kind": "source", "title": "Title alone"}])
+        model = trace(search, step(1, "text", text="Claim.", links=[citation]))
+
+        self.assertEqual(model.listed[search["path"]], tuple(search["links"]))
+        source, = model.rows[-1].text_run.passages[0].sources
+        self.assertEqual(source.evidence, ("Same URL as result 2 of step 1 (search)",))
+        self.assertEqual(model.result_citations(search["path"], named), (1,))
+        self.assertEqual(model.result_citations(search["path"], missing), ())
+
+    def test_missing_citation_url_uses_only_the_explicit_target(self):
+        path = "$.candidates[0].groundingMetadata.groundingChunks[0]"
+        result = step(0, "search_results", order="unknown", path=path, links=[
+            {"kind": "source", "url": None, "title": "Named source"},
+        ])
+        other = step(1, "search_results", order="unknown", links=[{"kind": "source", "url": "   "}])
+        cited = {"kind": "citation", "title": "Named source", "target_path": path, "start_index": 0, "end_index": 5}
+        unlinked = {"kind": "citation", "url": "   ", "title": "Unlinked citation", "start_index": 0, "end_index": 5}
+        model = trace(step(0, "text", text="Claim.", links=[cited, unlinked]),
+                      provider="gemini", unordered=[result, other])
+
+        passage, = model.rows[0].text_run.passages
+        self.assertEqual([source.link for source in passage.sources], [cited, unlinked])
+        self.assertEqual(passage.sources[0].evidence, ("The provider links this passage to source 1 without a position",))
+        self.assertEqual(passage.sources[1].evidence, ("Citation URL unavailable.",))
+        self.assertFalse(model.cited_by)
+        self.assertEqual(model.result_citations(path, result["links"][0]), (1,))
+        self.assertEqual(model.result_citations(other["path"], other["links"][0]), ())
+
     def test_opaque_reasoning_groups_without_merging_readable_reasoning(self):
         model = trace(
             step(0, "reasoning", opaque=True), step(1, "reasoning", opaque=True),
@@ -131,6 +163,44 @@ class AnatomyModelTests(TestCase):
         self.assertFalse(model.cited_by)
         self.assertIn("1 reference for the whole response", model.counts)
 
+    def test_unordered_xai_text_keeps_its_citations_separate_from_receipt_references(self):
+        local = link("citation", "message", title="Message citation")
+        wide = link("source", "whole", title="Whole-response reference")
+        model = trace(
+            step(0, "search", queries=["query"], links=[link("source", "message"), link("source", "whole")]),
+            provider="xai",
+            unordered=[
+                step(0, "text", order="unknown", text="Concurrent text.", links=[local]),
+                step(1, "citation", order="unknown", path="$.citations", links=[wide]),
+            ],
+        )
+
+        self.assertTrue(model.has_text)
+        self.assertIsNone(model.rows[0].text_run)
+        self.assertEqual(model.order, ("Search",))
+        run = model.unordered_rows[0].text_run
+        self.assertEqual(marked_markdown(run), ("Concurrent text.", True))
+        passage, = run.passages
+        self.assertEqual((passage.number, passage.start, passage.position), (1, None, None))
+        self.assertEqual(passage.sources[0].link, local)
+        self.assertEqual(model.cited_by, {local["url"]: (1,)})
+        self.assertEqual(model.references, (wide,))
+        self.assertIn("1 cited passage · 1 reference for the whole response", model.counts)
+
+    def test_unordered_text_runs_keep_separate_passage_numbers(self):
+        model = trace(
+            step(0, "text", text="Ordered.", links=[link("citation", "first", start_index=0, end_index=7)]),
+            provider="xai",
+            unordered=[
+                step(0, "text", order="unknown", text="First unpositioned.", links=[link("citation", "second")]),
+                step(1, "text", order="unknown", text="Second unpositioned.", links=[link("citation", "third")]),
+            ],
+        )
+        self.assertEqual([row.text_run.text for row in model.unordered_rows],
+                         ["First unpositioned.", "Second unpositioned."])
+        self.assertEqual([row.text_run.passages[0].number for row in model.unordered_rows], [2, 3])
+        self.assertEqual(model.order, ("Text",))
+
     def test_unusable_offsets_leave_the_passage_position_unshown(self):
         model = trace(step(0, "text", text="Answer.", links=[link("citation", "unplaced")]))
         passage, = model.rows[0].text_run.passages
@@ -147,6 +217,21 @@ class AnatomyModelTests(TestCase):
         self.assertTrue(positioned)
         self.assertIn("\x60\x60example with spaces\x60\x60 :blue-badge[1]", markdown)
         self.assertIn("**bold claim**. :blue-badge[2]", markdown)
+
+    def test_citation_of_a_bare_url_puts_the_badge_after_the_generated_code_span(self):
+        url = "https://example.test/leaf"
+        text = f"See {url}."
+        citation = link("citation", "leaf", start_index=4, end_index=len(text) - 1)
+        model = trace(step(0, "text", text=text, links=[citation]))
+
+        self.assertEqual(marked_markdown(model.rows[0].text_run), (f"See \x60{url}\x60. :blue-badge[1]", True))
+
+    def test_marker_on_a_closing_fence_uses_the_hidden_marker_fallback(self):
+        text = "\x60\x60\x60\nClaim.\n\x60\x60\x60"
+        citation = link("citation", "page", start_index=4, end_index=10)
+        model = trace(step(0, "text", text=text, links=[citation]))
+
+        self.assertEqual(marked_markdown(model.rows[0].text_run), (text, False))
 
     def test_a_sentinel_lost_in_a_link_omits_markers_and_keeps_passages(self):
         text = '[label](<https://example.test/page> "link title") survives.'
@@ -175,6 +260,7 @@ class AnatomyModelTests(TestCase):
         self.assertIsNone(build_trace({"steps": None, "unordered_steps": None}))
         empty = trace()
         self.assertFalse(empty.rows)
+        self.assertFalse(empty.has_text)
         self.assertFalse(empty.unordered)
         unknown = trace(unordered=[step(0, "reasoning", order="unknown", opaque=True)])
         self.assertFalse(unknown.rows)
