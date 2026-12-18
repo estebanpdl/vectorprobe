@@ -115,3 +115,186 @@
 .st-key-manual-coverage :is(p, [data-testid="stText"]) {
   overflow-wrap: anywhere;
 }
+
+.stMainBlockContainer:has(.st-key-anatomy-page) {
+  padding-block-start: 4rem;
+}
+
+.st-key-anatomy-page hr {
+  margin-block: .5rem;
+}
+
+.st-key-anatomy-page :is(p, li, pre, code) {
+  overflow-wrap: anywhere;
+}
+
+.st-key-anatomy-page pre,
+.st-key-anatomy-page code,
+.st-key-anatomy-page [data-testid="stText"] :is(pre, span) {
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+
+.st-key-anatomy-page :is(a, li) code,
+.st-key-anatomy-page [class*="st-key-anatomy-head-"] code,
+.st-key-anatomy-page [class*="st-key-anatomy-path-"] code {
+  color: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+.st-key-anatomy-page :is(.st-key-anatomy-caption, .st-key-anatomy-counts) p,
+.st-key-anatomy-page [class*="st-key-anatomy-queries-"] :is(p, li, code, [data-testid="stText"] span) {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 14px;
+}
+
+.st-key-anatomy-page [class*="st-key-anatomy-queries-"] code {
+  color: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+.st-key-anatomy-page [class*="st-key-anatomy-reasoning-"] :is(p, li, blockquote) {
+  font-family: "Commissioner", system-ui, sans-serif;
+  font-size: 15px;
+}
+
+.st-key-anatomy-page [class*="st-key-anatomy-passages-"] p:not([class*="st-key-answer-anatomy-quote-"] p) {
+  font-size: 14px;
+  line-height: 1.5;
+  hyphens: none;
+}
+
+.st-key-anatomy-page [class*="st-key-answer-anatomy-quote-"] p {
+  font-size: 15px;
+}
+
+.st-key-anatomy-page .st-key-anatomy-selector input {
+  font-size: 14px;
+}
+
+.st-key-anatomy-columns h3 {
+  font-family: "Commissioner", system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: .035em;
+  text-transform: uppercase;
+}
+
+.st-key-anatomy-columns [data-testid="stColumn"] {
+  min-width: 0;
+}
+
+.st-key-anatomy-rail {
+  border-style: dashed;
+}
+
+.st-key-anatomy-rail ol {
+  padding-inline-start: 2.25rem;
+}
+
+.st-key-anatomy-spine [class*="st-key-anatomy-step-"] {
+  position: relative;
+  padding-inline-start: 46px;
+  padding-block-end: 22px;
+}
+
+.st-key-anatomy-spine [class*="st-key-anatomy-step-"]::before,
+.st-key-anatomy-spine [class*="st-key-anatomy-step-"]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.st-key-anatomy-spine [class*="st-key-anatomy-step-"]::before {
+  inset-block: calc(.75rem + 7px) calc(5px - .75rem);
+  inset-inline-start: 13px;
+  width: 2px;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.st-key-anatomy-spine [class*="st-key-anatomy-step-"][class*="-last"]::before {
+  display: none;
+}
+
+.st-key-anatomy-spine [class*="st-key-anatomy-step-"]::after {
+  inset-block-start: calc(.75rem - 5px);
+  inset-inline-start: 8px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid color-mix(in srgb, currentColor 85%, transparent);
+  border-radius: 50%;
+}
+
+.st-key-anatomy-spine [class*="st-key-anatomy-step-encrypted-"]::after {
+  border-style: dashed;
+}
+
+.st-key-anatomy-spine [class*="st-key-anatomy-step-text-"]::after {
+  display: none;
+}
+
+.st-key-anatomy-spine [class*="st-key-anatomy-step-text-"] [class*="st-key-anatomy-head-"] p > .stMarkdownColoredText:first-child {
+  position: absolute;
+  margin-inline-start: -38px;
+  margin-block-start: 7px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: currentColor;
+  font-size: 0;
+}
+
+.st-key-anatomy-spine [class*="st-key-anatomy-head-"] code {
+  margin-inline-end: .45rem;
+}
+
+.st-key-anatomy-spine [class*="st-key-anatomy-head-"] strong + .stMarkdownColoredText {
+  margin-inline-start: .25rem;
+  font-size: .875rem;
+}
+
+.st-key-anatomy-spine [class*="st-key-anatomy-path-"] :is(p, code) {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .st-key-anatomy-selector [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .5rem 1rem;
+  }
+
+  .st-key-anatomy-selector [data-testid="stColumn"] {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .st-key-anatomy-selector [data-testid="stColumn"]:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .st-key-anatomy-columns [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]) {
+    flex-direction: column;
+  }
+
+  .st-key-anatomy-columns [data-testid="stColumn"] {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+
+  .st-key-anatomy-spine [class*="st-key-anatomy-step-"] {
+    padding-inline-start: 30px;
+  }
+
+  .st-key-anatomy-spine [class*="st-key-anatomy-step-text-"] [class*="st-key-anatomy-head-"] p > .stMarkdownColoredText:first-child {
+    margin-inline-start: -22px;
+  }
+
+  .st-key-anatomy-spine [class*="st-key-anatomy-head-"] {
+    flex-direction: column;
+    gap: .25rem;
+  }
+}

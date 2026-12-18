@@ -99,13 +99,38 @@ class ReaderQueryTests(StudyCase):
             self.assertEqual(step["text"], legacy.takes[coordinate][0].cell["answer"])
             self.assertEqual(take.cell["unordered_steps"], [])
 
-    def reader(self):
+    def reader(self, query_params=None):
         from streamlit.testing.v1 import AppTest
 
+        app = AppTest.from_file(str(APP / "reader.py"))
+        if query_params:
+            app.query_params.update(query_params)
         with sitecustomize.loopback_tcp(), patch.object(sys, "argv", [str(APP / "reader.py"), str(self.root)]):
-            app = AppTest.from_file(str(APP / "reader.py")).run()
+            app.run()
         self.assertFalse(app.exception)
         return app
+
+    def test_reader_navigation_includes_anatomy_after_read(self):
+        write_pair(self.root, "study-navigation", [cell()])
+        app = self.reader()
+        links = app.sidebar.get("page_link")
+        self.assertEqual([link.proto.label for link in links], ["Read", "Anatomy", "Sources", "Coverage"])
+
+    def test_read_applies_anatomy_coordinate_before_binding_widgets(self):
+        write_pair(self.root, "study-navigation", [
+            cell(job="first", query_id="q1", planned_order=1),
+            cell(job="second", query_id="q2", planned_order=2, search_requested=False),
+            cell(job="selected", query_id="q2", planned_order=3, requested_model="chosen",
+                 repetition_index=2, answer="The selected take."),
+        ])
+        params = {f"anatomy-cell-{key}": value for key, value in {
+            "question": "EN q2", "model": "openrouter:chosen@sample/fp8",
+            "lang": "en", "search": "on", "reasoning": "on", "rep": "2", "axis": "search",
+        }.items()}
+        app = self.reader(params)
+        self.assertIn("The selected take.", [item.value for item in app.markdown])
+        self.assertEqual(app.pills(key="rep").value, [2])
+        self.assertFalse(any(key.startswith("anatomy-cell-") for key in app.query_params))
 
     def test_reader_shows_recorded_search_queries(self):
         from vectorprobe.app.data import load_study

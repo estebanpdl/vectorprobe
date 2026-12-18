@@ -6,6 +6,8 @@ The first visit follows your system's Light or Dark setting. Open the menu in th
 
 Read opens on the first question and selects the first axis with at least two values, checking Language, Search, Reasoning and Model in order. Values follow campaign and admission order. Two values appear side by side. With three or more, choose which two to compare. Error cards show the recorded HTTP status, provider fields and message when available. Expand **Error field sources** to see which fields and response paths supplied the values.
 
+Anatomy traces one API take through recorded reasoning, searches, opened pages and text. The spine follows the recorded order. The adjacent panel holds evidence without a recorded position. Citation badges identify passages and show any matching URLs in the recorded results. Anatomy uses response steps from export schema 15 and later. Open an older take in Read, or re-export its campaign to add available steps.
+
 Coverage uses the same condition order and opens a selected cell and repetition in Read. Select a repetition above the grid, then a model and condition. Each symbol represents one repetition, in order.
 
 - **● Supported (answered)** means this request produced an answer. Check the recorded controls and reasoning evidence to see whether the service applied a setting.
@@ -21,7 +23,7 @@ The qualified Windows x64 environment uses Python 3.14.7, Streamlit 1.66.1, pand
 
 ## Files and entry points
 
-The installed application is the `vectorprobe.app` package under `src/vectorprobe/app/`. The launcher uses `streamlit_app/` as the working directory in both wheel and editable installations. Its `reader.py` loads the study and registers Read, Sources and Coverage through Streamlit navigation. The same directory holds `.streamlit/config.toml`, `theme/reading.css` and the locally served font files and licences in `static/fonts/`.
+The installed application is the `vectorprobe.app` package under `src/vectorprobe/app/`. The launcher uses `streamlit_app/` as the working directory in both wheel and editable installations. Its `reader.py` loads the study and registers Read, Anatomy, Sources and Coverage through Streamlit navigation. The same directory holds `.streamlit/config.toml`, `theme/reading.css` and the locally served font files and licences in `static/fonts/`.
 
 ## Export interface
 
@@ -80,7 +82,7 @@ To read an older campaign with the new fields, start in the study directory and 
 
 For questions from reviewed drafts, expand **Question source** in Read to see the passage, original wording, drafting provider and model. The reader accepts the additional comparison fields in schema 10 and leaves them out of the display. Schema 11 keeps the identifiers for analysis.
 
-Schema 12 uses the runner's decision for each selected attempt, even if a parameter rejection has no repeat or the service supplied only a message. The fields `rejected_control`, `held_control` and `held_by_attempt_id` keep this evidence separate from the provider's recorded error. In older exports, the reader can identify a rejection when a held repeat names that attempt. To recover a lone rejection, run `vectorprobe export CAMPAIGN_DIRECTORY cells.parquet --latest-schema` and open the resulting pair.
+Schema 12 uses the runner's decision for each selected attempt, even if a parameter rejection has no repeat or the service supplied only a message. The fields `rejected_control`, `held_control` and `held_by_attempt_id` keep this evidence separate from the provider's recorded error. In older exports, the reader can identify a rejection when a held repeat names that attempt. To recover a lone rejection, run `vectorprobe export CAMPAIGN_DIRECTORY exports/cells.parquet --latest-schema` from the study directory, then reopen the study with `vectorprobe app .`.
 
 Schema 7 supplies `provider_error_code`, `provider_error_type`, `upstream_error_code`, `upstream_provider`, `provider_error_message` and `sdk_error_type` on `Take.cell` and each entry in `Take.cell["attempts"]`. The loader decodes `provider_error_evidence` to a dictionary of `{"path", "value"}` records and restores the original integer or string codes. Fields without evidence are nullable. Older schemas expose `None` for the new fields. If two tables contain the same selected receipt, the loader prefers the copy with the newer schema. [Column sources](../docs/export-data-dictionary.md#reported-errors-schema-7)
 
