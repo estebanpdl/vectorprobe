@@ -94,6 +94,21 @@ class AnatomyModelTests(TestCase):
         self.assertEqual(len(model.rows[0].steps), 2)
         self.assertEqual(model.order, ("Encrypted reasoning ×2", "Reasoning", "Text"))
 
+    def test_unordered_encrypted_reasoning_groups_only_adjacent_items(self):
+        unordered = [
+            *(step(index, "reasoning", order="unknown", opaque=True) for index in range(5)),
+            step(5, "reasoning", order="unknown", text="Readable reasoning."),
+            step(6, "reasoning", order="unknown", opaque=True),
+            step(7, "reasoning", order="unknown", opaque=True),
+        ]
+        model = trace(step(0, "text", text="Answer."), provider="xai", unordered=unordered)
+
+        self.assertEqual([row.kind for row in model.unordered_rows], ["encrypted", "reasoning", "encrypted"])
+        self.assertEqual([row.steps for row in model.unordered_rows],
+                         [tuple(unordered[:5]), (unordered[5],), tuple(unordered[6:])])
+        self.assertIn("8 without a position", model.counts)
+        self.assertEqual(model.order, ("Text",))
+
     def test_uncited_links_do_not_create_passages(self):
         uncited = link("uncited", "one")
         model = trace(step(0, "text", text="Hello.", links=[uncited]), provider="openrouter")

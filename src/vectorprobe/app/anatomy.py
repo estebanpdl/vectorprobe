@@ -1,6 +1,7 @@
 """Build a response trace from one take's exported steps."""
 
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import groupby
 import re
@@ -72,6 +73,10 @@ class Trace:
     counts: str
     order: tuple[str, ...]
     searched: bool
+
+    @property
+    def unordered_rows(self) -> tuple[Row, ...]:
+        return tuple(Row(kind, members) for kind, members in _row_groups(self.unordered, group_text=False))
 
 
 def numbered(count: int, singular: str, plural: str | None = None) -> str:
@@ -156,21 +161,27 @@ def _text_run(steps: tuple[Step, ...], provider: str | None, first_number: int,
     return TextRun("".join(segments), passages, tuple(uncited))
 
 
+def _row_groups(steps: tuple[Step, ...], *, group_text: bool) -> Iterator[tuple[str, tuple[Step, ...]]]:
+    for kind, group in groupby(steps, key=_kind):
+        if kind == "encrypted" or (group_text and kind == "text"):
+            yield kind, tuple(group)
+        else:
+            for step in group:
+                yield step["kind"], (step,)
+
+
 def _ordered_rows(steps: tuple[Step, ...], provider: str | None,
                   by_path: dict[str, Step], listings: dict[str, list]) -> tuple[Row, ...]:
     rows = []
     next_number = 1
     final_index = next((step["index"] for step in reversed(steps) if _kind(step) == "text"), None)
-    for kind, group in groupby(steps, key=_kind):
+    for kind, members in _row_groups(steps, group_text=True):
         if kind == "text":
-            members = tuple(group)
             run = _text_run(members, provider, next_number, by_path, listings)
             rows.append(Row(kind, members, run, members[-1]["index"] == final_index))
             next_number += len(run.passages)
-        elif kind == "encrypted":
-            rows.append(Row(kind, tuple(group)))
         else:
-            rows.extend(Row(kind, (step,)) for step in group)
+            rows.append(Row(kind, members))
     return tuple(rows)
 
 

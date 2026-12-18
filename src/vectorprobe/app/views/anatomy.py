@@ -185,8 +185,6 @@ def _before(text: str, index: int, label: str) -> None:
 
 
 def _show_passages(run: TextRun, positions_shown: bool) -> None:
-    if not run.passages:
-        return
     st.markdown(f"**Where the text came from · {numbered(len(run.passages), 'cited passage')}**")
     reference_points = set()
     for passage in run.passages:
@@ -197,7 +195,8 @@ def _show_passages(run: TextRun, positions_shown: bool) -> None:
             if passage.start is not None:
                 cited = run.text[passage.start:passage.position]
                 quote = neutralize_markdown(_clamp(" ".join(cited.split()), 200))
-                st.markdown(f"{badge} “{quote}”")
+                with st.container(key=f"answer-anatomy-quote-{passage.number}"):
+                    st.markdown(f"{badge} “{quote}”")
                 if len(_plain(cited).strip(" ()[]")) < 60 or _ONLY_LINK.fullmatch(cited):
                     _before(run.text, passage.start, "Text before the cited range:")
             elif passage.position is not None and passage.position not in reference_points:
@@ -217,16 +216,18 @@ def _show_passages(run: TextRun, positions_shown: bool) -> None:
 def _show_run(row: Row, key: str) -> None:
     run = row.text_run
     body, positions_shown = marked_markdown(run)
-    with st.container(key=f"answer-anatomy-run-{key}", gap="small"):
+    with st.container(key=f"answer-anatomy-run-{key}"):
         with st.container(key=f"anatomy-text-{key}", gap="xsmall"):
             _show_text(run.text, body, final=row.final)
-            if not positions_shown:
-                secondary_text("Markers are hidden for this text.")
-        _show_passages(run, positions_shown)
-        if run.uncited:
-            label = numbered(len(run.uncited), "link") + " attached to the text, marked uncited by the provider"
-            with st.expander(label):
-                st.markdown("\n".join(f"{i}. {_source(link)}" for i, link in enumerate(run.uncited, 1)))
+    if not positions_shown:
+        secondary_text("Markers are hidden for this text.")
+    if run.passages:
+        with st.container(key=f"anatomy-passages-{key}", gap="xsmall"):
+            _show_passages(run, positions_shown)
+    if run.uncited:
+        label = numbered(len(run.uncited), "link") + " attached to the text, marked uncited by the provider"
+        with st.expander(label):
+            st.markdown("\n".join(f"{i}. {_source(link)}" for i, link in enumerate(run.uncited, 1)))
 
 
 def _row_meta(trace: Trace, row: Row) -> str:
@@ -360,8 +361,9 @@ def _show_rail(trace: Trace, provider: str) -> None:
             st.markdown(f"**References for the whole response · {len(trace.references):,}**")
             with st.expander(numbered(len(trace.references), "URL")):
                 st.markdown("\n".join(f"{i}. {_source(link)}" for i, link in enumerate(trace.references, 1)))
-        for step in trace.unordered:
-            kind = step["kind"]
+        for row in trace.unordered_rows:
+            step = row.steps[0]
+            kind = row.kind
             if kind in {"search", "search_results", "source"} or (kind == "citation" and provider == "xai"):
                 continue
             key = f"unordered-{step['index']}"
@@ -371,13 +373,15 @@ def _show_rail(trace: Trace, provider: str) -> None:
                     if link.get("url"):
                         st.markdown(_source(link, host_only=True))
                 continue
-            kind = "encrypted" if kind == "reasoning" and step.get("opaque") else kind
-            st.markdown(f"**{inline_text(step_label(step, kind))}**")
+            label = step_label(step, kind)
+            if kind == "encrypted" and (count := _row_meta(trace, row)):
+                label += f" {count}"
+            st.markdown(f"**{inline_text(label)}**")
             if kind == "text" and step.get("text"):
                 with st.container(key=f"answer-anatomy-{key}"):
                     st.markdown(trace_markdown(step["text"]))
             else:
-                _show_step_body(step, Row(kind, (step,)), key)
+                _show_step_body(step, row, key)
 
 
 def _show_trace(trace: Trace, coordinate: Coordinate) -> None:

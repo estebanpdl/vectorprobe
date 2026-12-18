@@ -160,6 +160,16 @@
   font-size: 15px;
 }
 
+.st-key-anatomy-page [class*="st-key-anatomy-passages-"] p:not([class*="st-key-answer-anatomy-quote-"] p) {
+  font-size: 14px;
+  line-height: 1.5;
+  hyphens: none;
+}
+
+.st-key-anatomy-page [class*="st-key-answer-anatomy-quote-"] p {
+  font-size: 15px;
+}
+
 .st-key-anatomy-page .st-key-anatomy-selector input {
   font-size: 14px;
 }
@@ -178,6 +188,10 @@
 
 .st-key-anatomy-rail {
   border-style: dashed;
+}
+
+.st-key-anatomy-rail ol {
+  padding-inline-start: 2.25rem;
 }
 
 .st-key-anatomy-spine [class*="st-key-anatomy-step-"] {
