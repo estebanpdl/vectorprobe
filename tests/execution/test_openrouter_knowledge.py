@@ -3,12 +3,14 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+from unittest.mock import patch
 
 from tests.execution.test_rejection_messages import MANDATORY, answer, observation
 from tests.support import StudyCase, forbid_provider_key_reads
 from tests.support.blueprint_models import write_draft_prices
 from tests.support.forecast_history import gateway, receipt
 from tests.support.openrouter import ALTERNATE, ENABLED, MODEL, PREFERRED, endpoint
+from vectorprobe.auth import protection
 from vectorprobe.cli import main
 from vectorprobe.configuration.schema import StudyError
 from vectorprobe.knowledge import catalog, ledger, reliability
@@ -96,6 +98,70 @@ class GatewayKnowledgeTests(StudyCase):
         for change in ({"gateway_wide": "yes"}, {"code": 400}):
             with self.subTest(change=change), self.assertRaises(StudyError):
                 ledger.append([saved | dict(receipt="c" * 64, error=saved["error"] | change)])
+
+    def exchange(self, name, *rows):
+        path = self.root / f"{name}.json"
+        with patch.object(protection, "home_path", return_value=self.root / name):
+            ledger.append(rows)
+            self.assertEqual(ledger.export_file(path), len(rows))
+        return path
+
+    def check_scope_import(self, *, refreshed_first):
+        cell = self.single_endpoint()
+        marked = observation(cell, 1, GATEWAY_ERROR)
+        legacy = marked | {"error": dict(code="unsupported_value", type=None)}
+        extra = answer(cell, 2, {"endpoint_tag": PREFERRED}, 19)
+        first, second = (marked, legacy) if refreshed_first else (legacy, marked)
+        self.assertEqual(ledger.import_file(self.exchange("initial", first)), 1)
+        original, = ledger.read()
+        self.assertTrue(original["imports"])
+
+        batch = self.exchange("batch", second, extra)
+        self.assertEqual(ledger.import_file(batch), 1 if refreshed_first else 2)
+        merged, added = ledger.read()
+        self.assertEqual(merged, marked | {"imports": original["imports"]})
+        self.assertTrue(added["imports"])
+        self.assertEqual(added | {"imports": []}, extra)
+        self.assertEqual(ledger.import_file(batch), 0)
+        self.assertEqual(ledger.read(), [merged, added])
+        current = self.expanded_pool()
+        self.assertEqual(lookup(rebuild(ledger.read()), current.request)["rejected"], 1)
+
+    def test_refreshed_import_enriches_an_older_receipt(self):
+        self.check_scope_import(refreshed_first=False)
+
+    def test_archived_import_keeps_verified_gateway_scope(self):
+        self.check_scope_import(refreshed_first=True)
+
+    def test_scope_import_keeps_private_attempt_measurements(self):
+        cell = self.single_endpoint()
+        marked = observation(cell, 1, GATEWAY_ERROR)
+        attempt = receipt(cell.request)["attempt"]
+        attempt.update(outcome="received_error", error_class="terminal", latency_seconds=1.25)
+        local = marked | dict(version=2, attempt=attempt, error=dict(code="unsupported_value", type=None))
+        ledger.append([local])
+        self.assertEqual(ledger.import_file(self.exchange("refreshed", marked)), 1)
+        self.assertEqual(ledger.read_attempts(), [local | {"error": marked["error"]}])
+
+    def test_gateway_scope_cannot_repair_conflicting_imports(self):
+        cell = self.single_endpoint()
+        marked = observation(cell, 1, GATEWAY_ERROR)
+        extra = answer(cell, 2, {"endpoint_tag": PREFERRED}, 19)
+        batch = self.exchange("batch", extra, marked)
+        older = marked | {"error": dict(code="unsupported_value", type=None)}
+        for name, change in (
+            ("code", dict(error=dict(code="unsupported_parameter", type=None))),
+            ("time", dict(observed_at="2026-12-15T00:00:00Z")),
+            ("control", dict(control=None)),
+            ("outcome", dict(outcome="received_error", control=None)),
+            ("answer", dict(outcome="accepted", control=None, error=None)),
+        ):
+            with self.subTest(name=name), patch.object(protection, "home_path", return_value=self.root / name):
+                prior = older | change
+                ledger.append([prior])
+                with self.assertRaisesRegex(StudyError, "conflicting knowledge import"):
+                    ledger.import_file(batch)
+                self.assertEqual(ledger.read(), [prior])
 
     def test_endpoint_error_cannot_mask_a_tagged_answer_for_the_larger_pool(self):
         old = self.single_endpoint()

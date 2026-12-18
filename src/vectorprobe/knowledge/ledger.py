@@ -122,9 +122,11 @@ def _combine(prior, row, request=None):
             raise _Conflict("Conflicting knowledge records for one receipt")
     original = left | {"imports": []}
     incoming = right | {"imports": []}
-    if request is not None and (right["error"] or {}).get("gateway_wide") and left["error"]:
-        # A local journal can establish scope that an older projection omitted.
+    if (left["error"] and right["error"]
+            and (left["error"].get("gateway_wide") or right["error"].get("gateway_wide"))):
+        # Older projections lack scope. Keep verified scope from either copy and compare all other fields.
         original["error"] = left["error"] | {"gateway_wide": True}
+        incoming["error"] = right["error"] | {"gateway_wide": True}
         prior = prior | {"error": original["error"]}
     same = original == incoming
     if not same and request is not None:
@@ -302,7 +304,7 @@ def _warn():
 
 
 def merge_recovered(records, *, add_missing=False):
-    """Repair verified (observation, request) pairs. Ordinary imports still require exact matches."""
+    """Only verified (observation, request) pairs can repair a missing control."""
     batch = _unique(row for row, _ in records)
     requests = {_identity(row): request for row, request in records}
     return _write(batch, add_missing=add_missing, requests=requests)

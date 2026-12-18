@@ -544,11 +544,16 @@ Older builds that require the original error fields cannot read rows with
 `error.gateway_wide`. Use a current build on both sides of an exchange.
 Review or regenerate earlier files before sharing them.
 
-Private attempt fields stay local. Importing
-that view again preserves any local measurements. Keep the exchange file
-and its parent outside that directory. Use a regular file with no links
-or junctions in its path. Catalog files and
-credentials stay on the source machine. Import only files you trust.
+When two copies of the same receipt differ only in `error.gateway_wide`,
+import keeps the verified scope in either order. Adding the marker to
+an older receipt counts as one update. Importing the older copy again
+leaves the receipt unchanged. Local measurements and the original
+import history stay intact.
+
+Private attempt fields stay local. Keep the exchange file and its parent
+outside the application home. Use a regular file with no links or junctions
+in its path. Catalog files and credentials stay on the source machine.
+Import only files you trust.
 Vectorprobe validates the batch, merges new observations and
 adds the file's SHA-256 digest and import time to their provenance. Repeating
 an import adds no duplicates. Conflicting records for the same study,
