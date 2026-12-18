@@ -51,7 +51,20 @@ for coordinate, takes in study.takes.items():
     sources = study.sources[selected.campaign, selected.cell["job_id"]]
 ```
 
-The loader accepts schemas 4 through 14 in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 adds serving evidence. Schema 6 adds requested and reported search location. The API source join follows the selected attempt. Unknown schemas, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
+The loader accepts schemas 4 through 15 in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 adds serving evidence. Schema 6 adds requested and reported search location. The API source join follows the selected attempt. Unknown schemas, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
+
+Schema 15 exposes [response steps](../docs/export-data-dictionary.md#response-steps) on each take. Select a coordinate by query, language, variant, provider, model, route, search setting, reasoning arm, location and repetition. Keep the selected take when following a link. Its `target_path` can reference either group. The two lists are `None` for older schemas and missing evidence. An empty list means this group has no entries.
+
+```python
+take = study.takes[coordinate][0]
+ordered = take.cell["steps"] or []
+unknown = take.cell["unordered_steps"] or []
+by_path = {step["path"]: step for step in (*ordered, *unknown)}
+sources = study.sources[take.campaign, take.cell["job_id"]]
+by_url = {source["url"]: source for source in sources}
+```
+
+Display `unknown` separately. Its indices never give a position in `ordered`. Treat the provider's strings as untrusted text. Only `citation` links describe cited material. Keep `source` and `uncited` links separate. When both offsets are available, use `step["text"][link["start_index"]:link["end_index"]]` for the passage.
 
 In Read, **Searched for** lists every [recorded web query](../docs/export-data-dictionary.md#recorded-web-queries) from the selected API attempt. Each starts on its own line and wraps in full. This works with schema 13 and later. The list is absent when the export contains no queries.
 

@@ -196,6 +196,8 @@ def _load(fingerprint):
                 cell["search_queries"] = None
             if cell["schema_version"] < 14:
                 cell["search_raw"] = None
+            if cell["schema_version"] < 15:
+                cell["steps"] = cell["unordered_steps"] = None
             kind = cell["row_kind"]
             if (cell["schema_version"] >= 8 and kind != "manual_coverage"
                     and cell["prompt_sha256"] != prompt_hash(cell.get("prompt"))):

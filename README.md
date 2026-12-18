@@ -170,9 +170,9 @@ The API export keeps one row per admitted cell, including unfinished work and un
 
 In a combined study-directory export, each manual observation revision has its own row. Schema 9 records the instructed search and reasoning settings alongside the displayed controls. Join sources by `observation_revision_id` and read them in `rank` order. Use the `manual_coverage` rows to count observed queries per surface. [Manual fields and coverage](docs/export-data-dictionary.md#manual-observations-and-coverage)
 
-New campaigns automatically export at the latest schema, and earlier campaigns keep their saved schema unless you pass `--latest-schema`. Schema 14 adds provider-supplied links to `search_queries` and records search evidence by response path in `search_raw`. Manual rows leave both fields null. See the [export data dictionary](docs/export-data-dictionary.md#recorded-web-queries).
+New campaigns automatically export at the latest schema, and earlier campaigns keep their saved schema unless you pass `--latest-schema`. Schema 14 adds provider-supplied links to [recorded web queries](docs/export-data-dictionary.md#recorded-web-queries) and records search evidence by response path in `search_raw`. Schema 15 adds [response steps](docs/export-data-dictionary.md#response-steps) in receipt order and a separate list for evidence with unknown order. Manual rows leave these fields null.
 
-A study TOML file or a dispatch campaign directory selects one campaign. To export an older campaign at schema 14, run `vectorprobe export examples/study.toml exports/study-summary.parquet --latest-schema`. The legacy schema 10 migration still produces schema 12 by default. Combined study-directory exports use the latest schema.
+A study TOML file or a dispatch campaign directory selects one campaign. To export an older campaign at schema 15, run `vectorprobe export examples/study.toml exports/study-summary.parquet --latest-schema`. The legacy schema 10 migration still produces schema 12 by default. Combined study-directory exports use the latest schema.
 
 To refresh `attempts.jsonl` and `results.jsonl` with the current fields from the same receipts, run `vectorprobe reproject CAMPAIGN_DIRECTORY`. Both `export` and `reproject` open the journal read-only.
 
