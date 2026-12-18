@@ -34,6 +34,35 @@ _missing_steps({"schema_version": 14}, "answered", lambda link: None, {})
         self.assertTrue(any("exports/cells.parquet" in item.value for item in app.markdown))
 
 
+@skipUnless(find_spec("streamlit"), "requires the app extra")
+class AnatomyViewTests(TestCase):
+    def test_status_and_search_lists_keep_the_recorded_lines(self):
+        from streamlit.testing.v1 import AppTest
+
+        ordered = [step(0, "search", queries=["  first  "])]
+        unordered = [step(0, "search", order="unknown", queries=["second\r\n  line", "third\rfourth"])]
+        app = AppTest.from_string(f"""
+from tests.support.reader import cell
+from vectorprobe.app.data import Coordinate, StudyData, Take
+from vectorprobe.app.views.anatomy import show
+
+row = cell(schema_version=15, steps={ordered!r}, unordered_steps={unordered!r})
+coordinate = Coordinate("question", "en", "openrouter", "sample/model", "sample/fp8", True, "on", 1, None)
+study = StudyData("sample", ("sample-first",), {{coordinate: (Take("sample-first", row),)}}, {{}})
+show(study, lambda link: None)
+""")
+        with sitecustomize.loopback_tcp():
+            app.run()
+        self.assertFalse(app.exception)
+        markdown = [item.value for item in app.markdown]
+        self.assertIn(
+            ":small[:gray[openrouter / sample/fp8 · Search on · Reasoning on · Repetition 1 · "
+            ":green[●] Answer returned]]", markdown,
+        )
+        self.assertIn("- `   first   `", markdown)
+        self.assertIn("- ` second `\\\n  &#8203;`   line `\n- ` third `\\\n  &#8203;` fourth `", markdown)
+
+
 class AnatomyModelTests(TestCase):
     def test_shared_character_range_has_one_passage_and_exact_result_matches(self):
         first = link("citation", "first", start_index=0, end_index=5)

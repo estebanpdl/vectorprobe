@@ -17,7 +17,7 @@ from ..data import StudyData
 from ..text import inline_text
 from ..presentation import (
     MATRIX_CONDITION_WIDTH, MATRIX_ROUTE_WIDTH, MATRIX_ROW_HEIGHT, OTHER_OUTCOME, OUTCOMES,
-    counts_line, is_visible, outcome_key, question_panel, secondary_text,
+    counts_line, is_visible, outcome_key, outcome_mark, question_panel, secondary_text,
 )
 from ..streamlit_app import APP_DIR
 from .cell import show_error
@@ -76,7 +76,10 @@ def _style_for(outcome, palette):
         return f"color: {palette['grayTextColor']}"
     if outcome.color is None:
         return f"color: {palette['textColor']}"
-    return f"color: {palette[outcome.color + 'TextColor']}; background-color: {palette[outcome.color + 'BackgroundColor']}"
+    style = f"color: {palette[outcome.color + 'TextColor']}"
+    if outcome.fill:
+        style += f"; background-color: {palette[outcome.color + 'BackgroundColor']}"
+    return style
 
 
 def _route_precisions(study, question):
@@ -166,7 +169,7 @@ def _show_api_coverage(study, question, index, queries, multiple_questions, open
     )
     legend = {OUTCOMES.get(outcome_key(study.takes[coord][0].cell), OTHER_OUTCOME) for coord in visible_coords
               if is_visible(study.takes[coord][0], show_not_sent)}
-    labels = [f"{outcome.glyph} {outcome.label}" for outcome in (*OUTCOMES.values(), OTHER_OUTCOME)
+    labels = [f"{outcome_mark(outcome)} {outcome.label}" for outcome in (*OUTCOMES.values(), OTHER_OUTCOME)
               if outcome in legend]
     secondary_text(" · ".join([*labels, "† Provider default", "“·” no visible row"]))
 

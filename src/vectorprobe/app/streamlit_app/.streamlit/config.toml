@@ -116,6 +116,9 @@ grayTextColor = "#635A58"
 blueColor = "#975030"
 blueBackgroundColor = "#F9F2EF"
 blueTextColor = "#975030"
+greenColor = "#236F45"
+greenBackgroundColor = "#E9F1EC"
+greenTextColor = "#236F45"
 chartCategoricalColors = ["#B25E39", "#635A58", "#87817F"]
 
 [theme.dark]
@@ -142,4 +145,7 @@ grayTextColor = "#A4A4A4"
 blueColor = "#D4AF37"
 blueBackgroundColor = "#262625"
 blueTextColor = "#D4AF37"
+greenColor = "#5FC08A"
+greenBackgroundColor = "#13261C"
+greenTextColor = "#5FC08A"
 chartCategoricalColors = ["#D4AF37", "#A4A4A4", "#777674"]

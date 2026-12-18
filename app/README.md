@@ -10,7 +10,7 @@ Anatomy traces one API take through recorded reasoning, searches, opened pages a
 
 Coverage uses the same condition order and opens a selected cell and repetition in Read. Select a repetition above the grid, then a model and condition. Each symbol represents one repetition, in order.
 
-- **● Supported (answered)** means this request produced an answer. Check the recorded controls and reasoning evidence to see whether the service applied a setting.
+- **● Answer returned** means the provider returned a final answer. It doesn't describe the answer's content. Check the recorded controls and reasoning evidence to see whether the service applied a setting.
 - **R Rejected** identifies an explicit parameter rejection. Select it for the recorded HTTP status, code, type and message. **Open in Read** places it beside the other condition.
 - **H Held in campaign** marks a matching repeat that was never sent. Its card names the control and the earlier rejected attempt. The short attempt reference matches the rejection card. Expand **Cell details** for the full ID.
 - **✕ Error** covers other received errors. Historical unsupported cells without a campaign reference and study exclusions keep their original labels.
@@ -68,7 +68,7 @@ by_url = {source["url"]: source for source in sources}
 
 Display `unknown` separately. Its indices never give a position in `ordered`. Treat the provider's strings as untrusted text. Only `citation` links describe cited material. Keep `source` and `uncited` links separate. When both offsets are available, use `step["text"][link["start_index"]:link["end_index"]]` for the passage.
 
-In Read, **Searched for** lists every [recorded web query](../docs/export-data-dictionary.md#recorded-web-queries) from the selected API attempt. Each starts on its own line and wraps in full. This works with schema 13 and later. The list is absent when the export contains no queries.
+In Read, **Searched for** lists every [recorded web query](../docs/export-data-dictionary.md#recorded-web-queries) from the selected API attempt. Each query is one list item, shown exactly as recorded. This works with schema 13 and later. The list is absent when the export contains no queries.
 
 Schema 14 shows **Search links** below the queries when the provider returned matching URLs. Eligible HTTP(S) URLs open in a new tab, and other values appear as text.
 

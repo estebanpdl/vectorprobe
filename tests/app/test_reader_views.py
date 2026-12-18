@@ -179,6 +179,26 @@ class ReaderViewTests(TestCase):
         self.assertEqual(app.dataframe[0].value["URL"].tolist(), ["https://example.org/17"])
         self.assertNotIn("Readable reasoning.", [item.value for item in app.markdown])
 
+    def test_take_pills_keep_campaign_punctuation_and_switch_takes(self):
+        from vectorprobe.app.coordinates import take_picker_key
+        from vectorprobe.app.data import coordinate
+
+        trial = self._question_cell("en", "trial", answer="Trial answer.")
+        stable = self._question_cell("en", "stable", hour=1, answer="Stable answer.")
+        write_pair(self.study, "sample-canopy-__trial__", [trial])
+        write_pair(self.study, "sample-stable", [stable])
+
+        app = self._read([str(self.study)])
+        picker = app.pills(key=take_picker_key(coordinate(stable)))
+        self.assertEqual(picker.options, [":green[●] stable", r":green[●] canopy-\_\_trial\_\_"])
+        self.assertIn("Stable answer.", [item.value for item in app.markdown])
+
+        picker.set_value(1)
+        self._run_reader(app)
+        answers = [item.value for item in app.markdown]
+        self.assertIn("Trial answer.", answers)
+        self.assertNotIn("Stable answer.", answers)
+
     def test_link_focuses_exact_route_and_selected_repetition(self):
         from vectorprobe.app.coordinates import cell_link, study_questions
         from vectorprobe.app.data import coordinate, load_study
@@ -422,7 +442,7 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         write_pair(self.study, "study-excluded", [row])
         app = self._read([str(self.study)])
         self.assertIn("1 skipped by study", self._count_line(app))
-        self.assertIn("**– Skipped by study**", [item.value for item in app.markdown])
+        self.assertIn("**:gray[–] Skipped by study**", [item.value for item in app.markdown])
         self.assertIn("Attempts · 0", [item.value for item in app.text])
 
     def test_first_admission_sets_question_language_and_route_defaults(self):
@@ -437,7 +457,7 @@ show(load_study(Path({str(self.study)!r})), lambda link: None, True)
         self.assertTrue(app.selectbox(key="question").value.startswith("study-topic"))
         self.assertEqual(app.selectbox(key="model").value, "openrouter:z/model@sample/fp8")
         self.assertEqual(self._headings(app), ["Spanish", "English"])
-        self.assertTrue(any(item.value == "**– Not sent · unsupported**" for item in app.markdown))
+        self.assertTrue(any(item.value == "**:gray[–] Not sent · unsupported**" for item in app.markdown))
 
     def test_deep_link_overrides_defaults_and_invalid_values_fall_back(self):
         from vectorprobe.app.coordinates import study_questions

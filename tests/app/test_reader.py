@@ -135,8 +135,8 @@ class ReaderQueryTests(StudyCase):
     def test_reader_shows_recorded_search_queries(self):
         from vectorprobe.app.data import load_study
 
-        literal = '![link](https://example.org/image) <b>¿Árbol?</b>'
-        values = ["  " + literal, "luz\n de día", "東京" * 200 + "  "]
+        literal = '  *bold* _word_ `tick` <b>¿Árbol?</b> [x](url)  spaced  '
+        values = [literal, "luz\n de día", "東京" * 200 + "  "]
         body = openai_response()
         body["output"][0]["action"].update(query=values[0], queries=values)
         write_draft_prices(self.root)
@@ -155,10 +155,16 @@ class ReaderQueryTests(StudyCase):
         self.assertFalse(any(item.label.startswith("Raw search data") for item in previous.expander))
         export_campaign(directory, current, latest_schema=True)
         app = self.reader()
-        self.assertFalse(any(literal in item.value for item in app.markdown))
-        self.assertIn("**Searched for**", [item.value for item in app.markdown])
-        self.assertNotIn("**Search links**", [item.value for item in app.markdown])
-        self.assertIn("\n".join(values), [item.value for item in app.code])
+        markdown = [item.value for item in app.markdown]
+        self.assertIn("**Searched for**", markdown)
+        self.assertNotIn("**Search links**", markdown)
+        expected = (
+            f"- `` {literal} ``\n"
+            "- ` luz `\\\n  &#8203;`  de día `\n"
+            f"- ` {values[2]} `"
+        )
+        self.assertIn(expected, markdown)
+        self.assertFalse(app.code)
         raw, = [item for item in app.expander if item.label == "Raw search data · 5 paths"]
         self.assertFalse(raw.proto.expanded)
         tree, = raw.get("bidi_component")
@@ -200,7 +206,7 @@ class ReaderQueryTests(StudyCase):
         self.assertEqual(saved.schema.field("search_queries").type.value_type.names, ["provider", "query", "path"])
         self.assertNotIn("search_raw", saved.column_names)
         previous = self.reader()
-        self.assertIn("trees\ntrees\nbuds", [item.value for item in previous.code])
+        self.assertIn("- ` trees `\n- ` trees `\n- ` buds `", [item.value for item in previous.markdown])
         self.assertNotIn("**Search links**", [item.value for item in previous.markdown])
         self.assertFalse(any(item.label.startswith("Raw search data") for item in previous.expander))
 

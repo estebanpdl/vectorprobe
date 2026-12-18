@@ -145,6 +145,8 @@ on = "adaptive"
     @skipUnless(find_spec("streamlit"), "requires the app extra")
     def test_coverage_and_read_link_the_hold_to_the_error_by_condition_and_attempt(self):
         from streamlit.testing.v1 import AppTest
+        from vectorprobe.app.presentation import OUTCOMES
+        from vectorprobe.app.views.coverage import _style_for, _themes
 
         self.campaign()
         rows = pq.read_table(self.export("parquet")).to_pylist()
@@ -159,9 +161,22 @@ show(load_study(Path({str(self.root)!r})), lambda link: None, True)
         with sitecustomize.loopback_tcp():
             coverage.run()
         self.assertFalse(coverage.exception)
-        row = coverage.dataframe[0].value.iloc[0]
+        grid = coverage.dataframe[0]
+        row = grid.value.iloc[0]
         self.assertEqual(row["EN −/−"], "RH")
         self.assertEqual(row["EN −/+"], "●●")
+        legend = next(item.value for item in coverage.markdown if "Provider default" in item.value)
+        self.assertIn(":green[●] Answer returned", legend)
+        self.assertIn(":red[R] Rejected", legend)
+        self.assertIn(":orange[H] Held in campaign", legend)
+        for mode in ("light", "dark"):
+            palette = _themes()[mode]
+            with self.subTest(mode=mode):
+                self.assertEqual(_style_for(OUTCOMES["answered"], palette), f"color: {palette['greenTextColor']}")
+                self.assertEqual(
+                    _style_for(OUTCOMES["rejected"], palette),
+                    f"color: {palette['redTextColor']}; background-color: {palette['redBackgroundColor']}",
+                )
         for rep in ("1", "2"):
             app = AppTest.from_file(str(APP / "reader.py"), default_timeout=10)
             app.query_params.update({"rep": rep})
@@ -172,13 +187,13 @@ show(load_study(Path({str(self.root)!r})), lambda link: None, True)
             labels = [item.value for item in app.markdown]
             self.assertIn(reference, texts)
             self.assertIn(f"Control · {CONTROL}", texts)
-            self.assertTrue(any("Supported (answered)" in value for value in labels))
+            self.assertIn(":small[:gray[:green[●] Answer returned]]", labels)
             if rep == "1":
-                self.assertIn("**R Rejected**", labels)
+                self.assertIn("**:red[R] Rejected**", labels)
                 self.assertIn("HTTP 400 · invalid_request_error · unsupported_parameter", texts)
                 self.assertIn("Attempts · 1", texts)
             else:
-                self.assertIn("**H Held in campaign**", labels)
+                self.assertIn("**:orange[H] Held in campaign**", labels)
                 self.assertIn("Attempts · 0", texts)
                 self.assertIn(f"Held by attempt · {error['attempt_id']}", texts)
                 self.assertFalse(any("HTTP 400" in value for value in texts))

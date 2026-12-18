@@ -13,9 +13,9 @@ from ..coordinates import (
     Question, cell_link, language_name, reasoning_name, search_name, select_question, study_questions,
 )
 from ..data import Coordinate, StudyData
-from ..presentation import OTHER_OUTCOME, OUTCOMES, outcome_key, secondary_text
+from ..presentation import OTHER_OUTCOME, OUTCOMES, outcome_key, outcome_mark, secondary_text
 from ..text import inline_text, neutralize_markdown
-from .cell import _HTTP_URL, _search_link, _select_take
+from .cell import _HTTP_URL, _search_link, _select_take, _show_queries
 
 
 _FULL_TEXT_LIMIT = 480
@@ -59,11 +59,12 @@ def _select_coordinate(question: Question) -> Coordinate:
 
 def _status_line(coordinate: Coordinate, status: str) -> str:
     route = f"{coordinate.provider} / {coordinate.route}" if coordinate.route else coordinate.provider
-    label = "answered" if status == "answered" else OUTCOMES.get(status, OTHER_OUTCOME).label
-    return (
+    outcome = OUTCOMES.get(status, OTHER_OUTCOME)
+    metadata = (
         f"{route} · Search {search_name(coordinate.search_requested)} · "
-        f"Reasoning {reasoning_name(coordinate.reasoning_arm)} · Repetition {coordinate.repetition} · {label}"
+        f"Reasoning {reasoning_name(coordinate.reasoning_arm)} · Repetition {coordinate.repetition}"
     )
+    return f"{inline_text(metadata)} · {outcome_mark(outcome)} {inline_text(outcome.label)}"
 
 
 def _state(message: str, detail: str = "", *, link_to_read=None, params=None) -> None:
@@ -131,15 +132,6 @@ def _result_list(step_path: str, links, trace: Trace, reference_urls: set[str]) 
                 markers += " :gray-badge[ref]"
             lines.append(f"{n}. {_source(link)}{markers}")
         st.markdown("\n".join(lines))
-
-
-def _show_queries(values) -> None:
-    if len(values) == 1:
-        st.text(values[0])
-    elif values:
-        items = [f"{n}. {inline_text(' '.join(query.splitlines()), verbatim=True)}"
-                 for n, query in enumerate(values, 1)]
-        st.markdown("\n".join(items))
 
 
 def _plain(text: str) -> str:
@@ -439,7 +431,7 @@ def show(study: StudyData, link_to_read) -> None:
         with st.container(key="anatomy-take", gap="xsmall"):
             st.markdown(f"## {inline_text(coordinate.model)}")
             with st.container(key="anatomy-caption"):
-                secondary_text(inline_text(_status_line(coordinate, status)))
+                secondary_text(_status_line(coordinate, status))
         params = cell_link(coordinate, question)
         if len(all_questions) > 1:
             params["question"] = question.label()
