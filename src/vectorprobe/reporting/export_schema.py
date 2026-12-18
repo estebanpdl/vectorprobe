@@ -43,7 +43,7 @@ ATTEMPT_FIELDS = (
 
 PROVIDER_ERROR_COLUMNS = tuple(Column(name) for name in ERROR_VALUES) + (Column("provider_error_evidence", "json"),)
 ATTEMPT_FIELDS_V7 = ATTEMPT_FIELDS + (Column("error_class", source="outcome.error_class"), *PROVIDER_ERROR_COLUMNS)
-EXPORT_SCHEMA_VERSION = 14
+EXPORT_SCHEMA_VERSION = 15
 
 COLUMNS_V4 = (
     # Researcher view
@@ -197,13 +197,26 @@ COLUMNS_V10 = COLUMNS_V9 + PROVENANCE_COLUMNS + (
 COLUMNS_V11 = COLUMNS_V9 + PROVENANCE_COLUMNS
 COLUMNS_V12 = COLUMNS_V11 + (Column("rejected_control"), Column("held_control"), Column("held_by_attempt_id"))
 COLUMNS_V13 = COLUMNS_V12 + (Column("search_queries", "search_queries"),)
-COLUMNS = COLUMNS_V12 + (Column("search_queries", "search_queries_v14"), Column("search_raw", "json"))
+COLUMNS_V14 = COLUMNS_V12 + (Column("search_queries", "search_queries_v14"), Column("search_raw", "json"))
+COLUMNS = COLUMNS_V14 + (Column("steps", "steps"), Column("unordered_steps", "steps"))
 COLUMNS_BY_VERSION = {4: COLUMNS_V4, 5: COLUMNS_V5, 6: COLUMNS_V6, 7: COLUMNS_V7, 8: COLUMNS_V8,
-                      9: COLUMNS_V9, 10: COLUMNS_V10, 11: COLUMNS_V11, 12: COLUMNS_V12, 13: COLUMNS_V13, 14: COLUMNS}
+                      9: COLUMNS_V9, 10: COLUMNS_V10, 11: COLUMNS_V11, 12: COLUMNS_V12, 13: COLUMNS_V13,
+                      14: COLUMNS_V14, 15: COLUMNS}
 
 QUERY_FIELDS = (Column("provider"), Column("query"), Column("path"))
+STEP_FIELDS = (
+    Column("index", "int"), Column("order"), Column("kind"), Column("path"), Column("summary"),
+    Column("provider_type"), Column("result_count", "int"), Column("opaque", "bool"),
+    Column("text"), Column("text_length", "int"), Column("links", "step_links"), Column("url"),
+    Column("queries", "strings"), Column("entry_path"), Column("created_at"), Column("completed_at"),
+)
+STEP_LINK_FIELDS = (
+    Column("kind"), Column("path"), Column("target_path"), Column("url"), Column("title"),
+    Column("start_index", "int"), Column("end_index", "int"),
+)
 STRUCTS = {"blocks": BLOCK_FIELDS, "occurrences": OCCURRENCE_FIELDS, "attempts": ATTEMPT_FIELDS,
            "search_queries": QUERY_FIELDS, "search_queries_v14": QUERY_FIELDS + (Column("url"),),
+           "steps": STEP_FIELDS, "step_links": STEP_LINK_FIELDS,
            "attempts_v7": ATTEMPT_FIELDS_V7,
            "evidence": tuple(Column(name) for name in ("path", "sha256", "stored_path", "availability"))}
 

@@ -12,7 +12,7 @@ import pyarrow.parquet as pq
 from vectorprobe.execution.adapter import TransportReceipt, fake_transport
 from vectorprobe.auth.store import CredentialStore
 from vectorprobe.cli import main
-from vectorprobe.reporting.export_schema import COLUMNS, COLUMNS_V12, COLUMNS_V13, EXPORT_SCHEMA_VERSION
+from vectorprobe.reporting.export_schema import COLUMNS, COLUMNS_V12, COLUMNS_V13, COLUMNS_V14, EXPORT_SCHEMA_VERSION
 from vectorprobe.reporting.export_xlsx import write_xlsx
 from vectorprobe.reporting.exports import CSV_NULL, export_campaign, sources_path, summary_row
 from vectorprobe.execution.journal import connect
@@ -64,7 +64,7 @@ current_revision_number is_current_revision coverage_state manual_campaign_count
 query_provenance_id draft_snapshot_id draft_source_url draft_source_passage draft_claim draft_attribution
 draft_template_version draft_template_sha256 draft_schema_version draft_schema_sha256 draft_original_text
 draft_original_text_sha256 drafting_provider drafting_model draft_time draft_job_id draft_receipt_sha256
-rejected_control held_control held_by_attempt_id search_queries search_raw
+rejected_control held_control held_by_attempt_id search_queries search_raw steps unordered_steps
 """.split()
 
 
@@ -74,7 +74,7 @@ class SearchQueryExportTests(StudyCase):
         study = DRAFT_STUDY + ROW + '\n[budget]\nprice_catalog="prices.json"\n'
         return compile_plan(self.study(study + extra))
 
-    def test_search_queries_v14_parity_and_nulls(self):
+    def test_search_and_step_parity_and_nulls(self):
         values = ['=HYPERLINK("café, 東京")\r\n¿dónde?', " +luz 🌳 ", "@literal"]
 
         def respond(wire):
@@ -97,8 +97,11 @@ class SearchQueryExportTests(StudyCase):
             self.assertEqual(attempts[result["attempt_id"]]["search_queries"], result["search_queries"])
             self.assertEqual(attempts[result["attempt_id"]]["search_raw"], result["search_raw"])
             self.assertEqual(result["search_raw"]["$.output[0]"], result["raw_response"]["output"][0])
-        self.assertEqual([c.name for c in COLUMNS_V12], GOLDEN_HEADER[:-2])
-        self.assertEqual([c.name for c in COLUMNS_V13], GOLDEN_HEADER[:-1])
+            self.assertEqual(attempts[result["attempt_id"]]["steps"], result["steps"])
+            self.assertEqual(result["unordered_steps"], [])
+        self.assertEqual([c.name for c in COLUMNS_V12], GOLDEN_HEADER[:-4])
+        self.assertEqual([c.name for c in COLUMNS_V13], GOLDEN_HEADER[:-3])
+        self.assertEqual([c.name for c in COLUMNS_V14], GOLDEN_HEADER[:-2])
         keys = ("run_id", "job_id", "attempt_id")
         identities = [tuple(r[k] for k in keys) for r in results]
         for ext, read in (("csv", csv_rows), ("xlsx", xlsx_rows), ("parquet", lambda p: pq.read_table(p).to_pylist())):
@@ -107,7 +110,10 @@ class SearchQueryExportTests(StudyCase):
                 self.assertEqual(export_campaign(directory, path), 2)
                 rows = read(path)
                 self.assertEqual([tuple(r[k] for k in keys) for r in rows], identities)
-                self.assertEqual([int(r["schema_version"]) for r in rows], [14, 14])
+                self.assertEqual([int(r["schema_version"]) for r in rows], [15, 15])
+                for row, result in zip(rows, results, strict=True):
+                    for group in ("steps", "unordered_steps"):
+                        self.assertEqual(row[group] if ext == "parquet" else json.loads(row[group]), result[group])
                 self.assertEqual([json.loads(r["search_raw"]) for r in rows], [r["search_raw"] for r in results])
                 self.assertEqual([tuple(r[k] for k in keys) for r in read(sources_path(path))], identities)
                 self.assertEqual([int(r["source_count"]) for r in rows], [1, 1])
@@ -119,6 +125,9 @@ class SearchQueryExportTests(StudyCase):
         self.assertEqual(table.schema.field("search_queries").type, pa.list_(pa.struct([
             ("provider", pa.string()), ("query", pa.string()), ("path", pa.string()), ("url", pa.string())])))
         self.assertEqual(table.schema.field("search_raw").type, pa.string())
+        self.assertEqual(table.schema.field("steps").type, table.schema.field("unordered_steps").type)
+        links = table.schema.field("steps").type.value_type.field("links").type
+        self.assertEqual(links.value_type.field("start_index").type, pa.int64())
 
     def test_search_queries_from_selected_attempt(self):
         for key, value in (("retry", "second query"), ("absent", None)):
@@ -145,6 +154,10 @@ class SearchQueryExportTests(StudyCase):
                     self.assertEqual(record["attempt_id"], selected["attempt_id"])
                     self.assertEqual(record["search_queries"], expected)
                 self.assertNotEqual(old["search_raw"], selected["search_raw"])
+                self.assertNotEqual(old["steps"], selected["steps"])
+                self.assertEqual(result["steps"], selected["steps"])
+                self.assertEqual(row["steps"], selected["steps"])
+                self.assertNotIn("steps", row["attempts"][0])
                 self.assertEqual(json.loads(row["search_raw"]), selected["search_raw"])
                 self.assertEqual(result["search_raw"], selected["search_raw"])
                 source, = pq.read_table(sources_path(output)).to_pylist()
@@ -176,24 +189,27 @@ class SearchQueryExportTests(StudyCase):
         self.assertEqual(image(directory), original)
         saved = pq.read_table(default)
         self.assertEqual(pq.read_table(toml), saved)
-        self.assertEqual(saved.column_names, GOLDEN_HEADER[:-2])
+        self.assertEqual(saved.column_names, GOLDEN_HEADER[:-4])
         self.assertEqual(saved["schema_version"].to_pylist(), [12])
         for path in (latest, upgraded, study):
             current = pq.read_table(path)
             self.assertEqual(current.column_names, GOLDEN_HEADER)
-            self.assertEqual(current["schema_version"].to_pylist(), [14])
+            self.assertEqual(current["schema_version"].to_pylist(), [15])
             self.assertEqual(current["search_queries"].to_pylist(), [expected])
             self.assertEqual(json.loads(current["search_raw"][0].as_py()), raw)
+            self.assertEqual(current["steps"].to_pylist(), [summary_row(result, [attempt])["steps"]])
             self.assertEqual(current["attempt_id"].to_pylist(), [result["attempt_id"]])
             self.assertEqual(sources_path(default).read_bytes(), sources_path(path).read_bytes())
         self.assertEqual(saved.drop(["schema_version"]),
-                         pq.read_table(latest).drop(["schema_version", "search_queries", "search_raw"]))
+                         pq.read_table(latest).drop(["schema_version", "search_queries", "search_raw",
+                                                     "steps", "unordered_steps"]))
         with forbid_provider_key_reads(), redirect_stdout(io.StringIO()):
             self.assertEqual(main(["reproject", str(directory)]), 0)
         for filename in ("results.jsonl", "attempts.jsonl"):
             projected, = records(directory, filename)
             self.assertEqual(projected["search_queries"], expected)
             self.assertEqual(projected["search_raw"], raw)
+            self.assertEqual(projected["steps"], current["steps"][0].as_py())
         self.assertEqual(image(directory)["study.snapshot.json"], original["study.snapshot.json"])
         export_campaign(directory, default)
         self.assertEqual(pq.read_table(default), saved)
@@ -209,9 +225,11 @@ class SearchQueryExportTests(StudyCase):
         row, = xlsx_rows(path)
         self.assertTrue(row["search_queries"].endswith("[full value in Overflow record 1]"))
         self.assertTrue(row["search_raw"].endswith("[full value in Overflow record 2]"))
+        self.assertTrue(row["steps"].endswith("[full value in Overflow record 3]"))
         with ZipFile(path) as workbook:
             sidecar = self.root / xlsx_cells(workbook, 2)[0]["A"]
-        for column, line in zip(("search_queries", "search_raw"), sidecar.read_text("utf-8").splitlines(), strict=True):
+        columns = ("search_queries", "search_raw", "steps")
+        for column, line in zip(columns, sidecar.read_text("utf-8").splitlines(), strict=True):
             record = json.loads(line)
             self.assertEqual((record["job_id"], record["column"]), (result["job_id"], column))
             self.assertEqual(json.loads(record["value"]), result[column])
@@ -370,7 +388,9 @@ class ExportTests(StudyCase):
         self.assertEqual((_csv_value(""), _csv_value(None)), ("", CSV_NULL))
         text = '=HYPERLINK("hello")\r\n¿Árbol, 🌳?'
         long_text = "🌳" * 17_000 + "完整"
-        plan = compile_plan(self.study(BASE + ROW + SECOND))
+        write_draft_prices(self.root)
+        study = DRAFT_STUDY + ROW + SECOND + '\n[budget]\nprice_catalog="prices.json"\n'
+        plan = compile_plan(self.study(study))
         def respond(wire):
             raw = fake_transport(wire)
             raw["output"][0]["content"][0]["text"] = long_text if wire["input"].startswith("Where") else text
@@ -397,8 +417,12 @@ class ExportTests(StudyCase):
         self.assertNotIn(by_name["error_code"], first_row)
         sidecar = self.root / manifest[0]["A"]
         self.assertIn(sha256(sidecar.read_bytes()).hexdigest(), sidecar.name)
-        full, = [json.loads(line) for line in sidecar.read_text("utf-8").splitlines()]
+        full, steps = [json.loads(line) for line in sidecar.read_text("utf-8").splitlines()]
         self.assertEqual((full["value"], full["column"], full["job_id"]), (long_text, "answer", first_row[by_name["job_id"]]))
+        self.assertTrue(first_row[by_name["steps"]].endswith("[full value in Overflow record 2]"))
+        self.assertEqual((steps["column"], steps["job_id"]), ("steps", full["job_id"]))
+        step, = json.loads(steps["value"])
+        self.assertEqual((step["kind"], step["text"]), ("text", long_text))
         export_campaign(self.path, self.root / "cells.csv")
         a, b = csv_rows(self.root / "cells.csv")
         self.assertEqual((a["answer"], b["answer"]), (long_text, "'" + text))

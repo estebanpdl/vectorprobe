@@ -25,7 +25,7 @@ from .manual_projection import ManualProjection, prompt_hash
 from ..execution.journal import FORMAT, check_directory, connect, encode, upgrade, writer_lock
 from ..evidence.evidence import response_metadata
 from ..evidence.reasoning_evidence import OPAQUE
-from ..execution.results import cell_records, project, revision_digests, search_fields
+from ..execution.results import cell_records, project, response_fields, revision_digests
 from ..configuration.schema import StudyError
 
 
@@ -119,8 +119,9 @@ def summary_row(result, attempts, *, source_fields=None, version=EXPORT_SCHEMA_V
     if source_fields is None:
         source_fields, _ = source_projection(result)
     # A supplied JSONL pair can predate the requested fields or contain newer query structs.
-    if version >= 13 and ("search_queries" not in result or (version >= 14) != ("search_raw" in result)):
-        result = result | search_fields(result["provider"], (selected or result).get("raw_response"), version)
+    if version >= 13 and ("search_queries" not in result or (version >= 14) != ("search_raw" in result)
+                          or (version >= 15 and not {"steps", "unordered_steps"} <= result.keys())):
+        result = result | response_fields(result["provider"], (selected or result).get("raw_response"), version)
     row = project_fields(result | {
         "schema_version": version,
         "selected": selected, "attempts": history, "open_attempt_count": len(exposures),

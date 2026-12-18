@@ -22,14 +22,14 @@ def _invalid_number(_value):
     raise ValueError("Invalid JSON number")
 
 
-def _argument_query(arguments):
+def decoded_object(arguments):
+    """Read a JSON object recorded as a string, rejecting ambiguous keys."""
     if not isinstance(arguments, str):
-        return None
+        return {}
     try:
-        decoded = json.loads(arguments, object_pairs_hook=unique_json_object, parse_constant=_invalid_number)
+        return obj(json.loads(arguments, object_pairs_hook=unique_json_object, parse_constant=_invalid_number))
     except (ValueError, RecursionError):
-        return None
-    return obj(decoded).get("query")
+        return {}
 
 
 def _response_queries(provider, body):
@@ -62,12 +62,12 @@ def _query_actions(provider, body):
             for call, source in _objects(calls, path + ".message.tool_calls"):
                 function = obj(call.get("function"))
                 if call.get("type") == "TOOL_CALL_TYPE_WEB_SEARCH_TOOL" and function.get("name") == "web_search":
-                    query = _argument_query(function.get("arguments"))
+                    query = decoded_object(function.get("arguments")).get("query")
                     yield call.get("id"), [(source + ".function.arguments -> $.query", query)]
     elif provider == "mistral":
         for item, path in _objects(body.get("outputs"), "$.outputs"):
             if item.get("type") == "tool.execution" and item.get("name") == "web_search":
-                yield item.get("id"), [(path + ".arguments -> $.query", _argument_query(item.get("arguments")))]
+                yield item.get("id"), [(path + ".arguments -> $.query", decoded_object(item.get("arguments")).get("query"))]
 
 
 def _gemini_queries(body, include_urls):

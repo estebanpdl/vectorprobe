@@ -91,7 +91,7 @@ Later schema 4 writers append `listed_route_precision` after `attempts`. It reco
 
 Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. Schema 8 adds manual observations and coverage. Schema 9 adds instructed GUI settings. Schema 10 appends approved query provenance. Schema 11 retains that provenance and drops the two model comparison flags. Schema 12 adds the runner's rejection and hold references.
 
-Schema 13 appends [recorded web queries](#recorded-web-queries). Schema 14 adds query links and [raw search data](#raw-search-data). New campaigns automatically export at the latest schema, and earlier campaigns keep their saved schema unless you pass `--latest-schema`. The legacy schema 10 migration still exports schema 12 by default. Manual exports and combined study-directory exports use the latest schema. Admitting a new sourced cell advances an older campaign to the current schema. A compatible addition with search location advances it to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
+Schema 13 appends [recorded web queries](#recorded-web-queries). Schema 14 adds query links and [raw search data](#raw-search-data). Schema 15 adds [response steps](#response-steps). New campaigns automatically export at the latest schema, and earlier campaigns keep their saved schema unless you pass `--latest-schema`. The legacy schema 10 migration still exports schema 12 by default. Manual exports and combined study-directory exports use the latest schema. Admitting a new sourced cell advances an older campaign to the current schema. A compatible addition with search location advances it to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
 
 | Schema 6 column | Interpretation |
 | --- | --- |
@@ -280,7 +280,46 @@ Schema 14 appends `search_raw` after `search_queries`. It is JSON text in Parque
 | Mistral | Search executions, tool references and the web search connector count. |
 | OpenRouter | Search actions and results, URL annotations, search tool and engine entries and the web search count. |
 
-The export excludes answer and reasoning blocks. Search fragments have no size cap. For oversized workbook cells the [Excel overflow file](#excel-workbooks) holds the complete value.
+The `search_raw` field excludes answer and reasoning blocks. Search fragments have no size cap. For oversized workbook cells the [Excel overflow file](#excel-workbooks) holds the complete value.
+
+### Response steps
+
+Schema 15 appends two lists to each cell. `steps` follows the provider's output array. `unordered_steps` holds evidence whose position in that sequence is unknown. Keep the groups separate. Array order can include parallel calls and does not establish execution times. A search setting, a usage counter or a URL in prose cannot create a step.
+
+Both lists are null for manual rows and receipts without step evidence. When a receipt has evidence, an empty list means that group is empty. Parquet stores typed lists of records. CSV and XLSX store JSON arrays with the usual [overflow handling](#excel-workbooks). Current `attempts.jsonl` projections carry each attempt's own lists. The cell and `results.jsonl` use only the selected attempt. The nested `attempts` column retains its earlier layout.
+
+Run `vectorprobe export CAMPAIGN_DIRECTORY cells.parquet --latest-schema` to derive both lists from saved responses without sending a request or changing the campaign. The [reader interface](../app/README.md#export-interface) supplies null for these fields in older exports.
+
+| Step field | Meaning |
+| --- | --- |
+| `index`, `order` | Zero-based index within its group. Only `ordered` gives a position in the response sequence. For `unknown` the index identifies an item in the separate list. |
+| `kind` | `reasoning`, `search`, `open_page`, `find_in_page`, `search_results`, `tool_call`, `tool_result`, `text`, `citation` or `refusal`. A reasoning step with no readable text can represent an opaque item. |
+| `path` | Location in this attempt's `raw_response`. Use the complete path as the step key across both groups. An arrow (` -> `) means to decode the preceding JSON string. |
+| `provider_type` | The recorded block's `type` where available. Scalar fields and untyped parts can have null here. |
+| `summary` | Nullable provider text such as a query, URL, find pattern, source title, tool name or reported error code. Text and reasoning steps leave this null. |
+| `result_count` | Number of listed result or source entries on this step, including repeats. A list can be empty. Null means there is no count available. This value does not measure total hits or billed searches. |
+| `opaque` | True for reasoning with explicit encrypted or redacted content and no readable text. False for other reasoning, including an empty item without encryption evidence. Null for other kinds. |
+| `text`, `text_length` | The readable segment and its Unicode code point count. Both are null when the step has no text. A text step carries its segment once. Use `answer` for analysis of the complete answer. |
+| `queries`, `url` | Recorded query strings for a search action and the provider URL for a page, reference or matching search chip, when available. |
+| `links` | List of references described below. An empty list means there is no explicit link. |
+| `entry_path`, `created_at`, `completed_at` | Enclosing message or entry when relevant and any recorded entry timestamps as supplied. Mistral can supply both timestamps. All parts of the same entry share them. |
+
+Each link has a `kind` and an evidence `path`. A `result_of` link identifies a call by its unique provider ID. A `citation` identifies a cited source. A `source` records a returned URL without asserting that the answer cites it. An `uncited` link preserves an explicit uncited annotation and omits the page excerpt. An optional `target_path` points to a step in the same receipt, including a grounding chunk in the unknown-order group. A missing or ambiguous ID leaves the result unlinked. Join a link's `url` to the exact URL in the selected attempt's [sources file](#sources-file) when available. A URL alone cannot identify which search supplied it. A link's `title` can be null.
+
+Use `text[start_index:end_index]` on the linked text step. Both indices count Unicode code points from zero and the end is exclusive. OpenAI character ranges must fit the part. Gemini support ranges use UTF-8 bytes, with a missing start defaulting to zero. Both ends must fall on character boundaries and the slice must match the segment text when supplied. The two indices stay null for invalid ranges, ambiguous text parts or uncertain units. The original provider values remain available in the receipt.
+
+**Provider coverage**
+
+| Provider | Evidence and limits |
+| --- | --- |
+| OpenAI | `output[]` preserves reasoning items, search actions with their returned sources, page opens, finds, calls and outputs. Message parts retain text or refusals. URL annotations belong to their text part. Readable paragraphs within one reasoning item are joined by a newline. |
+| Anthropic | `content[]` preserves thinking blocks, calls, results, errors and text segments with citations. A result's `tool_use_id` can point to a call even when several calls precede their results. Signatures and encrypted indices are omitted. |
+| Mistral | `outputs[]` records tool executions with returned sources and assistant messages containing text, thinking and references. A reference keeps its own position. Its neighboring text has no implied citation range. |
+| Gemini | The first candidate's parts supply thought summaries and text. Search queries and grounding chunks have unknown order. A support links its chunk indices to the stated text part or the sole answer part. Ambiguous supports stay separate. No step copies the support's passage or the search widget HTML. |
+| xAI | `outputs[]` preserves assistant calls and tool messages. A repeated call on a tool message supplies its reference. Each assistant message contributes at most one reasoning step. Readable `reasoning_content` takes precedence. Otherwise `encrypted_content` supplies an opaque step with no payload. Tool messages never supply reasoning. Receipt-wide citations have unknown order, as does reasoning that shares a message with calls or answer text. |
+| OpenRouter | Responses-style `output[]` records reasoning, search actions, returned sources and text. An annotation marked `uncited: true` retains its own link kind. For a chat receipt, the first choice's message supplies the text and any separate reasoning has unknown order. |
+
+Vectorprobe records completed receipts without streaming events or per-step clocks. A provider can include its own entry timestamps, as Mistral does. Missing timestamps stay null. The campaign's request latency gives no duration for a step or a part within an entry.
 
 ## Reading reasoning evidence
 

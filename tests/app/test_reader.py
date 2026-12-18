@@ -59,6 +59,46 @@ class ReaderLauncherTests(TestCase):
 
 @skipUnless(find_spec("streamlit"), "requires the app extra")
 class ReaderQueryTests(StudyCase):
+    def test_steps_follow_the_selected_coordinate_and_schema(self):
+        from vectorprobe.app.data import load_study
+
+        write_draft_prices(self.root)
+        config = (DRAFT_STUDY + ROW + 'variant="spring"\n[run]\nweb_search=[true,false]\nrepetitions=2\n'
+                  '[budget]\nprice_catalog="prices.json"\n')
+        plan = compile_plan(self.study(config))
+        responses = iter(("first", "second", "third", "fourth"))
+
+        def reply(wire):
+            return {"status": "completed", "output": [
+                {"type": "message", "content": [{"type": "output_text", "text": next(responses)}]}]}
+
+        with patch("vectorprobe.execution.campaign.EXPORT_SCHEMA_VERSION", 14):
+            publish(plan, reply, silent)
+        directory = plan.study.output / plan.run_id
+        folder = self.root / "exports"
+        folder.mkdir()
+        previous = folder / "old.parquet"
+        export_campaign(directory, previous)
+        self.assertNotIn("steps", pq.read_schema(previous).names)
+        legacy = load_study(self.root)
+        self.assertEqual(len(legacy.takes), 4)
+        for take, in legacy.takes.values():
+            self.assertEqual(take.cell["schema_version"], 14)
+            self.assertIsNone(take.cell["steps"])
+            self.assertIsNone(take.cell["unordered_steps"])
+        export_campaign(directory, folder / "new.parquet", latest_schema=True)
+        study = load_study(self.root)
+        self.assertEqual(study.takes.keys(), legacy.takes.keys())
+        self.assertEqual({(c.search_requested, c.repetition) for c in study.takes},
+                         {(True, 1), (True, 2), (False, 1), (False, 2)})
+        for coordinate, (take,) in study.takes.items():
+            self.assertEqual((coordinate.query_id, coordinate.variant, coordinate.model),
+                             ("q1", "spring", MODELS["openai"]))
+            self.assertEqual(take.cell["schema_version"], 15)
+            step, = take.cell["steps"]
+            self.assertEqual(step["text"], legacy.takes[coordinate][0].cell["answer"])
+            self.assertEqual(take.cell["unordered_steps"], [])
+
     def reader(self):
         from streamlit.testing.v1 import AppTest
 
@@ -98,7 +138,9 @@ class ReaderQueryTests(StudyCase):
         self.assertFalse(raw.proto.expanded)
         self.assertEqual(json.loads(raw.code[0].value)["$.output[0]"]["action"]["queries"], values)
         take, = next(iter(load_study(self.root).takes.values()))
-        self.assertEqual(take.cell["schema_version"], 14)
+        self.assertEqual(take.cell["schema_version"], 15)
+        self.assertEqual(take.cell["steps"][0]["queries"], values)
+        self.assertEqual(take.cell["unordered_steps"], [])
         self.assertEqual([q["query"] for q in take.cell["search_queries"]], values)
         table = pq.read_table(current)
         field = table.schema.field("search_queries")
