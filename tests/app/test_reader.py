@@ -127,16 +127,22 @@ class ReaderQueryTests(StudyCase):
 
         previous = self.reader()
         self.assertNotIn("**Searched for**", [item.value for item in previous.markdown])
-        self.assertNotIn("Raw search data", [item.label for item in previous.expander])
+        self.assertFalse(any(item.label.startswith("Raw search data") for item in previous.expander))
         export_campaign(directory, current, latest_schema=True)
         app = self.reader()
         self.assertFalse(any(literal in item.value for item in app.markdown))
         self.assertIn("**Searched for**", [item.value for item in app.markdown])
         self.assertNotIn("**Search links**", [item.value for item in app.markdown])
         self.assertIn("\n".join(values), [item.value for item in app.code])
-        raw, = [item for item in app.expander if item.label == "Raw search data"]
+        raw, = [item for item in app.expander if item.label == "Raw search data · 5 paths"]
         self.assertFalse(raw.proto.expanded)
-        self.assertEqual(json.loads(raw.code[0].value)["$.output[0]"]["action"]["queries"], values)
+        tree, = raw.get("bidi_component")
+        self.assertEqual(tree.proto.component_name, "search_raw_tree")
+        paths = json.loads(tree.proto.json)["nodes"]
+        path = next(node for node in paths if node["key"] == "$.output[0]")
+        action = next(node for node in path["children"] if node["key"] == "action")
+        queries = next(node for node in action["children"] if node["key"] == "queries")
+        self.assertEqual([json.loads(node.get("full_text", node["value"])) for node in queries["children"]], values)
         take, = next(iter(load_study(self.root).takes.values()))
         self.assertEqual(take.cell["schema_version"], 15)
         self.assertEqual(take.cell["steps"][0]["queries"], values)
@@ -148,7 +154,7 @@ class ReaderQueryTests(StudyCase):
         pq.write_table(empty, current)
         self.assertNotIn("**Searched for**", [item.value for item in self.reader().markdown])
 
-    def test_gemini_links_and_raw_html_are_inert_across_schema_upgrade(self):
+    def test_gemini_search_links_and_text_tree_across_schema_upgrade(self):
         body = gemini_response()
         url = "https://search.test/?q=trees&v=2"
         html = f'<a href="{url}" class="chip">trees</a><img src="https://untrusted.test/unsafe">'
@@ -171,7 +177,7 @@ class ReaderQueryTests(StudyCase):
         previous = self.reader()
         self.assertIn("trees\ntrees\nbuds", [item.value for item in previous.code])
         self.assertNotIn("**Search links**", [item.value for item in previous.markdown])
-        self.assertNotIn("Raw search data", [item.label for item in previous.expander])
+        self.assertFalse(any(item.label.startswith("Raw search data") for item in previous.expander))
 
         current = folder / "current.parquet"
         export_campaign(directory, current, latest_schema=True)
@@ -179,20 +185,27 @@ class ReaderQueryTests(StudyCase):
         self.assertEqual([q["url"] for q in data["search_queries"]], [url, None, None])
         app = self.reader()
         self.assertIn("**Search links**", [item.value for item in app.markdown])
-        self.assertIn(url, [item.value for item in app.text])
+        destination = url.replace("&", r"\&")
+        links, = [item for item in app.markdown if url in item.value]
+        self.assertEqual(links.value, f"- [\x60 {url} \x60](<{destination}>)")
         for item in [*app.markdown, *app.get("html")]:
             self.assertNotIn("untrusted.test", str(item.proto))
-            self.assertNotIn(url, str(item.proto))
-        raw, = [item for item in app.expander if item.label == "Raw search data"]
+        raw, = [item for item in app.expander if item.label == "Raw search data · 2 paths"]
         self.assertFalse(raw.proto.expanded)
-        self.assertEqual(json.loads(raw.code[0].value), json.loads(data["search_raw"]))
-        metadata = json.loads(raw.code[0].value)["$.candidates[0].groundingMetadata"]
-        self.assertEqual(metadata["searchEntryPoint"]["renderedContent"], html)
-        self.assertNotIn("text", metadata["groundingSupports"][0]["segment"])
+        tree, = raw.get("bidi_component")
+        paths = json.loads(tree.proto.json)["nodes"]
+        path = next(node for node in paths if node["key"] == "$.candidates[0].groundingMetadata")
+        fields = {node["key"]: node for node in path["children"]}
+        rendered, = fields["searchEntryPoint"]["children"]
+        self.assertEqual(rendered["key"], "renderedContent")
+        self.assertEqual(rendered["value"], json.dumps(html))
+        support, = fields["groundingSupports"]["children"]
+        segment = next(node for node in support["children"] if node["key"] == "segment")
+        self.assertNotIn("text", [node["key"] for node in segment["children"]])
         export_campaign(directory, old)
         self.assertEqual(pq.read_table(old), saved)
 
-    def test_search_on_answer_without_evidence_has_an_empty_raw_section(self):
+    def test_search_on_answer_without_evidence_has_a_secondary_note(self):
         write_draft_prices(self.root)
         config = DRAFT_STUDY + ROW + '\n[run]\nweb_search=[true,false]\n[budget]\nprice_catalog="prices.json"\n'
         plan = compile_plan(self.study(config))
@@ -205,9 +218,9 @@ class ReaderQueryTests(StudyCase):
         export_campaign(plan.study.output / plan.run_id, path)
         self.assertEqual(pq.read_table(path)["search_raw"].null_count, 2)
         app = self.reader()
-        raw, = [item for item in app.expander if item.label == "Raw search data"]
-        self.assertFalse(raw.proto.expanded)
-        self.assertIn("No search data", raw.text[0].value)
+        self.assertFalse(any(item.label.startswith("Raw search data") for item in app.expander))
+        note = ":small[:gray[No raw search data was recorded for this answer.]]"
+        self.assertEqual([item.value for item in app.markdown].count(note), 1)
         self.assertNotIn("**Searched for**", [item.value for item in app.markdown])
 
 

@@ -68,7 +68,11 @@ Display `unknown` separately. Its indices never give a position in `ordered`. Tr
 
 In Read, **Searched for** lists every [recorded web query](../docs/export-data-dictionary.md#recorded-web-queries) from the selected API attempt. Each starts on its own line and wraps in full. This works with schema 13 and later. The list is absent when the export contains no queries.
 
-Schema 14 shows **Search links** below the queries when Gemini returned matching links. The URLs are plain text. For search-on answers, expand **Raw search data** to inspect formatted JSON by response path. The section starts collapsed and says when the provider reported no search data. The reader treats embedded HTML and URLs as literal text.
+Schema 14 shows **Search links** below the queries when the provider returned matching URLs. Eligible HTTP(S) URLs open in a new tab, and other values appear as text.
+
+At the end of a search-on take with recorded evidence, expand **Raw search data** after **Cell details** to inspect individual response paths. Embedded HTML and URLs appear as literal text in the tree. A search-on answer with no recorded fragments shows a short note below **Cell details**.
+
+The journal stores object keys in lexical order. The reader sorts only the top-level paths by numeric index so that `$.outputs[2]` precedes `$.outputs[10]`. Nested keys and array items keep their stored order.
 
 New campaigns automatically use the latest export schema, and earlier campaigns keep their saved schema unless you pass `--latest-schema`. The legacy schema 10 migration still exports schema 12 by default. A study TOML file selects one dispatch campaign. Passing the study directory combines its campaigns at the latest schema.
 

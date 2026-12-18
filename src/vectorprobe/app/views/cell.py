@@ -4,6 +4,7 @@ from collections import Counter
 from decimal import Decimal
 import json
 from pathlib import PurePosixPath
+import re
 
 import streamlit as st
 
@@ -15,6 +16,7 @@ from ..presentation import (
 )
 from ..question_source import show_question_source
 from ..text import inline_text, neutralize_markdown
+from . import search_raw
 
 
 GAP_COPY = {
@@ -26,6 +28,7 @@ GAP_COPY = {
 ERROR_SOURCE_FIELDS = (
     "http_status", "provider_error_type", "provider_error_code", "upstream_error_code", "upstream_provider",
 )
+_HTTP_URL = re.compile(r"https?://[^\s<>\x00-\x1f\x7f]+", re.IGNORECASE)
 
 _error_message = st.components.v2.component(
     "provider_error_message",
@@ -81,16 +84,27 @@ def _reasoning(cell, key):
         st.markdown(neutralize_markdown(text))
 
 
-def _search_data(cell, key):
+def _search_link(url: str) -> str:
+    # Keep malformed multiline values inside a single Markdown list item.
+    label = inline_text(url.replace("\r\n", " ").replace("\r", " ").replace("\n", " "), verbatim=True)
+    if _HTTP_URL.fullmatch(url) is None:
+        return label
+    destination = url.replace("\\", "\\\\").replace("&", r"\&")
+    return f"[{label}](<{destination}>)"
+
+
+def _search_queries(cell, key):
     queries = []
     links = []
     for record in cell.get("search_queries") or ():
-        text = record.get("query") if isinstance(record, dict) else None
+        if not isinstance(record, dict):
+            continue
+        text = record.get("query")
         if isinstance(text, str) and text.strip():
             queries.append(text)
-            url = record.get("url")
-            if isinstance(url, str) and url.strip():
-                links.append(url)
+        url = record.get("url")
+        if isinstance(url, str) and url.strip():
+            links.append(url)
     if queries:
         with st.container(key=f"search-queries-{key}"):
             st.markdown("**Searched for**")
@@ -98,19 +112,26 @@ def _search_data(cell, key):
             st.code("\n".join(queries), language=None, wrap_lines=True)
             if links:
                 st.markdown("**Search links**")
-                st.text("\n".join(links))
+                st.markdown("\n".join(f"- {_search_link(url)}" for url in links))
 
+
+def _raw_search_data(cell, key):
+    if cell["schema_version"] < 14 or not cell["search_requested"]:
+        return
     raw = cell.get("search_raw")
-    if cell["schema_version"] >= 14 and cell["search_requested"] and (raw or cell["status"] == "answered"):
+    if raw is None:
+        if cell["status"] == "answered":
+            secondary_text("No raw search data was recorded for this answer.")
+        return
+
+    nodes = search_raw.build_nodes(raw)
+    if nodes is None:
         with st.expander("Raw search data", expanded=False):
-            if raw is None:
-                st.text("No search data was recorded for this answer.")
-                return
-            try:
-                formatted = json.dumps(json.loads(raw), ensure_ascii=False, indent=2)
-            except (TypeError, ValueError, RecursionError):
-                formatted = raw
-            st.code(formatted, language=None, wrap_lines=True)
+            st.code(raw, language=None, wrap_lines=True)
+        return
+    unit = "path" if len(nodes) == 1 else "paths"
+    with st.expander(f"Raw search data · {len(nodes):,} {unit}", expanded=False):
+        search_raw.show(nodes, key=f"search-raw-{key}")
 
 
 def _footnote(source):
@@ -311,12 +332,13 @@ def show_cell(
             if status == "answered":
                 secondary_text("Answer text was unavailable in this export.")
 
-    _search_data(cell, key)
+    _search_queries(cell, key)
     _reasoning(cell, key)
     sources = study.sources.get((selected.campaign, cell["job_id"]), ())
     _sources(sources, key)
     show_question_source(cell, secondary_text, key=key)
     _details(cell)
+    _raw_search_data(cell, key)
     return selected, sources
 
 
