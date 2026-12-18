@@ -6,8 +6,8 @@ Run `vectorprobe export INPUT OUTPUT` with an existing destination directory. Th
 
 | Input | What the export contains |
 | --- | --- |
-| Study TOML **file**, e.g. `study.toml` | One dispatch campaign, located by study ID, run key and output directory. |
-| Dispatch campaign directory | One API campaign in original admission order. Both dispatch locators retain schemas 4–9, 11 and 12 by default and project schema 10 into 12. Use `--latest-schema` for current columns. |
+| Study TOML **file**, e.g. `study.toml` | One dispatch campaign, located by study ID, run key and output directory. Pass `--latest-schema` to export an older campaign with the current columns. |
+| Dispatch campaign directory | One API campaign in original admission order. Both dispatch locators keep the saved schema by default, except for the migration from 10 to 12. Use `--latest-schema` for current columns. |
 | Published manual campaign directory under `<output.directory>/manual/<study-digest>/<campaign-id>/` | The batch’s observation revisions and sources, with study-wide manual history used to identify the current revision and calculate coverage. |
 | Study **directory** containing `study.toml` or a single study TOML | All published campaigns for that study ID in its configured output. The current study queries define the manual coverage coordinates and prompt hashes. |
 | Journal-only output directory containing one study | All its published campaigns. Manual coverage uses saved query and language coordinates. For a shared output with multiple study IDs, select the directory containing the intended study TOML. |
@@ -69,7 +69,7 @@ Use scheduled API cells for API coverage and the distinct manual coverage rows f
 
 ## Approved query provenance
 
-Schemas 10 through 12 carry the following nullable fields on each API cell and manual observation imported from a reviewed draft. The values come from the journal. Ordinary questions, coverage rows and historical records without saved provenance have nulls throughout. Answer citations and GUI sources continue to use the companion sources table.
+Schema 10 and later carry the following nullable fields on each API cell and manual observation imported from a reviewed draft. The values come from the journal. Ordinary questions, coverage rows and historical records without saved provenance have nulls throughout. Answer citations and GUI sources continue to use the companion sources table.
 
 | Fields | Meaning |
 | --- | --- |
@@ -91,7 +91,7 @@ Later schema 4 writers append `listed_route_precision` after `attempts`. It reco
 
 Schema 5 records the saved pool and serving evidence. Schema 6 adds search location. Schema 7 adds reported errors to each cell and its ordered attempts. Schema 8 adds manual observations and coverage. Schema 9 adds instructed GUI settings. Schema 10 appends approved query provenance. Schema 11 retains that provenance and drops the two model comparison flags. Schema 12 adds the runner's rejection and hold references.
 
-Schema 13 appends [recorded web queries](#recorded-web-queries). New campaigns, manual exports and combined study exports use schema 13. Single dispatch campaigns retain their saved schema by default, except that schema 10 journals still export as schema 12. Pass `--latest-schema` to project a saved journal into the current columns. Admitting a new sourced cell advances an older campaign to schema 13. A compatible addition with search location advances it to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
+Schema 13 appends [recorded web queries](#recorded-web-queries). Schema 14 adds query links and [raw search data](#raw-search-data). New campaigns automatically export at the latest schema, and earlier campaigns keep their saved schema unless you pass `--latest-schema`. The legacy schema 10 migration still exports schema 12 by default. Manual exports and combined study-directory exports use the latest schema. Admitting a new sourced cell advances an older campaign to the current schema. A compatible addition with search location advances it to at least schema 6. A fallback-only addition advances schema 4 to at least schema 5.
 
 | Schema 6 column | Interpretation |
 | --- | --- |
@@ -254,17 +254,33 @@ The nested `attempts` records retain each ordinal, admission reason, replacement
 
 ### Recorded web queries
 
-Schema 13 appends `search_queries` after `held_by_attempt_id`. Parquet stores a nullable list of structs with three text fields. CSV and XLSX store the list as JSON with the usual null and [Excel overflow](#excel-workbooks) conventions.
+Schema 13 appends `search_queries` after `held_by_attempt_id`. Parquet stores a nullable list of structs with three text fields. Schema 14 adds a fourth field, `url`. CSV and XLSX store the list as JSON with the usual null and [Excel overflow](#excel-workbooks) conventions.
 
 | Field | Meaning |
 | --- | --- |
 | `provider` | API provider that returned the receipt. For gateway requests this is `openrouter`. |
 | `query` | Web search text as recorded, including whitespace, punctuation and repeated text from separate calls. |
 | `path` | Field relative to `raw_response`. In xAI and Mistral paths, `arguments -> $.query` means to decode the argument string as JSON and read its `query` field. |
+| `url` | Schema 14. The HTTP or HTTPS `href` of a Gemini search chip whose decoded text matches the query exactly in the same candidate. Repeated matches consume chips in order. A missing match or a provider without chips gives null. Vectorprobe never constructs a search URL. |
 
 The cell and current `results.jsonl` use only the selected attempt. Current `attempts.jsonl` keeps each attempt's own evidence. If a retry has no recorded query, the cell stays null even if an earlier attempt contains text. Manual rows, unobserved searches and receipts without readable query fields also yield null. Replayed copies of a single action ID contribute once. A failed action can still have recorded text.
 
 The order follows the receipt. Use `billed_search_units` for accounting and `reported_search_engines` for engine evidence. Neither is guaranteed to correspond one-to-one with the recorded queries. The sources companion keeps its existing columns and joins.
+
+### Raw search data
+
+Schema 14 appends `search_raw` after `search_queries`. It is JSON text in Parquet, CSV and XLSX. Each key is a path relative to `raw_response`, such as `$.output[0]`, and its value is the corresponding search fragment. The cell uses the selected attempt. Current JSONL projections store the object directly, per attempt in `attempts.jsonl` and for the selected attempt in `results.jsonl`. Manual rows and receipts without search fragments have null. A tool setting or a zero counter alone does not establish that a search ran.
+
+| Provider | Recorded fragments |
+| --- | --- |
+| Anthropic | Web search tool calls, tool results, web citations and `usage.server_tool_use`. |
+| OpenAI | Web search calls, URL citations, returned search tool settings and search usage. |
+| Gemini | Each candidate's `groundingMetadata`, including `searchEntryPoint.renderedContent` as a string. Unmatched chips remain in that string. Support offsets and chunk indices remain, while `groundingSupports[].segment.text` is omitted because it repeats the answer. |
+| xAI | Web search settings and calls, server-side search usage and citations. Tool content is included only when its single call ID uniquely matches an assistant web search call in the same response. |
+| Mistral | Search executions, tool references and the web search connector count. |
+| OpenRouter | Search actions and results, URL annotations, search tool and engine entries and the web search count. |
+
+The export excludes answer and reasoning blocks. Search fragments have no size cap. For oversized workbook cells the [Excel overflow file](#excel-workbooks) holds the complete value.
 
 ## Reading reasoning evidence
 

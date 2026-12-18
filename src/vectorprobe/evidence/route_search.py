@@ -74,14 +74,26 @@ def mistral(body, found):
         _counter(found, "$.usage.connectors.web_search", "web_search_connector", connectors["web_search"])
 
 
-def openrouter(body, found, *, engine_paths=True):
+def gateway_search_tools(body):
     metadata = obj(body.get("openrouter_metadata"))
     for stage, path in indexed_objects(metadata.get("pipeline"), "$.openrouter_metadata.pipeline"):
         tools = obj(stage.get("data")).get("tools")
         if stage.get("type") == "server_tools" and isinstance(tools, list):
             for i, tool in enumerate(tools):
                 if tool == "openrouter:web_search":
-                    found.signal(f"{path}.data.tools[{i}]", "gateway_server_tool_invocation", tool, "attempted")
+                    yield f"{path}.data.tools[{i}]", tool
+
+
+def gateway_search_counts(body):
+    details = obj(gateway_usage(body).get("server_tool_use_details"))
+    if "web_search_requests" in details:
+        root = "$.usage" if isinstance(body.get("usage"), dict) else "$.error.metadata.usage"
+        yield root + ".server_tool_use_details.web_search_requests", details["web_search_requests"]
+
+
+def openrouter(body, found, *, engine_paths=True):
+    for path, tool in gateway_search_tools(body):
+        found.signal(path, "gateway_server_tool_invocation", tool, "attempted")
     for item, path in indexed_objects(body.get("output"), "$.output"):
         if item.get("type") != "openrouter:web_search":
             continue
@@ -93,8 +105,5 @@ def openrouter(body, found, *, engine_paths=True):
             found.signal(engine_path if engine_paths else path, "returned_search_engine", engine,
                          "used" if engine_paths and state == "used" and not item.get("error") else None)
         found.tool_sources(item.get("action"), path + ".action")
-    details = obj(gateway_usage(body).get("server_tool_use_details"))
-    if "web_search_requests" in details:
-        root = "$.usage" if isinstance(body.get("usage"), dict) else "$.error.metadata.usage"
-        _counter(found, root + ".server_tool_use_details.web_search_requests",
-                 "gateway_web_search_requests", details["web_search_requests"])
+    for path, count in gateway_search_counts(body):
+        _counter(found, path, "gateway_web_search_requests", count)

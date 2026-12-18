@@ -51,9 +51,15 @@ for coordinate, takes in study.takes.items():
     sources = study.sources[selected.campaign, selected.cell["job_id"]]
 ```
 
-The loader accepts schemas 4 through 13 in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 adds serving evidence. Schema 6 adds requested and reported search location. The API source join follows the selected attempt. Unknown schemas, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
+The loader accepts schemas 4 through 14 in the same study directory. Older schema 4 exports can omit `listed_route_precision`, in which case the reader supplies `None`. Schema 5 adds serving evidence. Schema 6 adds requested and reported search location. The API source join follows the selected attempt. Unknown schemas, inconsistent source joins and mixed study IDs raise `ExportError`. A directory with no matching pairs produces an empty result.
 
-When the selected API attempt contains recorded web queries, Read shows **Searched for** below the answer or outcome. The plain-text preview collapses whitespace and limits the combined text to 160 characters. Schema 13 preserves the complete ordered text, provider and response path in [`search_queries`](../docs/export-data-dictionary.md#recorded-web-queries). Earlier tables and rows without recorded text omit the preview.
+In Read, **Searched for** lists every [recorded web query](../docs/export-data-dictionary.md#recorded-web-queries) from the selected API attempt. Each starts on its own line and wraps in full. This works with schema 13 and later. The list is absent when the export contains no queries.
+
+Schema 14 shows **Search links** below the queries when Gemini returned matching links. The URLs are plain text. For search-on answers, expand **Raw search data** to inspect formatted JSON by response path. The section starts collapsed and says when the provider reported no search data. The reader treats embedded HTML and URLs as literal text.
+
+New campaigns automatically use the latest export schema, and earlier campaigns keep their saved schema unless you pass `--latest-schema`. The legacy schema 10 migration still exports schema 12 by default. A study TOML file selects one dispatch campaign. Passing the study directory combines its campaigns at the latest schema.
+
+To read an older campaign with the new fields, start in the study directory and create `exports/` if needed. Run `vectorprobe export study.toml exports/cells.parquet --latest-schema`, then open the study with `vectorprobe app .`.
 
 For questions from reviewed drafts, expand **Question source** in Read to see the passage, original wording, drafting provider and model. The reader accepts the additional comparison fields in schema 10 and leaves them out of the display. Schema 11 keeps the identifiers for analysis.
 

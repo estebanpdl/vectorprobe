@@ -81,17 +81,36 @@ def _reasoning(cell, key):
         st.markdown(neutralize_markdown(text))
 
 
-def _search_queries(cell):
+def _search_data(cell, key):
     queries = []
+    links = []
     for record in cell.get("search_queries") or ():
         text = record.get("query") if isinstance(record, dict) else None
         if isinstance(text, str) and text.strip():
-            queries.append(" ".join(text.split()))
+            queries.append(text)
+            url = record.get("url")
+            if isinstance(url, str) and url.strip():
+                links.append(url)
     if queries:
-        preview = " · ".join(queries)
-        if len(preview) > 160:
-            preview = preview[:159].rstrip() + "…"
-        st.text(f"Searched for · {preview}")
+        with st.container(key=f"search-queries-{key}"):
+            st.markdown("**Searched for**")
+            # st.text dedents and strips the provider's original whitespace.
+            st.code("\n".join(queries), language=None, wrap_lines=True)
+            if links:
+                st.markdown("**Search links**")
+                st.text("\n".join(links))
+
+    raw = cell.get("search_raw")
+    if cell["schema_version"] >= 14 and cell["search_requested"] and (raw or cell["status"] == "answered"):
+        with st.expander("Raw search data", expanded=False):
+            if raw is None:
+                st.text("No search data was recorded for this answer.")
+                return
+            try:
+                formatted = json.dumps(json.loads(raw), ensure_ascii=False, indent=2)
+            except (TypeError, ValueError, RecursionError):
+                formatted = raw
+            st.code(formatted, language=None, wrap_lines=True)
 
 
 def _footnote(source):
@@ -292,7 +311,7 @@ def show_cell(
             if status == "answered":
                 secondary_text("Answer text was unavailable in this export.")
 
-    _search_queries(cell)
+    _search_data(cell, key)
     _reasoning(cell, key)
     sources = study.sources.get((selected.campaign, cell["job_id"]), ())
     _sources(sources, key)
