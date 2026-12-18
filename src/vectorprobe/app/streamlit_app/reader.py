@@ -7,7 +7,11 @@ import streamlit as st
 
 from vectorprobe.app.data import ExportError, load_study
 from vectorprobe.app.presentation import counts_line, schema_label, secondary_text
-from vectorprobe.app.views import coverage, read, sources
+from vectorprobe.app.views import anatomy, coverage, read, sources
+
+
+_ANATOMY_LINK_PREFIX = "anatomy-cell-"
+_CELL_LINK_KEYS = ("question", "model", "lang", "search", "reasoning", "rep", "axis")
 
 
 def show_reader() -> None:
@@ -42,15 +46,32 @@ def show_reader() -> None:
             st.info("No paired Parquet exports found under this study’s exports folder.")
         return
 
-    read_page = st.Page(lambda: read.show(study, show_not_sent), title="Read", default=True)
+    def show_read() -> None:
+        params = {}
+        for key in _CELL_LINK_KEYS:
+            if (value := st.query_params.get(_ANATOMY_LINK_PREFIX + key)) is not None:
+                params[key] = value
+        if params:
+            st.query_params.from_dict(params)
+            st.rerun()
+        read.show(study, show_not_sent)
+
+    read_page = st.Page(show_read, title="Read", default=True)
 
     def open_cell(params: dict[str, str]) -> None:
         st.switch_page(read_page, query_params=params)
 
+    def link_to_read(params: dict[str, str]) -> None:
+        # Carry the coordinate past the originating page's bound URL parameters.
+        target = {_ANATOMY_LINK_PREFIX + key: value for key, value in params.items()}
+        st.page_link(read_page, label="Open in Read", query_params=target)
+
+    anatomy_page = st.Page(lambda: anatomy.show(study, link_to_read), title="Anatomy", url_path="anatomy")
     sources_page = st.Page(lambda: sources.show(study, open_cell), title="Sources", url_path="sources")
     coverage_page = st.Page(lambda: coverage.show(study, open_cell, show_not_sent), title="Coverage", url_path="coverage")
-    page = st.navigation([read_page, sources_page, coverage_page], position="hidden")
+    page = st.navigation([read_page, anatomy_page, sources_page, coverage_page], position="hidden")
     st.sidebar.page_link(read_page, label="Read")
+    st.sidebar.page_link(anatomy_page, label="Anatomy")
     st.sidebar.page_link(sources_page, label="Sources")
     st.sidebar.page_link(coverage_page, label="Coverage")
     st.sidebar.header("Study")
