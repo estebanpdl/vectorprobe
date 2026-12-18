@@ -66,10 +66,20 @@
   text-transform: uppercase;
 }
 
-[class*="st-key-search-queries-"] :is(pre, code, code span, [data-testid="stText"] span),
+[class*="st-key-search-queries-"] :is(pre, code, code span),
 [class*="st-key-question-source-"] :is(code, [data-testid="stText"] span) {
   white-space: break-spaces;
   overflow-wrap: anywhere;
+}
+
+[class*="st-key-search-queries-"] li code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+
+[class*="st-key-search-queries-"] li + li {
+  margin-top: 0.5rem;
 }
 
 [class*="st-key-question-source-"] blockquote {
