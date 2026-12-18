@@ -85,8 +85,8 @@ def _missing_steps(cell: dict, status: str, link_to_read, params: dict[str, str]
     elif cell["schema_version"] < 15:
         _state(
             "This export has no response steps.",
-            "Steps start with export schema 15. To add them, run "
-            "`vectorprobe export CAMPAIGN_DIRECTORY cells.parquet --latest-schema` and reopen the study.",
+            "Steps start with export schema 15. From the study directory, run "
+            "`vectorprobe export CAMPAIGN_DIRECTORY exports/cells.parquet --latest-schema` and reopen the study.",
         )
     else:
         _state(

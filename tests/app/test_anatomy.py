@@ -1,5 +1,7 @@
-from unittest import TestCase
+from importlib.util import find_spec
+from unittest import TestCase, skipUnless
 
+from tests.network_guard import sitecustomize
 from vectorprobe.app.anatomy import build_trace, marked_markdown, trace_markdown
 
 
@@ -15,6 +17,21 @@ def link(kind, name, **fields):
 
 def trace(*steps, provider="openai", unordered=()):
     return build_trace({"provider": provider, "steps": list(steps), "unordered_steps": list(unordered)})
+
+
+@skipUnless(find_spec("streamlit"), "requires the app extra")
+class AnatomyRecoveryTests(TestCase):
+    def test_schema_fourteen_points_to_the_study_exports_directory(self):
+        from streamlit.testing.v1 import AppTest
+
+        app = AppTest.from_string("""
+from vectorprobe.app.views.anatomy import _missing_steps
+
+_missing_steps({"schema_version": 14}, "answered", lambda link: None, {})
+""")
+        with sitecustomize.loopback_tcp():
+            app.run()
+        self.assertTrue(any("exports/cells.parquet" in item.value for item in app.markdown))
 
 
 class AnatomyModelTests(TestCase):
